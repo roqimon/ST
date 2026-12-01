@@ -140,7 +140,7 @@ app.post('/api/st', (req, res) => {
 
   while (curr <= end) {
     const dStr = curr.toISOString().split('T')[0];
-    insertDaily.run(stId, dStr, 132500);
+    insertDaily.run(stId, dStr, 0);
     curr.setDate(curr.getDate() + 1);
   }
 
@@ -183,7 +183,7 @@ function autoLinkUnassignedExpensesToSt(stId) {
     WHERE st_id IS NULL AND date >= ? AND date <= ?
   `).all(st.start_date, st.end_date);
 
-  const insertPlan = db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 132500)');
+  const insertPlan = db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 0)');
   const updateExp = db.prepare('UPDATE expenses SET st_id = ?, daily_plan_id = ?, wo_number = CASE WHEN wo_number IS NULL OR wo_number = \'\' THEN ? ELSE wo_number END WHERE id = ?');
 
   let count = 0;
@@ -520,7 +520,7 @@ app.post('/api/wo/sync', async (req, res) => {
         const end = new Date(st.end_date);
         while (curr <= end) {
           const dStr = curr.toISOString().split('T')[0];
-          insertDailyStmt.run(stId, dStr, 132500);
+          insertDailyStmt.run(stId, dStr, 0);
           curr.setDate(curr.getDate() + 1);
         }
       } catch (e) {}
@@ -617,7 +617,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
     `).get(userId, date, date);
     if (matchedSt) {
       parsedStId = matchedSt.id;
-      db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 132500)').run(parsedStId, date);
+      db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 0)').run(parsedStId, date);
       const plan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(parsedStId, date);
       parsedDailyPlanId = plan ? plan.id : null;
     }
@@ -681,7 +681,7 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
 
     const insertDailyPlan = db.prepare(`
       INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount)
-      VALUES (?, ?, 132500)
+      VALUES (?, ?, 0)
     `);
 
     const updateExp = db.prepare(`
@@ -788,7 +788,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     let matchedPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(targetStId, newDate);
     if (!matchedPlan) {
       // Buat daily_plan otomatis pada ST tujuan jika belum ada
-      db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 132500)').run(targetStId, newDate);
+      db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 0)').run(targetStId, newDate);
       matchedPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(targetStId, newDate);
     }
     targetDailyPlanId = matchedPlan ? matchedPlan.id : null;

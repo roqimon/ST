@@ -48,7 +48,7 @@ export function initDatabase() {
       wo_number TEXT,
       job_description TEXT,
       customer TEXT,
-      upd_amount INTEGER DEFAULT 132500,
+      upd_amount INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(st_id, date),
       FOREIGN KEY (st_id) REFERENCES surat_tugas(id)
