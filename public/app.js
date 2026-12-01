@@ -439,6 +439,34 @@ async function seedSampleData(stId) {
   }
 }
 
+function renderHomeExpenseList() {
+  const container = document.getElementById('home-expense-list');
+  if (!container) return;
+  if (!allExpenses || allExpenses.length === 0) {
+    container.innerHTML = `
+      <div style="background:#ffffff; border:1px dashed #cbd5e1; border-radius:16px; padding:18px 14px; text-align:center; color:var(--muted); font-size:12px;">
+        Belum ada pengeluaran tercatat untuk ST ini.
+      </div>
+    `;
+    return;
+  }
+  const itemsHtml = allExpenses.map(exp => `
+    <div onclick="openEditExpenseModal(${exp.id})" style="background:#ffffff; border:1px solid var(--line); border-radius:14px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
+      <div style="min-width:0; flex:1;">
+        <div style="font-size:13px; font-weight:750; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${exp.description || exp.category || 'Pengeluaran'}</div>
+        <div style="font-size:11px; color:var(--muted); margin-top:2px;">📅 ${exp.date || '-'} • ${exp.category || 'Lainnya'}${exp.wo_number ? ' • WO ' + exp.wo_number : ''}</div>
+      </div>
+      <div style="font-size:13px; font-weight:800; color:var(--bp-orange-dark); white-space:nowrap;">${fmtRp(exp.amount || 0)}</div>
+    </div>
+  `).join('');
+  container.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📋 Daftar Pengeluaran (${allExpenses.length})</span>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:8px;">${itemsHtml}</div>
+  `;
+}
+
 async function loadStDetail(stId) {
   try {
     const res = await fetch(`/api/st/${stId}`);
@@ -478,6 +506,8 @@ async function loadStDetail(stId) {
 
     const totalExpEl = document.getElementById('st-total-expense-val');
     if (totalExpEl) totalExpEl.textContent = `Total: ${fmtRp(grandTotalExpense)}`;
+
+    renderHomeExpenseList();
     updateExpenseNotesSuggestions();
 
     // Populate dropdowns in modals
