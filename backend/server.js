@@ -474,12 +474,18 @@ app.post('/api/wo/sync', async (req, res) => {
     `);
 
     // Hapus data lama yang salah ter-sync sebagai nomor deklarasi (BP/HC/DKL/...)
-    const staleDklRows = db.prepare("SELECT id FROM surat_tugas WHERE user_id = ? AND st_number LIKE 'BP/HC/DKL/%'").all(userId);
-    for (const row of staleDklRows) {
-      db.prepare("DELETE FROM expenses WHERE st_id = ?").run(row.id);
-      db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
-      db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
-      db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
+    // serta ST milik user ini yang sudah tidak ada di daftar terbaru hasil Sync BP
+    const syncedStNumbers = new Set(result.stList.map(s => s.st_number).filter(Boolean));
+    const existingUserSts = db.prepare("SELECT id, st_number FROM surat_tugas WHERE user_id = ?").all(userId);
+    for (const row of existingUserSts) {
+      const isStaleDkl = row.st_number && row.st_number.startsWith('BP/HC/DKL/');
+      const isRemovedFromBp = syncedStNumbers.size > 0 && !syncedStNumbers.has(row.st_number);
+      if (isStaleDkl || isRemovedFromBp) {
+        db.prepare("DELETE FROM expenses WHERE st_id = ?").run(row.id);
+        db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
+        db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
+        db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
+      }
     }
 
     for (const st of result.stList) {
