@@ -257,13 +257,13 @@ app.get('/api/wo', (req, res) => {
   const includeClosed = req.query.include_closed === 'true';
   const query = includeClosed
     ? `SELECT * FROM work_orders 
-       WHERE wo_number != 'Worktime' AND (user_id = ? OR user_id IS NULL)
+       WHERE wo_number != 'Worktime' AND user_id = ?
        ORDER BY 
          CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END,
          CAST(wo_number AS INTEGER) DESC,
          id DESC`
     : `SELECT * FROM work_orders 
-       WHERE wo_number != 'Worktime' AND (user_id = ? OR user_id IS NULL)
+       WHERE wo_number != 'Worktime' AND user_id = ?
        ORDER BY CAST(wo_number AS INTEGER) DESC, id DESC
        LIMIT 200`;
   const wos = db.prepare(query).all(userId);
@@ -512,7 +512,7 @@ app.post('/api/wo/sync', async (req, res) => {
     }
 
     // Ambil daftar WO & ST terbaru
-    const updatedWos = db.prepare("SELECT * FROM work_orders ORDER BY id DESC LIMIT 200").all();
+    const updatedWos = db.prepare("SELECT * FROM work_orders WHERE user_id = ? ORDER BY id DESC LIMIT 200").all(userId);
     const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
     const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 

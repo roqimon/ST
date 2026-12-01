@@ -8,6 +8,7 @@
   window.logoutStUser = () => {
     localStorage.removeItem('st_user');
     localStorage.removeItem('st_token');
+    localStorage.removeItem('st_last_sync');
     location.reload();
   };
   window.fetch = async (input, init = {}) => {
