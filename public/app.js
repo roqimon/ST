@@ -3197,10 +3197,11 @@ function setupEventListeners() {
             connectedCard.style.display = 'block';
             credForm.style.display = 'none'; // Sembunyikan form input login jika sudah tersimpan
             // Tampilkan nama profil sebenarnya dari portal BP jika ada
-            const displayName = user.fullname && user.fullname !== 'Mekanik Lapangan' 
-              ? user.fullname 
-              : (user.nrp || user.bp_login);
-            connectedName.textContent = user.nrp && user.fullname && user.fullname !== 'Mekanik Lapangan'
+            const validFullname = user.fullname && user.fullname !== 'Mekanik Lapangan' && !/^BP\//i.test(user.fullname.trim())
+              ? user.fullname.trim()
+              : '';
+            const displayName = validFullname || user.nrp || user.bp_login;
+            connectedName.textContent = user.nrp && validFullname
               ? `${displayName} (${user.nrp})`
               : displayName;
             badge.textContent = 'Siap Sync';
