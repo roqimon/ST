@@ -132,7 +132,10 @@ export function parseSuratTugasHtml(html) {
         const keperluan = cells[9] || 'Dinas Lapangan';
         const customer = cells[10] || '';
         const lokasi = cells[11] || '';
-        const status = cells[13] || 'ACTIVE';
+        const rawStatus = (cells[13] || '').trim();
+        const status = /approved|closed|close|selesai|done|declared|finish|complete/i.test(rawStatus)
+          ? 'DECLARED'
+          : 'ACTIVE';
 
         if (!employeeProfile && pemohon && nrp) {
           employeeProfile = { pemohon, nrp, dept };
