@@ -351,31 +351,30 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
     }
 
-    // 2. Ambil ST ESS (Deklarasi Dinas + Pengajuan Dinas)
+    // 2. Ambil ST ESS (Deklarasi Dinas + Pengajuan Dinas secara berurutan agar PHP session tidak bentrok)
     const fetchHeaders = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       'Cookie': activeCookie,
       'Referer': LIST_WO_URL
     };
-    const [listStRes, listPengajuanRes] = await Promise.all([
-      fetch(LIST_ST_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders }),
-      fetch(LIST_PENGAJUAN_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders }).catch(() => null)
-    ]);
+    const listStRes = await fetch(LIST_ST_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders });
     const stHtml = await listStRes.text();
     const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
 
     let pengajuanList = [];
     let pengajuanProfile = null;
-    if (listPengajuanRes && listPengajuanRes.ok) {
-      try {
+    try {
+      const listPengajuanRes = await fetch(LIST_PENGAJUAN_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders });
+      if (listPengajuanRes.ok) {
         const pengajuanHtml = await listPengajuanRes.text();
         const parsedPengajuan = parseSuratTugasHtml(pengajuanHtml);
         pengajuanList = parsedPengajuan.stList || [];
         pengajuanProfile = parsedPengajuan.employeeProfile;
-      } catch {
-        // Abaikan jika parsing pengajuan gagal agar sync deklarasi tetap berjalan
       }
+    } catch {
+      // Abaikan jika parsing pengajuan gagal agar sync deklarasi tetap berjalan
     }
+    console.log(`[BP Sync] deklarasi=${deklarasiList.length}, pengajuan=${pengajuanList.length}`);
 
     // Gabungkan daftar ST:
     // - Dari list_pengajuandinas.php: hanya masukkan yang sudah APPROVED (yang belum approve/cancel diabaikan),
