@@ -103,6 +103,9 @@ export function initDatabase() {
   if (!userColumns.includes('dept')) {
     db.exec('ALTER TABLE users ADD COLUMN dept TEXT;');
   }
+  if (!userColumns.includes('position')) {
+    db.exec('ALTER TABLE users ADD COLUMN position TEXT;');
+  }
   if (!userColumns.includes('bp_cookies')) {
     db.exec('ALTER TABLE users ADD COLUMN bp_cookies TEXT;');
   }
@@ -114,6 +117,9 @@ export function initDatabase() {
   const stColumns = db.prepare('PRAGMA table_info(surat_tugas)').all().map(c => c.name);
   if (!stColumns.includes('ess_form_id')) {
     db.exec('ALTER TABLE surat_tugas ADD COLUMN ess_form_id INTEGER;');
+  }
+  if (!stColumns.includes('wo_required')) {
+    db.exec('ALTER TABLE surat_tugas ADD COLUMN wo_required INTEGER DEFAULT 1;');
   }
 
   // Auto-migration columns for work_orders table

@@ -460,12 +460,12 @@ app.post('/api/wo/sync', async (req, res) => {
     let stCount = 0;
     const checkStStmt = db.prepare('SELECT id FROM surat_tugas WHERE st_number = ? AND user_id = ?');
     const insertStStmt = db.prepare(`
-      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, status, ess_form_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, status, ess_form_id, wo_required)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const updateStStmt = db.prepare(`
       UPDATE surat_tugas 
-      SET title = ?, start_date = ?, end_date = ?, status = ?, ess_form_id = ?
+      SET title = ?, start_date = ?, end_date = ?, status = ?, ess_form_id = ?, wo_required = ?
       WHERE id = ?
     `);
     const insertDailyStmt = db.prepare(`
@@ -492,9 +492,10 @@ app.post('/api/wo/sync', async (req, res) => {
       if (!st.st_number || !st.start_date || !st.end_date) continue;
       const existing = checkStStmt.get(st.st_number, userId);
       let stId;
+      const woReqVal = st.wo_required !== undefined ? st.wo_required : 1;
       if (existing) {
         stId = existing.id;
-        updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.ess_form_id || null, stId);
+        updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.ess_form_id || null, woReqVal, stId);
         if (st.advance_money > 0) {
           db.prepare("UPDATE surat_tugas SET advance_money = ? WHERE id = ?").run(st.advance_money, stId);
         }
@@ -507,7 +508,8 @@ app.post('/api/wo/sync', async (req, res) => {
           st.start_date,
           st.end_date,
           st.status || 'ACTIVE',
-          st.ess_form_id || null
+          st.ess_form_id || null,
+          woReqVal
         );
         stId = resSt.lastInsertRowid;
       }

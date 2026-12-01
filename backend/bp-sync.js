@@ -377,7 +377,36 @@ export function parseSuratTugasDetailHtml(html) {
       });
     }
   }
-  return { expenses, totalAdvance };
+  const woRequired = /nomor\s*wo|no\.?\s*wo/i.test(html);
+  return { expenses, totalAdvance, woRequired };
+}
+
+export function parseUserPositionFromProfileHtml(html) {
+  if (!html) return '';
+  // Pola umum Bitrix24 Intranet Profile: label "Position" / "Jabatan" diikuti nilai di elemen berikutnya
+  const patterns = [
+    /Position\s*<\/[^>]+>\s*<[^>]+[^>]*>([^<]+)</i,
+    /Position[\s\S]{0,120}?<td[^>]*>([\s\S]*?)<\/td>/i,
+    /user-profile-block-title[^>]*>\s*Position\s*<\/[^>]+>[\s\S]{0,120}?<[^>]+>([\s\S]*?)<\/[^>]+>/i,
+    /WORK_POSITION["']?\s*[:=]\s*["']([^"']+)["']/i
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m && m[1]) {
+      const val = m[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim();
+      if (val && val !== '-' && val.toLowerCase() !== 'position') {
+        return val;
+      }
+    }
+  }
+  return '';
+}
+
+export function extractBitrixUserId(html) {
+  if (!html) return null;
+  const m = html.match(/['"]USER_ID['"]\s*:\s*['"]?(\d+)['"]?/i)
+    || html.match(/\/company\/personal\/user\/(\d+)\//i);
+  return m ? m[1] : null;
 }
 
 export async function syncBitrixData(username, password, existingCookies = null, options = {}) {
@@ -387,6 +416,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
   const tryFetchData = async (activeCookie) => {
     // 1. Ambil WO
     const woMap = new Map();
+    let bitrixUserId = null;
     for (let page = 1; page <= 5; page++) {
       const pageUrl = page === 1
         ? `${LIST_WO_URL}?apply_filter=Y&clear_filter=Y`
@@ -400,6 +430,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
         }
       });
       const woHtml = await listWoRes.text();
+      if (!bitrixUserId) bitrixUserId = extractBitrixUserId(woHtml);
       const pageWos = parseWorkOrderHtml(woHtml);
       let added = 0;
       for (const w of pageWos) {
@@ -504,6 +535,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
             const dHtml = await dRes.text();
             const detail = parseSuratTugasDetailHtml(dHtml);
             st.expenses = detail.expenses;
+            st.wo_required = detail.woRequired ? 1 : 0;
             if (detail.totalAdvance > 0) st.advance_money = detail.totalAdvance;
           } catch {
             // Abaikan error per-ST agar sync tetap lancar
