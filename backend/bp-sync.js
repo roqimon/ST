@@ -182,6 +182,90 @@ export function parseSuratTugasHtml(html) {
 }
 
 /**
+ * Parsing HTML tabel Daftar Pengajuan Dinas dari ESS (/ess/list_pengajuandinas.php)
+ * Hanya mengambil ST yang sudah disetujui sampai DEPT HEAD (APPROVED) dan tidak di-cancel.
+ */
+export function parsePengajuanDinasHtml(html) {
+  const stList = [];
+
+  if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD') && html.includes('form_auth')) {
+    throw new Error('AUTH_EXPIRED');
+  }
+
+  const tableMatches = [...html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/gi)];
+  let targetTable = '';
+  for (const t of tableMatches) {
+    if (t[0].includes('Tanggal Mulai') && t[0].includes('BP/')) {
+      targetTable = t[0];
+      break;
+    }
+  }
+
+  let employeeProfile = null;
+
+  if (targetTable) {
+    const rows = [...targetTable.matchAll(/<tr[\s\S]*?<\/tr>/gi)];
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i][0];
+      const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
+        .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+
+      if (cells.length >= 12 && cells[1] && cells[1].includes('BP/')) {
+        const no_st = cells[1];
+        const pemohon = cells[2];
+        const nrp = cells[3];
+        const dept = cells[4];
+        const tgl_mulai_raw = cells[6]; // DD/MM/YYYY
+        const tgl_selesai_raw = cells[7]; // DD/MM/YYYY
+        const keperluan = cells[8] || 'Dinas Lapangan';
+        const customer = cells[9] || '';
+        const lokasi = cells[10] || '';
+        const rawStatus = (cells[11] || '').trim();
+
+        const isApproved = /dept\s*head\s*\(\s*approved\s*\)/i.test(rawStatus) && !/cancel|reject|tolak/i.test(rawStatus);
+        if (!isApproved) continue;
+
+        if (!employeeProfile && pemohon && nrp) {
+          employeeProfile = { pemohon, nrp, dept };
+        }
+
+        const toIsoDate = (dStr) => {
+          if (!dStr) return null;
+          const parts = dStr.split('/');
+          if (parts.length === 3) {
+            return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+          }
+          return dStr;
+        };
+
+        const start_date = toIsoDate(tgl_mulai_raw);
+        const end_date = toIsoDate(tgl_selesai_raw);
+
+        if (no_st && start_date && end_date) {
+          stList.push({
+            st_number: no_st,
+            title: keperluan + (lokasi ? ` (${lokasi})` : ''),
+            pemohon,
+            nrp,
+            dept,
+            start_date,
+            end_date,
+            advance_money: 0,
+            customer,
+            lokasi,
+            status: 'ACTIVE',
+            ess_form_id: null,
+            detail_path: ''
+          });
+        }
+      }
+    }
+  }
+
+  return { stList, employeeProfile };
+}
+
+/**
  * Lakukan login ke portal Bitrix Bina Pertiwi dan kembalikan Cookie sesi yang valid
  */
 async function authenticateBP(username, password) {
@@ -367,7 +451,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
       const listPengajuanRes = await fetch(LIST_PENGAJUAN_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders });
       if (listPengajuanRes.ok) {
         const pengajuanHtml = await listPengajuanRes.text();
-        const parsedPengajuan = parseSuratTugasHtml(pengajuanHtml);
+        const parsedPengajuan = parsePengajuanDinasHtml(pengajuanHtml);
         pengajuanList = parsedPengajuan.stList || [];
         pengajuanProfile = parsedPengajuan.employeeProfile;
       }
@@ -382,8 +466,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
     // - Dari list_deklarasidinas.php: prioritaskan data & status deklarasinya jika st_number sama.
     const stMap = new Map();
     for (const st of pengajuanList) {
-      if (st.st_number && st.status === 'DECLARED') {
-        stMap.set(st.st_number, { ...st, status: 'ACTIVE' });
+      if (st.st_number) {
+        stMap.set(st.st_number, st);
       }
     }
     for (const st of deklarasiList) {
