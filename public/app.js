@@ -1596,7 +1596,7 @@ function renderFullWoPickerList(filterKeyword = '') {
     } else {
       applySelectedWoToDay('', '', '');
     }
-    closeModal('modal-full-wo-list');
+    showInlinePage('home');
   };
   container.appendChild(emptyCard);
 
@@ -1675,7 +1675,7 @@ function renderFullWoPickerList(filterKeyword = '') {
       } else {
         applySelectedWoToDay(wo.wo_number, wo.customer || '', `${jobText}${unitText ? ' - ' + unitText : ''}`);
       }
-      closeModal('modal-full-wo-list');
+      showInlinePage('home');
     };
 
     container.appendChild(card);
@@ -2481,34 +2481,55 @@ function setupEventListeners() {
     });
   };
 
+  const showInlinePage = (pageName) => {
+    const mainContent = document.querySelector('.main-content');
+    const reviewSec = document.getElementById('review-inline-section');
+    const stSec = document.getElementById('st-inline-section');
+    const woSec = document.getElementById('wo-inline-section');
+
+    if (mainContent) mainContent.style.display = 'none';
+    if (reviewSec) reviewSec.style.display = 'none';
+    if (stSec) stSec.style.display = 'none';
+    if (woSec) woSec.style.display = 'none';
+
+    document.getElementById('nav-tab-home')?.classList.toggle('active', pageName === 'home');
+    document.getElementById('nav-tab-review')?.classList.toggle('active', pageName === 'review');
+    setTopNavActive(pageName === 'st' ? 'btn-st-list' : pageName === 'wo' ? 'btn-wo-list' : null);
+
+    if (pageName === 'home' && mainContent) {
+      mainContent.style.display = 'block';
+      mainContent.scrollTop = 0;
+    } else if (pageName === 'review' && reviewSec) {
+      reviewSec.style.display = 'block';
+      reviewSec.scrollTop = 0;
+    } else if (pageName === 'st' && stSec) {
+      stSec.style.display = 'flex';
+      stSec.scrollTop = 0;
+    } else if (pageName === 'wo' && woSec) {
+      woSec.style.display = 'flex';
+      woSec.scrollTop = 0;
+    }
+  };
+  window.showInlinePage = showInlinePage;
+
   document.querySelector('.brand-wrap')?.addEventListener('click', () => {
-    closeModal('modal-st-picker');
-    closeModal('modal-full-wo-list');
-    setTopNavActive(null);
+    showInlinePage('home');
   });
 
-  // ST Picker Handlers (Full Page)
+  // ST Picker Handlers (Inline Page)
   document.getElementById('btn-st-list').onclick = async () => {
     try {
-      closeModal('modal-full-wo-list');
-      const stModal = document.getElementById('modal-st-picker');
-      if (stModal) stModal.classList.add('full-page-mode');
-      setTopNavActive('btn-st-list');
       const res = await fetch('/api/st');
       const sts = await res.json();
       renderStPickerList(sts);
-      openModal('modal-st-picker');
+      showInlinePage('st');
     } catch(e) {
       alert('Gagal memuat daftar ST');
     }
   };
 
-  // WO List Handlers (Full Page)
+  // WO List Handlers (Inline Page)
   document.getElementById('btn-wo-list')?.addEventListener('click', async () => {
-    closeModal('modal-st-picker');
-    const woModal = document.getElementById('modal-full-wo-list');
-    if (woModal) woModal.classList.add('full-page-mode');
-    setTopNavActive('btn-wo-list');
     activeWoPickerTarget = 'header-search';
     const searchInp = document.getElementById('full-wo-search');
     if (searchInp) searchInp.value = '';
@@ -2519,35 +2540,25 @@ function setupEventListeners() {
       } catch (e) {}
     }
     renderFullWoPickerList('');
-    openModal('modal-full-wo-list');
+    showInlinePage('wo');
   });
 
   // Master WO Search Handlers dari tombol icon header
   document.getElementById('btn-master-wo')?.addEventListener('click', () => {
-    const woModal = document.getElementById('modal-full-wo-list');
-    if (woModal) woModal.classList.remove('full-page-mode');
     activeWoPickerTarget = 'header-search';
     const searchInp = document.getElementById('full-wo-search');
     if (searchInp) searchInp.value = '';
     renderFullWoPickerList('');
-    openModal('modal-full-wo-list');
+    showInlinePage('wo');
   });
 
-  // Nav Tab Home: tampilkan Rincian ST & sembunyikan Review
+  // Nav Tab Home: tampilkan Rincian ST & sembunyikan halaman lain
   document.getElementById('nav-tab-home')?.addEventListener('click', () => {
-    const mainContent = document.querySelector('.main-content');
-    const reviewSec = document.getElementById('review-inline-section');
-    if (reviewSec) reviewSec.style.display = 'none';
-    if (mainContent) {
-      mainContent.style.display = 'block';
-      mainContent.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-    document.getElementById('nav-tab-home')?.classList.add('active');
-    document.getElementById('nav-tab-review')?.classList.remove('active');
+    showInlinePage('home');
   });
 
   document.getElementById('btn-close-st-picker').onclick = () => {
-    closeModal('modal-st-picker');
+    showInlinePage('home');
   };
 
   // Edit WO Modal
@@ -2561,24 +2572,24 @@ function setupEventListeners() {
     const searchInp = document.getElementById('full-wo-search');
     if (searchInp) searchInp.value = '';
     renderFullWoPickerList('');
-    openModal('modal-full-wo-list');
+    showInlinePage('wo');
   });
 
-  // Trigger buka Full WO List Modal dari Input Manual
+  // Trigger buka Full WO List dari Input Manual
   document.getElementById('btn-trigger-manual-wo')?.addEventListener('click', () => {
     activeWoPickerTarget = 'manual';
     const searchInp = document.getElementById('full-wo-search');
     if (searchInp) searchInp.value = '';
     renderFullWoPickerList('');
-    openModal('modal-full-wo-list');
+    showInlinePage('wo');
   });
 
   document.getElementById('btn-back-full-wo')?.addEventListener('click', () => {
-    closeModal('modal-full-wo-list');
+    showInlinePage('home');
   });
 
   document.getElementById('btn-close-full-wo')?.addEventListener('click', () => {
-    closeModal('modal-full-wo-list');
+    showInlinePage('home');
   });
 
   document.getElementById('full-wo-search')?.addEventListener('input', (e) => {
@@ -2601,7 +2612,7 @@ function setupEventListeners() {
     }, { passive: true });
     fullWoSheet.addEventListener('touchend', () => {
       if (Math.abs(touchDeltaX) > 75 && Math.abs(touchDeltaX) > Math.abs(touchDeltaY) * 1.3) {
-        closeModal('modal-full-wo-list');
+        showInlinePage('home');
       }
     }, { passive: true });
   }
@@ -2952,14 +2963,7 @@ function setupEventListeners() {
     }
   };
   if (navReviewBtn) navReviewBtn.onclick = () => {
-    const mainContent = document.querySelector('.main-content');
-    if (mainContent) mainContent.style.display = 'none';
-    if (reviewSection) {
-      reviewSection.style.display = 'block';
-      reviewSection.scrollTop = 0;
-    }
-    document.getElementById('nav-tab-home')?.classList.remove('active');
-    navReviewBtn.classList.add('active');
+    showInlinePage('review');
     updateReviewFilterUI();
     renderReviewModal();
   };
@@ -3083,7 +3087,7 @@ function setupEventListeners() {
     const searchInp = document.getElementById('full-wo-search');
     if (searchInp) searchInp.value = '';
     renderFullWoPickerList('');
-    openModal('modal-full-wo-list');
+    showInlinePage('wo');
   });
 
   // Saat tanggal di Edit Expense diganti, pertahankan WO yang sudah dipilih
@@ -3356,16 +3360,32 @@ window.filterStPicker = function(filter) {
   renderStPickerList(cachedStPickerList);
 };
 
+function isStFinished(st) {
+  const rawStatus = (st.status || '').toUpperCase();
+  const statusFinished = rawStatus.includes('APPROVED') || rawStatus.includes('CONFIRMED') || rawStatus.includes('COMPLETED') || rawStatus === 'CLOSED' || rawStatus.includes('DECLARED') || rawStatus.includes('SELESAI') || rawStatus.includes('DONE') || rawStatus.includes('VERIFIED') || rawStatus.includes('FINISH');
+  if (statusFinished) return true;
+  if (st.end_date && !st.end_date.startsWith('-') && !st.end_date.startsWith('0000')) {
+    const endMs = new Date(st.end_date + 'T23:59:59').getTime();
+    if (!Number.isNaN(endMs) && endMs < Date.now()) return true;
+  }
+  return false;
+}
+
+function isValidIsoDate(d) {
+  if (!d || typeof d !== 'string') return false;
+  if (d.startsWith('-') || d.startsWith('0000')) return false;
+  return !Number.isNaN(new Date(d + 'T00:00:00').getTime());
+}
+
 function renderStPickerList(sts) {
   cachedStPickerList = sts || [];
   const container = document.getElementById('st-picker-list');
   const countLabel = document.getElementById('st-picker-count');
   if (!container) return;
 
-  // Filter ST berdasarkan status deklarasi portal BP
+  // Filter ST berdasarkan status deklarasi & tanggal selesai
   const filteredSts = cachedStPickerList.filter(st => {
-    const rawStatus = (st.status || '').toUpperCase();
-    const isDeclared = rawStatus.includes('APPROVED') || rawStatus.includes('CONFIRMED') || rawStatus.includes('COMPLETED') || rawStatus === 'CLOSED';
+    const isDeclared = isStFinished(st);
     if (currentStFilter === 'active') return !isDeclared;
     if (currentStFilter === 'declared') return isDeclared;
     return true; // 'all'
@@ -3389,8 +3409,15 @@ function renderStPickerList(sts) {
 
   container.innerHTML = filteredSts.map(st => {
     const isCurrent = currentSt && currentSt.id === st.id;
-    const rawStatus = (st.status || '').toUpperCase();
-    const isDeclared = rawStatus.includes('APPROVED') || rawStatus.includes('CONFIRMED') || rawStatus.includes('COMPLETED') || rawStatus === 'CLOSED';
+    const isDeclared = isStFinished(st);
+    const hasStart = isValidIsoDate(st.start_date);
+    const hasEnd = isValidIsoDate(st.end_date);
+    const dateRangeText = hasStart && hasEnd
+      ? `${st.start_date} s/d ${st.end_date}`
+      : (hasEnd ? `s/d ${st.end_date}` : (hasStart ? st.start_date : '-'));
+    const durationText = !isDeclared && hasStart
+      ? `Aktif ${Math.max(1, Math.ceil((Date.now() - new Date(st.start_date + 'T00:00:00').getTime()) / 86400000))} Hari`
+      : (st.total_days ? `${st.total_days} Hari` : (isDeclared ? 'Selesai' : 'Aktif'));
 
     const statusBadge = isDeclared 
       ? '<span style="font-size:10px; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 7px; border-radius:8px; font-weight:800;">✅ SUDAH DEKLARASI</span>'
@@ -3423,10 +3450,10 @@ function renderStPickerList(sts) {
 
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; padding-top:6px; border-top:1px solid ${isCurrent ? '#bae6fd' : '#f1f5f9'}; font-size:11.5px; color:${isCurrent ? '#0369a1' : 'var(--muted)'};">
           <span style="display:flex; align-items:center; gap:4px;">
-            <span>📅</span> ${st.start_date || '-'} s/d ${st.end_date || '-'}
+            <span>📅</span> ${dateRangeText}
           </span>
           <span style="font-weight:750; background:${isCurrent ? '#bae6fd' : (!isDeclared ? '#fde68a' : '#f1f5f9')}; padding:2px 7px; border-radius:6px;">
-            ⏱️ ${!isDeclared && st.start_date ? `Aktif ${Math.max(1, Math.ceil((Date.now() - new Date(st.start_date + 'T00:00:00').getTime()) / 86400000))} Hari` : `${st.total_days || 0} Hari`}
+            ⏱️ ${durationText}
           </span>
         </div>
       </div>
@@ -3435,7 +3462,7 @@ function renderStPickerList(sts) {
 }
 
 window.selectActiveSt = async function(stId) {
-  closeModal('modal-st-picker');
+  showInlinePage('home');
   await loadStDetail(stId);
 };
 
@@ -3537,7 +3564,7 @@ function renderSplitDaysList() {
       const searchInp = document.getElementById('full-wo-search');
       if (searchInp) searchInp.value = '';
       renderFullWoPickerList('');
-      openModal('modal-full-wo-list');
+      showInlinePage('wo');
     };
 
     const toggleCardState = () => {

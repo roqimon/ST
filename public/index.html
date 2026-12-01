@@ -170,6 +170,66 @@
     <div id="review-daily-list" style="display:flex; flex-direction:column; gap:10px;"></div>
   </section>
 
+  <!-- ==================== INDEPENDENT VIEW: DAFTAR ST ==================== -->
+  <section id="st-inline-section" class="inline-page-section" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <div style="width:38px; height:38px; border-radius:12px; background:#eff6ff; display:flex; align-items:center; justify-content:center; font-size:18px;">
+          📋
+        </div>
+        <div>
+          <h3 style="font-size: 16px; font-weight:800; color:#0f172a; margin:0;">Pilih Surat Tugas</h3>
+          <span style="font-size:11px; color:var(--muted);">Ganti ST dinas yang sedang dikerjakan</span>
+        </div>
+      </div>
+      <span style="font-size:11px; background:#eff6ff; color:#2563eb; padding:3px 10px; border-radius:12px; font-weight:750; border:1px solid #bfdbfe;" id="st-picker-count">0 ST</span>
+    </div>
+
+    <div style="display:flex; gap:6px; margin-bottom:12px; background:#f1f5f9; padding:4px; border-radius:12px;">
+      <button type="button" id="tab-st-active" class="st-filter-tab active" onclick="filterStPicker('active')" 
+              style="flex:1; border:none; padding:7px 0; border-radius:9px; font-size:12px; font-weight:750; cursor:pointer; background:#fff; color:#0f172a; box-shadow:0 1px 4px rgba(0,0,0,0.06); transition:all 0.15s;">
+        🟠 Belum Selesai
+      </button>
+      <button type="button" id="tab-st-declared" class="st-filter-tab" onclick="filterStPicker('declared')" 
+              style="flex:1; border:none; padding:7px 0; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; color:#64748b; transition:all 0.15s;">
+        ✅ Sudah Deklarasi
+      </button>
+      <button type="button" id="tab-st-all" class="st-filter-tab" onclick="filterStPicker('all')" 
+              style="flex:0.8; border:none; padding:7px 0; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; color:#64748b; transition:all 0.15s;">
+        Semua
+      </button>
+    </div>
+
+    <div id="st-picker-list" style="display:flex; flex-direction:column; gap:10px; margin-bottom:14px;"></div>
+  </section>
+
+  <!-- ==================== INDEPENDENT VIEW: DAFTAR WO ==================== -->
+  <section id="wo-inline-section" class="inline-page-section" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button type="button" class="btn-back-modal" id="btn-back-full-wo" 
+                style="border:0; background:#f1f5f9; width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:16px; cursor:pointer; color:var(--ink); font-weight:800;" 
+                title="Kembali">
+          ‹
+        </button>
+        <h3 style="font-size: 16px; font-weight: 850; margin:0;">📋 Pilih Work Order</h3>
+      </div>
+      <span style="font-size:11px; background:var(--bp-orange-light); color:var(--bp-orange-dark); padding:3px 10px; border-radius:12px; font-weight:800;" id="full-wo-count">25 WO</span>
+    </div>
+
+    <p style="font-size: 12px; color: var(--muted); margin-bottom: 12px; padding-left: 42px;">
+      Pilih WO tujuan untuk hari kerja ini. Urutan dari yang paling baru dibuat.
+    </p>
+
+    <div style="position: relative; margin-bottom: 12px;">
+      <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; opacity: 0.6;">🔍</span>
+      <input type="text" id="full-wo-search" class="form-control" placeholder="Cari nomor WO, customer, unit, atau SN..." 
+             style="padding-left: 36px; height: 42px; border-radius: 12px; font-size: 12.5px; font-weight: 600; background: #fff;" autocomplete="off" />
+    </div>
+
+    <div id="full-wo-items-container" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px;"></div>
+  </section>
+
   <!-- CashFlow Style Bottom Navigation -->
   <nav class="nav" style="position:fixed; bottom:0; left:0; right:0; margin:0 auto; max-width:430px; z-index:60;">
     <button class="nav-btn active" id="nav-tab-home">
@@ -455,47 +515,6 @@
   </div>
 </div>
 
-<!-- ==================== MODAL 4B: LIST MASTER WO PENUH DARI ATAS KE BAWAH ==================== -->
-<div class="modal-overlay" id="modal-full-wo-list">
-  <div class="modal-sheet" style="height: 90vh; max-height: 90vh; display: flex; flex-direction: column;">
-    <div class="modal-handle"></div>
-    
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-      <div style="display:flex; align-items:center; gap:8px;">
-        <button type="button" class="btn-back-modal" id="btn-back-full-wo" 
-                style="border:0; background:#f1f5f9; width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:16px; cursor:pointer; color:var(--ink); font-weight:800;" 
-                title="Kembali">
-          ‹
-        </button>
-        <h3 style="font-size: 16px; font-weight: 850; margin:0;">📋 Pilih Work Order</h3>
-      </div>
-      <span style="font-size:11px; background:var(--bp-orange-light); color:var(--bp-orange-dark); padding:3px 10px; border-radius:12px; font-weight:800;" id="full-wo-count">25 WO</span>
-    </div>
-
-    <p style="font-size: 12px; color: var(--muted); margin-bottom: 12px; padding-left: 42px;">
-      Pilih WO tujuan untuk hari kerja ini. Urutan dari yang paling baru dibuat.
-    </p>
-
-    <!-- Search Input Bar -->
-    <div style="position: relative; margin-bottom: 12px;">
-      <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; opacity: 0.6;">🔍</span>
-      <input type="text" id="full-wo-search" class="form-control" placeholder="Cari nomor WO, customer, unit, atau SN..." 
-             style="padding-left: 36px; height: 42px; border-radius: 12px; font-size: 12.5px; font-weight: 600; background: #f8fafc;" autocomplete="off" />
-    </div>
-
-    <!-- WO Interactive Full List dari atas ke bawah -->
-    <div id="full-wo-items-container" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px;">
-    </div>
-
-    <!-- Tombol Back / Tutup di Bawah -->
-    <div class="btn-row" style="margin-top: 14px;">
-      <button type="button" class="btn-secondary" id="btn-close-full-wo" style="width:100%; font-weight:800;">
-        ‹ Kembali
-      </button>
-    </div>
-  </div>
-</div>
-
 <!-- ==================== MODAL 5: SMART SPLIT NOTA ==================== -->
 <div class="modal-overlay" id="modal-split">
   <div class="modal-sheet">
@@ -765,50 +784,6 @@
 </div>
 
 <!-- ==================== MODAL 9: PILIH SURAT TUGAS AKTIF ==================== -->
-<div class="modal-overlay" id="modal-st-picker">
-  <div class="modal-sheet" style="max-height: 85vh; display: flex; flex-direction: column;">
-    <div class="modal-handle"></div>
-    
-    <!-- Header ST Picker Modern -->
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-      <div style="display:flex; align-items:center; gap:10px;">
-        <div style="width:38px; height:38px; border-radius:12px; background:#eff6ff; display:flex; align-items:center; justify-content:center; font-size:18px;">
-          📋
-        </div>
-        <div>
-          <h3 style="font-size: 16px; font-weight:800; color:#0f172a; margin:0;">Pilih Surat Tugas</h3>
-          <span style="font-size:11px; color:var(--muted);">Ganti ST dinas yang sedang dikerjakan</span>
-        </div>
-      </div>
-      <span style="font-size:11px; background:#eff6ff; color:#2563eb; padding:3px 10px; border-radius:12px; font-weight:750; border:1px solid #bfdbfe;" id="st-picker-count">0 ST</span>
-    </div>
-
-    <!-- Filter Tab Kategori ST Modern -->
-    <div style="display:flex; gap:6px; margin-bottom:12px; background:#f1f5f9; padding:4px; border-radius:12px;">
-      <button type="button" id="tab-st-active" class="st-filter-tab active" onclick="filterStPicker('active')" 
-              style="flex:1; border:none; padding:7px 0; border-radius:9px; font-size:12px; font-weight:750; cursor:pointer; background:#fff; color:#0f172a; box-shadow:0 1px 4px rgba(0,0,0,0.06); transition:all 0.15s;">
-        🟠 Belum Selesai
-      </button>
-      <button type="button" id="tab-st-declared" class="st-filter-tab" onclick="filterStPicker('declared')" 
-              style="flex:1; border:none; padding:7px 0; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; color:#64748b; transition:all 0.15s;">
-        ✅ Sudah Deklarasi
-      </button>
-      <button type="button" id="tab-st-all" class="st-filter-tab" onclick="filterStPicker('all')" 
-              style="flex:0.8; border:none; padding:7px 0; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; color:#64748b; transition:all 0.15s;">
-        Semua
-      </button>
-    </div>
-
-    <!-- Daftar List ST -->
-    <div id="st-picker-list" style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:10px; margin-bottom:14px; padding-right:2px;">
-    </div>
-
-    <div class="btn-row" style="margin-top:auto;">
-      <button class="btn-secondary" id="btn-close-st-picker" style="width:100%; height:44px; font-weight:750; border-radius:12px;">Tutup</button>
-    </div>
-  </div>
-</div>
-
 <!-- ==================== MODAL 10: POP-UP PICKER TANGGAL MODEL KALENDER MODERN ==================== -->
 <div class="modal-overlay" id="modal-date-picker">
   <div class="modal-sheet" style="padding-bottom: 20px; max-height: 85vh; display: flex; flex-direction: column;">

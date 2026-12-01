@@ -247,6 +247,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
         ? `${LIST_WO_URL}?apply_filter=Y&clear_filter=Y`
         : `${LIST_WO_URL}?PAGEN_1=${page}&apply_filter=Y&clear_filter=Y`;
       const listWoRes = await fetch(pageUrl, {
+        signal: AbortSignal.timeout(15000),
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Cookie': activeCookie,
@@ -266,16 +267,19 @@ export async function syncBitrixData(username, password, existingCookies = null,
     }
     const workOrders = Array.from(woMap.values());
 
-    // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name) secara batch
+    // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name) secara batch (dibatasi agar sync cepat)
     if (!options.skipDetails) {
+      const maxDetails = options.maxDetailFetch ?? 30;
+      const wosToFetch = workOrders.slice(0, maxDetails);
       const BATCH_SIZE = 15;
-      for (let i = 0; i < workOrders.length; i += BATCH_SIZE) {
-        const batch = workOrders.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < wosToFetch.length; i += BATCH_SIZE) {
+        const batch = wosToFetch.slice(i, i + BATCH_SIZE);
         await Promise.all(batch.map(async (wo) => {
           if (!wo.detail_path) return;
           try {
             const detailUrl = wo.detail_path.startsWith('http') ? wo.detail_path : `${BASE_URL}${wo.detail_path}`;
             const detailRes = await fetch(detailUrl, {
+              signal: AbortSignal.timeout(8000),
               headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                 'Cookie': activeCookie,
@@ -296,6 +300,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
 
     // 2. Ambil ST ESS
     const listStRes = await fetch(LIST_ST_URL, {
+      signal: AbortSignal.timeout(15000),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Cookie': activeCookie,
