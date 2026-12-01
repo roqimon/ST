@@ -3374,6 +3374,7 @@ function setupEventListeners() {
 
 let cachedStPickerList = [];
 let currentStFilter = 'active';
+let stPickerSearchBound = false;
 
 window.filterStPicker = function(filter) {
   currentStFilter = filter;
@@ -3418,14 +3419,32 @@ function renderStPickerList(sts) {
   cachedStPickerList = sts || [];
   const container = document.getElementById('st-picker-list');
   const countLabel = document.getElementById('st-picker-count');
+  const searchInput = document.getElementById('st-picker-search');
+  if (searchInput && !stPickerSearchBound) {
+    stPickerSearchBound = true;
+    searchInput.addEventListener('input', () => renderStPickerList(cachedStPickerList));
+  }
   if (!container) return;
 
-  // Filter ST berdasarkan status deklarasi & tanggal selesai, lalu urutkan aktif & terbaru
+  const query = (searchInput?.value || '').trim().toLowerCase();
+
+  // Filter ST berdasarkan status deklarasi, pencarian, & tanggal selesai, lalu urutkan aktif & terbaru
   const filteredSts = cachedStPickerList.filter(st => {
     const isDeclared = isStFinished(st);
-    if (currentStFilter === 'active') return !isDeclared;
-    if (currentStFilter === 'declared') return isDeclared;
-    return true; // 'all'
+    if (currentStFilter === 'active' && isDeclared) return false;
+    if (currentStFilter === 'declared' && !isDeclared) return false;
+    if (query) {
+      const haystack = [
+        st.st_number,
+        st.destination,
+        st.purpose,
+        st.description,
+        st.customer_name,
+        st.status
+      ].filter(Boolean).join(' ').toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
   }).sort((a, b) => {
     const finDiff = (isStFinished(a) ? 1 : 0) - (isStFinished(b) ? 1 : 0);
     if (finDiff !== 0) return finDiff;

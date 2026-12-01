@@ -174,21 +174,26 @@
   </section>
 
   <!-- ==================== INDEPENDENT VIEW: DAFTAR ST ==================== -->
-  <section id="st-inline-section" class="inline-page-section" style="display:none;">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+  <section id="st-inline-section" class="inline-page-section" style="display:none; overflow:hidden; padding-bottom:0;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-shrink:0;">
       <div style="display:flex; align-items:center; gap:10px;">
         <div style="width:38px; height:38px; border-radius:12px; background:#eff6ff; display:flex; align-items:center; justify-content:center; font-size:18px;">
           📋
         </div>
         <div>
           <h3 style="font-size: 16px; font-weight:800; color:#0f172a; margin:0;">Pilih Surat Tugas</h3>
-          <span style="font-size:11px; color:var(--muted);">Ganti ST dinas yang sedang dikerjakan</span>
         </div>
       </div>
       <span style="font-size:11px; background:#eff6ff; color:#2563eb; padding:3px 10px; border-radius:12px; font-weight:750; border:1px solid #bfdbfe;" id="st-picker-count">0 ST</span>
     </div>
 
-    <div style="display:flex; gap:6px; margin-bottom:12px; background:#f1f5f9; padding:4px; border-radius:12px;">
+    <div style="position: relative; margin-bottom: 12px; flex-shrink: 0;">
+      <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; opacity: 0.6;">🔍</span>
+      <input type="text" id="st-picker-search" class="form-control" placeholder="Cari nomor ST, tujuan, atau keterangan..." 
+             style="padding-left: 36px; height: 42px; border-radius: 12px; font-size: 12.5px; font-weight: 600; background: #fff;" autocomplete="off" />
+    </div>
+
+    <div style="display:flex; gap:6px; margin-bottom:12px; background:#f1f5f9; padding:4px; border-radius:12px; flex-shrink:0;">
       <button type="button" id="tab-st-active" class="st-filter-tab active" onclick="filterStPicker('active')" 
               style="flex:1; border:none; padding:7px 0; border-radius:9px; font-size:12px; font-weight:750; cursor:pointer; background:#fff; color:#0f172a; box-shadow:0 1px 4px rgba(0,0,0,0.06); transition:all 0.15s;">
         🟠 Belum Selesai
@@ -203,7 +208,7 @@
       </button>
     </div>
 
-    <div id="st-picker-list" style="display:flex; flex-direction:column; gap:10px; margin-bottom:14px;"></div>
+    <div id="st-picker-list" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 96px; -webkit-overflow-scrolling: touch;"></div>
   </section>
 
   <!-- ==================== INDEPENDENT VIEW: DAFTAR WO ==================== -->
