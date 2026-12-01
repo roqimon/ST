@@ -682,6 +682,13 @@ body {
   box-shadow: none;
   padding: 16px 16px 16px;
   animation: none;
+  overflow: hidden;
+}
+
+.modal-overlay.full-page-mode #st-picker-list,
+.modal-overlay.full-page-mode #full-wo-items-container {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .modal-overlay.full-page-mode .modal-handle {
