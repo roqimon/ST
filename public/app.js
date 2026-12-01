@@ -1157,22 +1157,20 @@ function renderStHierarchy() {
     ? currentDays.filter(day => allExpenses.some(e => e.date === day.date))
     : currentDays;
 
-  if ((locked || onProgress) && visibleDays.length > 0) {
+  if (visibleDays.length > 0) {
     const allExpanded = visibleDays.every(d => expandedDayIds.has(d.id));
     const unlockBtnHtml = onProgress
       ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
           ${locked ? '🔓 Unlock Revisi' : '🔒 Kunci Kembali'}
         </button>`
       : '';
-    const toggleAllBtnHtml = locked
-      ? `<button type="button" onclick="toggleAllDayAccordions(${!allExpanded})" style="background:#ffffff; border:1px solid var(--line); border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:var(--bp-orange-dark); cursor:pointer;">
-          ${allExpanded ? '▲ Tutup Semua' : '▼ Buka Semua'}
-        </button>`
-      : '';
+    const toggleAllBtnHtml = `<button type="button" onclick="toggleAllDayAccordions(${!allExpanded})" style="background:#ffffff; border:1px solid var(--line); border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:var(--bp-orange-dark); cursor:pointer;">
+        ${allExpanded ? '▲ Tutup Semua' : '▼ Buka Semua'}
+      </button>`;
     const toolbar = document.createElement('div');
     toolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:0 2px;';
     toolbar.innerHTML = `
-      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 ${onProgress ? 'On Progress' : 'Histori Pengeluaran'} (${visibleDays.length} Hari)</span>
+      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 ${onProgress ? 'On Progress' : (finished ? 'Histori Pengeluaran' : 'Rincian Harian')} (${visibleDays.length} Hari)</span>
       <div style="display:flex; align-items:center; gap:6px;">
         ${unlockBtnHtml}
         ${toggleAllBtnHtml}
@@ -1207,13 +1205,18 @@ function renderStHierarchy() {
     header.className = 'date-group-header';
     header.onclick = () => toggleDayAccordion(day.id);
 
+    const addIconBtnHtml = !locked
+      ? `<button type="button" title="Tambah Nota / Pengeluaran" onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.id})" style="width:26px; height:26px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#2563eb; font-size:15px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-left:8px;">+</button>`
+      : '';
+
     header.innerHTML = `
       <div class="date-header-left">
         <span class="date-chevron">▶</span>
         <div class="date-badge">${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]}</div>
       </div>
-      <div class="date-right-box">
+      <div class="date-right-box" style="display:flex; align-items:center;">
         <div class="date-total">${fmtRp(dayTotal)}</div>
+        ${addIconBtnHtml}
       </div>
     `;
     card.appendChild(header);
@@ -1324,18 +1327,7 @@ function renderStHierarchy() {
       `;
     }
 
-    // Tombol Cepat Tambah Pengeluaran Langsung di Tanggal Ini (sembunyikan jika ST terkunci: close / on_progress)
-    if (!locked) {
-      const addExpenseBtn = document.createElement('div');
-      addExpenseBtn.style.cssText = 'padding: 8px 12px; margin-top: 6px; display: flex; justify-content: flex-end;';
-      addExpenseBtn.innerHTML = `
-        <button onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.id})" 
-                style="background:#f1f5f9; border:1px dashed #cbd5e1; color:#2563eb; font-size:12px; font-weight:700; padding:6px 12px; border-radius:8px; cursor:pointer; display:flex; align-items:center; gap:4px;">
-          ➕ Tambah Nota / Pengeluaran Hari Ini
-        </button>
-      `;
-      collapseBody.appendChild(addExpenseBtn);
-    }
+    // Tombol tambah pengeluaran sudah dipindahkan ke ikon '+' yang clean di samping header tanggal
 
     collapseBody.appendChild(txList);
     card.appendChild(collapseBody);
@@ -3583,9 +3575,12 @@ function renderStPickerList(sts) {
       ? `Aktif ${Math.max(1, Math.ceil((Date.now() - new Date(st.start_date + 'T00:00:00').getTime()) / 86400000))} Hari`
       : (st.total_days ? `${st.total_days} Hari` : (isDeclared ? 'Selesai' : 'Aktif'));
 
+    const isOnProg = isStOnProgress(st);
     const statusBadge = isDeclared 
       ? '<span style="font-size:10px; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 7px; border-radius:8px; font-weight:800;">✅ SUDAH DEKLARASI</span>'
-      : '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:8px; font-weight:800;">⏳ BELUM SELESAI</span>';
+      : (isOnProg
+        ? '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:8px; font-weight:800;">⏳ ON PROGRESS</span>'
+        : '<span style="font-size:10px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 7px; border-radius:8px; font-weight:800;">● AKTIF</span>');
 
     const cardBorder = isCurrent ? '2px solid #0284c7' : (!isDeclared ? '1.5px solid #f59e0b' : '1px solid #e2e8f0');
     const cardBg = isCurrent
