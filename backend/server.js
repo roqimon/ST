@@ -508,6 +508,17 @@ app.post('/api/wo/sync', async (req, res) => {
       // Auto-link pengeluaran non-ST yang masuk dalam rentang tanggal ST ini
       autoLinkUnassignedExpensesToSt(stId);
 
+      // Simpan rincian pengeluaran hasil sync dari portal BP jika ST belum memiliki pengeluaran di DB lokal
+      if (Array.isArray(st.expenses) && st.expenses.length > 0) {
+        const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
+        if (!expCountRow || expCountRow.cnt === 0) {
+          const insExp = db.prepare("INSERT INTO expenses (st_id, user_id, date, category, description, amount) VALUES (?, ?, ?, ?, ?, ?)");
+          for (const ex of st.expenses) {
+            insExp.run(stId, userId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount);
+          }
+        }
+      }
+
       stCount++;
     }
 

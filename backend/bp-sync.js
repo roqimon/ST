@@ -136,6 +136,8 @@ export function parseSuratTugasHtml(html) {
         const status = /approved|closed|close|selesai|done|declared|finish|complete/i.test(rawStatus)
           ? 'DECLARED'
           : 'ACTIVE';
+        const hrefMatch = row.match(/href=["']([^"']*(?:deklarasi|detail|view|ID=)[^"']*)["']/i);
+        const detail_path = hrefMatch ? hrefMatch[1].replace(/&amp;/g, '&') : '';
 
         if (!employeeProfile && pemohon && nrp) {
           employeeProfile = { pemohon, nrp, dept };
@@ -168,7 +170,8 @@ export function parseSuratTugasHtml(html) {
           customer,
           lokasi,
           status,
-          ess_form_id
+          ess_form_id,
+          detail_path: detail_path || (ess_form_id ? `/ess/form_deklarasidinas.php?id=${ess_form_id}` : '')
         });
       }
     }
@@ -235,6 +238,59 @@ async function authenticateBP(username, password) {
  * Jika session cookie masih valid, tidak perlu login ulang.
  * Jika session expired, otomatis re-login menggunakan kredensial tersimpan.
  */
+export function parseSuratTugasDetailHtml(html) {
+  const expenses = [];
+  if (!html || typeof html !== 'string') return expenses;
+
+  const tableMatches = [...html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/gi)];
+  for (const tbl of tableMatches) {
+    const tHtml = tbl[0];
+    if (!/nominal|jumlah|biaya|total|keterangan|uraian|tanggal/i.test(tHtml)) continue;
+    const rows = [...tHtml.matchAll(/<tr[\s\S]*?<\/tr>/gi)];
+    for (let i = 1; i < rows.length; i++) {
+      const cells = [...rows[i][0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
+        .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+      if (cells.length < 2) continue;
+
+      let amount = 0;
+      let dateStr = null;
+      let desc = '';
+
+      for (const c of cells) {
+        if (!dateStr) {
+          const dm = c.match(/(\d{2})[\/\-](\d{2})[\/\-](\d{4})/);
+          if (dm) dateStr = `${dm[3]}-${dm[2]}-${dm[1]}`;
+          else {
+            const iso = c.match(/(\d{4})-(\d{2})-(\d{2})/);
+            if (iso) dateStr = iso[0];
+          }
+        }
+        const amtMatch = c.match(/(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,})/i);
+        if (amtMatch) {
+          const parsed = parseInt(amtMatch[1].replace(/[.,]/g, ''), 10);
+          if (parsed >= 1000 && parsed > amount) amount = parsed;
+        }
+        if (c.length > 3 && !/^\d+$/.test(c) && !/^(Rp\.?\s*)?[\d.,]+$/i.test(c) && !/^\d{2}[\/\-]\d{2}[\/\-]\d{4}$/.test(c)) {
+          if (c.length > desc.length) desc = c;
+        }
+      }
+
+      if (amount > 0 && desc) {
+        expenses.push({
+          date: dateStr,
+          description: desc.slice(0, 120),
+          amount,
+          category: /hotel|penginapan|inap/i.test(desc) ? 'Hotel'
+            : /bensin|bbm|solar|pertalite|pertamax|tol|parkir|transport|ojek|grab|gojek|taxi|tiket/i.test(desc) ? 'Transport'
+            : /makan|konsumsi|minum|snack/i.test(desc) ? 'Makan'
+            : 'Lainnya'
+        });
+      }
+    }
+  }
+  return expenses;
+}
+
 export async function syncBitrixData(username, password, existingCookies = null, options = {}) {
   let cookies = existingCookies;
   let newCookiesGenerated = false;
@@ -309,6 +365,32 @@ export async function syncBitrixData(username, password, existingCookies = null,
     });
     const stHtml = await listStRes.text();
     const { stList, employeeProfile } = parseSuratTugasHtml(stHtml);
+
+    // 2b. Tarik rincian pengeluaran untuk ST yang sudah DECLARED (maks 15 ST terbaru)
+    if (!options.skipDetails) {
+      const declaredWithPath = stList.filter(s => s.status === 'DECLARED' && s.detail_path).slice(0, 15);
+      const ST_BATCH = 5;
+      for (let i = 0; i < declaredWithPath.length; i += ST_BATCH) {
+        const batch = declaredWithPath.slice(i, i + ST_BATCH);
+        await Promise.all(batch.map(async (st) => {
+          try {
+            const detailUrl = st.detail_path.startsWith('http') ? st.detail_path : `${BASE_URL}${st.detail_path}`;
+            const dRes = await fetch(detailUrl, {
+              signal: AbortSignal.timeout(8000),
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Cookie': activeCookie,
+                'Referer': LIST_ST_URL
+              }
+            });
+            const dHtml = await dRes.text();
+            st.expenses = parseSuratTugasDetailHtml(dHtml);
+          } catch {
+            // Abaikan error per-ST agar sync tetap lancar
+          }
+        }));
+      }
+    }
 
     return { workOrders, stList, employeeProfile };
   };
