@@ -117,24 +117,44 @@ export function parseSuratTugasHtml(html) {
 
   if (targetTable) {
     const rows = [...targetTable.matchAll(/<tr[\s\S]*?<\/tr>/gi)];
+    // Baca header <th> dari baris pertama untuk pemetaan kolom dinamis
+    const headerCells = rows.length > 0
+      ? [...rows[0][0].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)]
+          .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
+      : [];
+
+    const findCol = (keywords, fallbackIdx) => {
+      const idx = headerCells.findIndex(h => keywords.some(k => h.includes(k)));
+      return idx >= 0 ? idx : fallbackIdx;
+    };
+
+    const idxNoSt = findCol(['no. surat tugas', 'no surat tugas', 'no. st', 'no st'], 3);
+    const idxPemohon = findCol(['pemohon', 'nama'], 4);
+    const idxNrp = findCol(['nrp'], 5);
+    const idxDept = findCol(['dept', 'departemen', 'jabatan', 'bagian'], 6);
+    const idxTglMulai = findCol(['tanggal mulai', 'tgl mulai'], 8);
+    const idxTglSelesai = findCol(['tanggal selesai', 'tgl selesai'], 9);
+    const idxKeperluan = findCol(['keperluan', 'agenda', 'tujuan'], 10);
+    const idxLokasi = findCol(['lokasi', 'tempat'], 12);
+    const idxStatus = findCol(['status', 'approval'], 14);
+
     for (let i = 1; i < rows.length; i++) {
       const row = rows[i][0];
       const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
         .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
 
-      if (cells.length >= 15 && (cells[3] || cells[2])) {
-        const no_st = cells[3] || cells[2];
-        const pemohon = cells[4];
-        const nrp = cells[5];
-        const dept = cells[6];
-        const tgl_pengajuan = cells[7];
-        const tgl_mulai_raw = cells[8]; // DD/MM/YYYY
-        const tgl_selesai_raw = cells[9]; // DD/MM/YYYY
-        const keperluan = cells[10] || 'Dinas Lapangan';
-        const customer = cells[11] || '';
-        const lokasi = cells[12] || '';
-        const rawStatus = (cells[14] || '').trim();
-        const status = /dept\s*head\s*\(\s*approved\s*\)/i.test(rawStatus)
+      if (cells.length >= 10) {
+        const no_st = cells[idxNoSt] || cells.find(c => /^BP\/HC\/PST\//i.test(c)) || '';
+        if (!no_st) continue;
+        const pemohon = cells[idxPemohon] || '';
+        const nrp = cells[idxNrp] || '';
+        const dept = cells[idxDept] || '';
+        const tgl_mulai_raw = cells[idxTglMulai] || ''; // DD/MM/YYYY
+        const tgl_selesai_raw = cells[idxTglSelesai] || ''; // DD/MM/YYYY
+        const keperluan = cells[idxKeperluan] || 'Dinas Lapangan';
+        const lokasi = cells[idxLokasi] || '';
+        const rawStatus = (cells[idxStatus] || '').trim();
+        const status = /dept\s*head\s*\(\s*approved\s*\)|approved|selesai|closed/i.test(rawStatus)
           ? 'DECLARED'
           : 'ACTIVE';
         const hrefMatch = row.match(/href=["']([^"']*(?:deklarasi|detail|view|ID=)[^"']*)["']/i);
