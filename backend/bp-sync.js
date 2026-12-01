@@ -134,7 +134,7 @@ export function parseSuratTugasHtml(html) {
         const customer = cells[10] || '';
         const lokasi = cells[11] || '';
         const rawStatus = (cells[13] || '').trim();
-        const status = /approved|closed|close|selesai|done|declared|finish|complete/i.test(rawStatus)
+        const status = /dept\s*head\s*\(\s*approved\s*\)/i.test(rawStatus)
           ? 'DECLARED'
           : 'ACTIVE';
         const hrefMatch = row.match(/href=["']([^"']*(?:deklarasi|detail|view|ID=)[^"']*)["']/i);
