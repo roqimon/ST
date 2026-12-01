@@ -104,7 +104,7 @@ export function parseSuratTugasHtml(html) {
     throw new Error('AUTH_EXPIRED');
   }
 
-  const tableMatches = [...html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/gi)];
+  const tableMatches = [...html.matchAll(/<table[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi)];
   let targetTable = '';
   for (const t of tableMatches) {
     if (t[0].includes('No. Registrasi Deklarasi') || t[0].includes('Tanggal Mulai')) {
@@ -128,7 +128,7 @@ export function parseSuratTugasHtml(html) {
       return idx >= 0 ? idx : fallbackIdx;
     };
 
-    const idxNoSt = findCol(['no. surat tugas', 'no surat tugas', 'no. st', 'no st'], 3);
+    const idxNoSt = findCol(['no. registrasi pengajuan', 'no. surat tugas', 'no surat tugas', 'no. st', 'no st'], 2);
     const idxPemohon = findCol(['pemohon', 'nama'], 4);
     const idxNrp = findCol(['nrp'], 5);
     const idxDept = findCol(['dept', 'departemen', 'jabatan', 'bagian'], 6);
