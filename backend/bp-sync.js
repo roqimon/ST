@@ -335,9 +335,12 @@ export function parseSuratTugasDetailHtml(html) {
     const rows = [...tHtml.matchAll(/<tr[\s\S]*?<\/tr>/gi)];
     let currentCategory = 'Lainnya';
     for (let i = 1; i < rows.length; i++) {
-      const cells = [...rows[i][0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
-        .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+      const rawCells = [...rows[i][0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map(m => m[1]);
+      const cells = rawCells.map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
       if (cells.length < 2) continue;
+
+      const firstCellUpper = (cells[0] || '').toUpperCase();
+      if (firstCellUpper === 'TOTAL' || firstCellUpper.startsWith('KEMBALI KE')) break;
 
       if (cells[0]) {
         currentCategory = cells[0];
@@ -350,6 +353,7 @@ export function parseSuratTugasDetailHtml(html) {
       const nilaiRaw = cells[2] || '';
       const ketRaw = cells[3] || '';
       const tglRaw = cells[4] || '';
+      const uploadHtml = rawCells[5] || '';
       const woRaw = (cells[6] || '').trim();
 
       const cleanNilai = nilaiRaw.replace(/Rp\.?\s*/gi, '').replace(/\.\d{2}$/, '').replace(/[^\d]/g, '');
@@ -360,12 +364,16 @@ export function parseSuratTugasDetailHtml(html) {
       const dm = tglRaw.match(/(\d{2})[\/\-](\d{2})[\/\-](\d{4})/);
       if (dm) dateStr = `${dm[3]}-${dm[2]}-${dm[1]}`;
 
+      const fileMatch = uploadHtml.match(/href=["']([^"']+)["']/i);
+      const receiptUrl = fileMatch ? fileMatch[1].replace(/&amp;/g, '&').trim() : null;
+
       expenses.push({
         date: dateStr,
         description: ketRaw || currentCategory,
         amount,
         category: currentCategory,
-        wo_number: /^\d{6,}$/.test(woRaw) ? woRaw : null
+        wo_number: /^\d{6,}$/.test(woRaw) ? woRaw : null,
+        receipt_url: receiptUrl
       });
     }
   }
@@ -476,9 +484,9 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const stList = Array.from(stMap.values());
     const finalEmployeeProfile = employeeProfile || pengajuanProfile;
 
-    // 2b. Tarik rincian pengeluaran untuk ST yang memiliki detail_path (maks 15 ST terbaru)
+    // 2b. Tarik rincian pengeluaran untuk ST yang memiliki detail_path
     if (!options.skipDetails) {
-      const declaredWithPath = stList.filter(s => s.detail_path).slice(0, 15);
+      const declaredWithPath = stList.filter(s => s.detail_path);
       const ST_BATCH = 5;
       for (let i = 0; i < declaredWithPath.length; i += ST_BATCH) {
         const batch = declaredWithPath.slice(i, i + ST_BATCH);

@@ -518,6 +518,12 @@ async function loadStDetail(stId) {
 
     // Check & update Unassigned Staging Box
     await checkUnassignedExpenses();
+
+    // Sembunyikan tombol Deklarasikan ST jika ST sudah close / selesai deklarasi
+    const btnDeklarasi = document.getElementById('btn-deklarasi-action');
+    if (btnDeklarasi) {
+      btnDeklarasi.style.display = isStFinished(currentSt) ? 'none' : '';
+    }
   } catch (err) {
     console.error('Error load ST detail:', err);
   }
@@ -3206,6 +3212,7 @@ function setupEventListeners() {
 
   // Deklarasi Button
   document.getElementById('btn-deklarasi-action').onclick = () => {
+    if (currentSt && isStFinished(currentSt)) return;
     alert(`🚀 Siap Mengisi Deklarasi!\nSeluruh ${currentDays.length} hari dinas pada ST ${currentSt.st_number} beserta nota kuitansi dan pembebanan WO siap dikirim ke web Bitrix Bina Pertiwi.`);
   };
 
