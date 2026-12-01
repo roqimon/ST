@@ -240,7 +240,8 @@ async function authenticateBP(username, password) {
  */
 export function parseSuratTugasDetailHtml(html) {
   const expenses = [];
-  if (!html || typeof html !== 'string') return expenses;
+  let totalAdvance = 0;
+  if (!html || typeof html !== 'string') return { expenses, totalAdvance };
 
   const tableMatches = [...html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/gi)];
   for (const tbl of tableMatches) {
@@ -251,9 +252,16 @@ export function parseSuratTugasDetailHtml(html) {
     for (let i = 1; i < rows.length; i++) {
       const cells = [...rows[i][0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
         .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+      if (cells.length < 2) continue;
+
+      if (cells[0]) {
+        currentCategory = cells[0];
+        const umRaw = (cells[1] || '').replace(/Rp\.?\s*/gi, '').replace(/\.\d{2}$/, '').replace(/[^\d]/g, '');
+        const umVal = parseInt(umRaw, 10) || 0;
+        if (umVal > 0) totalAdvance += umVal;
+      }
       if (cells.length < 4) continue;
 
-      if (cells[0]) currentCategory = cells[0];
       const nilaiRaw = cells[2] || '';
       const ketRaw = cells[3] || '';
       const tglRaw = cells[4] || '';
@@ -276,7 +284,7 @@ export function parseSuratTugasDetailHtml(html) {
       });
     }
   }
-  return expenses;
+  return { expenses, totalAdvance };
 }
 
 export async function syncBitrixData(username, password, existingCookies = null, options = {}) {
@@ -372,7 +380,9 @@ export async function syncBitrixData(username, password, existingCookies = null,
               }
             });
             const dHtml = await dRes.text();
-            st.expenses = parseSuratTugasDetailHtml(dHtml);
+            const detail = parseSuratTugasDetailHtml(dHtml);
+            st.expenses = detail.expenses;
+            if (detail.totalAdvance > 0) st.advance_money = detail.totalAdvance;
           } catch {
             // Abaikan error per-ST agar sync tetap lancar
           }

@@ -480,6 +480,9 @@ app.post('/api/wo/sync', async (req, res) => {
       if (existing) {
         stId = existing.id;
         updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.ess_form_id || null, stId);
+        if (st.advance_money > 0) {
+          db.prepare("UPDATE surat_tugas SET advance_money = ? WHERE id = ?").run(st.advance_money, stId);
+        }
       } else {
         const resSt = insertStStmt.run(
           userId,
