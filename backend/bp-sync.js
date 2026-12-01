@@ -379,15 +379,15 @@ export async function syncBitrixData(username, password, existingCookies = null,
     // Gabungkan daftar ST:
     // - Dari list_pengajuandinas.php: hanya masukkan yang sudah APPROVED (yang belum approve/cancel diabaikan),
     //   dan status deklarasinya diset ACTIVE jika belum ada di list_deklarasidinas.php.
-    // - Dari list_deklarasidinas.php: prioritaskan data & status deklarasinya jika no_st sama.
+    // - Dari list_deklarasidinas.php: prioritaskan data & status deklarasinya jika st_number sama.
     const stMap = new Map();
     for (const st of pengajuanList) {
-      if (st.no_st && st.status === 'DECLARED') {
-        stMap.set(st.no_st, { ...st, status: 'ACTIVE' });
+      if (st.st_number && st.status === 'DECLARED') {
+        stMap.set(st.st_number, { ...st, status: 'ACTIVE' });
       }
     }
     for (const st of deklarasiList) {
-      if (st.no_st) stMap.set(st.no_st, st);
+      if (st.st_number) stMap.set(st.st_number, st);
     }
     const stList = Array.from(stMap.values());
     const finalEmployeeProfile = employeeProfile || pengajuanProfile;
