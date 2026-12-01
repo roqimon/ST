@@ -3580,7 +3580,7 @@ function renderStPickerList(sts) {
       ? '<span style="font-size:10px; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 7px; border-radius:8px; font-weight:800;">✅ SUDAH DEKLARASI</span>'
       : (isOnProg
         ? '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:8px; font-weight:800;">⏳ ON PROGRESS</span>'
-        : '<span style="font-size:10px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 7px; border-radius:8px; font-weight:800;">● AKTIF</span>');
+        : '<span style="font-size:10px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 7px; border-radius:8px; font-weight:800;">● BELUM DEKLARASI</span>');
 
     const cardBorder = isCurrent ? '2px solid #0284c7' : (!isDeclared ? '1.5px solid #f59e0b' : '1px solid #e2e8f0');
     const cardBg = isCurrent
