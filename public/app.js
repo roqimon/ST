@@ -564,11 +564,8 @@ function populateDateDropdowns() {
   const manSelect = document.getElementById('manual-date-select');
   const quickDateInput = document.getElementById('quick-input-date');
   const quickDateLabel = document.getElementById('quick-date-label');
-  const quickWoInput = document.getElementById('quick-input-wo');
-  const quickWoLabel = document.getElementById('quick-wo-label');
 
   if (camSelect) camSelect.innerHTML = '';
-  if (manSelect) manSelect.innerHTML = '';
 
   const todayStr = getTodayDateStr();
 
@@ -578,16 +575,14 @@ function populateDateDropdowns() {
     const todayD = new Date(todayStr);
     const todayLabel = `Hari Ini (${dayNamesShort[todayD.getDay()]}, ${todayD.getDate()} ${monthNamesShort[todayD.getMonth()]}) - Luar ST`;
     if (camSelect) camSelect.add(new Option(todayLabel, todayStr));
-    if (manSelect) manSelect.add(new Option(todayLabel, todayStr));
   }
 
-  currentDays.forEach((day, idx) => {
+  currentDays.forEach((day) => {
     const d = new Date(day.date);
     const label = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]}`;
     const fullLabel = `${label} (WO: ${day.wo_number || '-'})`;
     
     if (camSelect) camSelect.add(new Option(fullLabel, day.date));
-    if (manSelect) manSelect.add(new Option(fullLabel, day.date));
   });
 
   // Set default selected date di Quick Bar ke HARI INI
@@ -596,13 +591,12 @@ function populateDateDropdowns() {
   if (quickDateInput) quickDateInput.value = chosenDate;
   if (quickDateLabel) {
     const d = new Date(chosenDate);
-    const isToday = chosenDate === todayStr;
     quickDateLabel.textContent = `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
   }
 
   // Sinkronkan juga pilihan awal dropdown modal kamera & manual jika belum dipilih
   if (camSelect && (!camSelect.value || !currentVal)) camSelect.value = chosenDate;
-  if (manSelect && (!manSelect.value || !currentVal)) manSelect.value = chosenDate;
+  if (manSelect && (!manSelect.value || !currentVal)) updateManualDateLabel(chosenDate);
 
   // Update Label Quick WO Trigger
   updateQuickWoTriggerLabel();
@@ -630,7 +624,7 @@ function updateQuickWoTriggerLabel() {
 // State Kalender Picker
 let calendarViewYear = null;
 let calendarViewMonth = null;
-let datePickerTarget = 'quick'; // 'quick' or 'edit-expense'
+let datePickerTarget = 'quick'; // 'quick', 'edit-expense', or 'manual'
 
 function renderInteractiveDatePicker() {
   const container = document.getElementById('interactive-date-grid');
@@ -641,12 +635,12 @@ function renderInteractiveDatePicker() {
   if (!container) return;
   container.innerHTML = '';
 
-  if (currentDays.length === 0) {
-    container.innerHTML = '<div style="grid-column: span 7; text-align:center; padding:12px; color:var(--muted); font-size:12px;">Tidak ada tanggal dinas.</div>';
-    return;
+  let activeDate = document.getElementById('quick-input-date')?.value || getTodayDateStr();
+  if (datePickerTarget === 'edit-expense') {
+    activeDate = document.getElementById('edit-exp-date')?.value || activeDate;
+  } else if (datePickerTarget === 'manual') {
+    activeDate = document.getElementById('manual-date-select')?.value || activeDate;
   }
-
-  const activeDate = document.getElementById('quick-input-date')?.value || getTodayDateStr();
   const sortedAsc = [...currentDays].sort((a, b) => new Date(a.date) - new Date(b.date));
 
   // Inisialisasi view month/year jika belum ada
@@ -746,6 +740,9 @@ function renderInteractiveDatePicker() {
         if (datePickerTarget === 'edit-expense') {
           updateEditExpDateLabel(dStr);
           document.getElementById('edit-exp-date')?.dispatchEvent(new Event('change'));
+        } else if (datePickerTarget === 'manual') {
+          updateManualDateLabel(dStr);
+          syncManualWoForDate(dStr);
         } else {
           selectQuickDate(dStr);
         }
@@ -778,6 +775,9 @@ function renderInteractiveDatePicker() {
         if (datePickerTarget === 'edit-expense') {
           updateEditExpDateLabel(dStr);
           document.getElementById('edit-exp-date')?.dispatchEvent(new Event('change'));
+        } else if (datePickerTarget === 'manual') {
+          updateManualDateLabel(dStr);
+          syncManualWoForDate(dStr);
         } else {
           selectQuickDate(dStr);
         }
@@ -839,19 +839,13 @@ function selectQuickDate(dateStr) {
 
   // Sinkronkan juga pilihan di modal kamera dan manual jika ada
   const camSelect = document.getElementById('camera-date-select');
-  const manSelect = document.getElementById('manual-date-select');
   if (camSelect) {
     if (![...camSelect.options].some(o => o.value === dateStr)) {
       camSelect.add(new Option(`${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} (Luar ST)`, dateStr));
     }
     camSelect.value = dateStr;
   }
-  if (manSelect) {
-    if (![...manSelect.options].some(o => o.value === dateStr)) {
-      manSelect.add(new Option(`${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} (Luar ST)`, dateStr));
-    }
-    manSelect.value = dateStr;
-  }
+  updateManualDateLabel(dateStr);
 
   updateQuickWoTriggerLabel();
   updateQuickUpdShortcutsUI();
@@ -1447,13 +1441,148 @@ function renderStHierarchy() {
   }
 }
 
+let manualSelectedFile = null;
+
+function updateManualDateLabel(dateStr) {
+  const inp = document.getElementById('manual-date-select');
+  const label = document.getElementById('manual-date-label');
+  const badge = document.getElementById('manual-date-badge');
+  const target = dateStr || getTodayDateStr();
+  if (inp) inp.value = target;
+
+  if (label) {
+    const d = new Date(target + 'T00:00:00');
+    label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  if (badge) {
+    const isStDay = currentDays.some(d => d.date === target);
+    const todayStr = getTodayDateStr();
+    if (isStDay) {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#dbeafe';
+      badge.style.color = '#1d4ed8';
+      badge.textContent = 'ST Aktif';
+    } else if (target < todayStr) {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#fef3c7';
+      badge.style.color = '#b45309';
+      badge.textContent = 'Tanggal Lewat';
+    } else {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#f1f5f9';
+      badge.style.color = '#475569';
+      badge.textContent = 'Luar ST';
+    }
+  }
+}
+
+function syncManualWoForDate(dateStr) {
+  const day = currentDays.find(d => d.date === dateStr);
+  if (day && day.wo_number) {
+    applySelectedWoToManual(day.wo_number, `WO #${day.wo_number}`);
+  }
+}
+
+function renderManualNoteRecommendations(category) {
+  const container = document.getElementById('manual-notes-chips');
+  const notesInput = document.getElementById('manual-notes');
+  if (!container) return;
+
+  const defaultsByCat = {
+    'Fuel': ['BBM Solar', 'Pertalite', 'Pertamax', 'Isi BBM SPBU'],
+    'Hotel': ['Penginapan Hotel', 'Laundry'],
+    'Taxi': ['Grab / Gojek', 'Tol', 'Parkir', 'Sewa Transport', 'Cuci Mobil'],
+    'Ticket': ['Tiket Pesawat', 'Tiket Kapal'],
+    'Airport Tax': ['Airport Tax', 'Wrapping Bagasi'],
+    'Upah Perjalanan Dinas': ['UPD Menginap', 'UPD Tidak Menginap'],
+    'UPD': ['UPD Menginap', 'UPD Tidak Menginap']
+  };
+
+  const catLower = (category || '').toLowerCase();
+  const historyForCat = (allExpenses || [])
+    .filter(e => (e.category || '').toLowerCase() === catLower && (e.keterangan || '').trim())
+    .map(e => e.keterangan.trim());
+
+  const merged = Array.from(new Set([
+    ...historyForCat,
+    ...(defaultsByCat[category] || ['Biaya Operasional'])
+  ])).slice(0, 6);
+
+  container.innerHTML = '';
+  merged.forEach(text => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.textContent = text;
+    chip.style.cssText = 'background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:11px;font-weight:750;padding:4px 10px;border-radius:999px;cursor:pointer;transition:all 0.12s;';
+    chip.onclick = () => {
+      if (notesInput) {
+        notesInput.value = text;
+        notesInput.focus();
+        notesInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    };
+    container.appendChild(chip);
+  });
+}
+
+function setManualReceiptFile(file, sourceLabel) {
+  if (!file) return;
+  manualSelectedFile = file;
+
+  const box = document.getElementById('manual-file-preview-box');
+  const img = document.getElementById('manual-img-preview');
+  const pdfIcon = document.getElementById('manual-pdf-icon');
+  const srcLbl = document.getElementById('manual-file-source-label');
+  const nameLbl = document.getElementById('manual-file-name');
+
+  if (box) box.style.display = 'flex';
+  if (srcLbl) srcLbl.textContent = `Sumber: ${sourceLabel}`;
+  if (nameLbl) nameLbl.textContent = file.name || 'file-nota';
+
+  if (file.type && file.type.startsWith('image/')) {
+    if (pdfIcon) pdfIcon.style.display = 'none';
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      if (img) {
+        img.src = e.target.result;
+        img.style.display = 'block';
+      }
+    };
+    reader.readAsDataURL(file);
+  } else {
+    if (img) {
+      img.style.display = 'none';
+      img.src = '';
+    }
+    if (pdfIcon) pdfIcon.style.display = 'inline';
+  }
+}
+
+function clearManualReceiptFile() {
+  manualSelectedFile = null;
+  const camInp = document.getElementById('manual-file-camera');
+  const galInp = document.getElementById('manual-file-gallery');
+  const box = document.getElementById('manual-file-preview-box');
+  const img = document.getElementById('manual-img-preview');
+  if (camInp) camInp.value = '';
+  if (galInp) galInp.value = '';
+  if (img) { img.src = ''; img.style.display = 'none'; }
+  if (box) box.style.display = 'none';
+}
+
 window.openQuickAddExpense = function(targetDate, dayId) {
+  const selectedBtn = document.querySelector('#manual-cat-grid .cat-btn.selected');
+  if (selectedBtn) selectedManualCategory = selectedBtn.dataset.cat;
+
   const day = currentDays.find(d => d.id === dayId) || currentDays.find(d => d.date === targetDate);
-  document.getElementById('manual-date-select').value = targetDate;
+  updateManualDateLabel(targetDate || getTodayDateStr());
   document.getElementById('manual-amount').value = '';
   document.getElementById('manual-notes').value = '';
-  document.getElementById('manual-wo').value = day ? (day.wo_number || '') : '';
-  document.getElementById('manual-receipt-file').value = '';
+  const woNum = day ? (day.wo_number || '') : '';
+  applySelectedWoToManual(woNum, woNum ? `WO #${woNum}` : '');
+  clearManualReceiptFile();
+  renderManualNoteRecommendations(selectedManualCategory);
   openModal('modal-manual');
 };
 
@@ -2490,16 +2619,48 @@ function setupEventListeners() {
   const btnInpManual = document.getElementById('btn-input-manual');
   if (btnInpManual) {
     btnInpManual.onclick = () => {
+      const selectedBtn = document.querySelector('#manual-cat-grid .cat-btn.selected');
+      if (selectedBtn) selectedManualCategory = selectedBtn.dataset.cat;
+
+      const activeQuickDate = document.getElementById('quick-input-date')?.value || getTodayDateStr();
+      updateManualDateLabel(activeQuickDate);
+
       document.getElementById('manual-amount').value = '';
       document.getElementById('manual-notes').value = '';
       
-      const defaultWo = currentDays.length > 0 ? (currentDays[0].wo_number || '') : '';
+      const matchingDay = currentDays.find(d => d.date === activeQuickDate) || currentDays[0];
+      const defaultWo = matchingDay ? (matchingDay.wo_number || '') : '';
       applySelectedWoToManual(defaultWo, defaultWo ? `WO #${defaultWo}` : '');
       
-      document.getElementById('manual-receipt-file').value = '';
+      clearManualReceiptFile();
+      renderManualNoteRecommendations(selectedManualCategory);
       openModal('modal-manual');
     };
   }
+
+  document.getElementById('btn-manual-open-date')?.addEventListener('click', () => {
+    const curDate = document.getElementById('manual-date-select')?.value || getTodayDateStr();
+    if (curDate) {
+      const d = new Date(curDate + 'T00:00:00');
+      calendarViewYear = d.getFullYear();
+      calendarViewMonth = d.getMonth();
+    }
+    datePickerTarget = 'manual';
+    renderInteractiveDatePicker();
+    openModal('modal-date-picker');
+  });
+
+  const manualFileCamera = document.getElementById('manual-file-camera');
+  const manualFileGallery = document.getElementById('manual-file-gallery');
+  document.getElementById('btn-manual-source-camera')?.addEventListener('click', () => manualFileCamera?.click());
+  document.getElementById('btn-manual-source-gallery')?.addEventListener('click', () => manualFileGallery?.click());
+  manualFileCamera?.addEventListener('change', () => {
+    if (manualFileCamera.files.length > 0) setManualReceiptFile(manualFileCamera.files[0], 'Foto Langsung');
+  });
+  manualFileGallery?.addEventListener('change', () => {
+    if (manualFileGallery.files.length > 0) setManualReceiptFile(manualFileGallery.files[0], 'Galeri / File');
+  });
+  document.getElementById('btn-manual-clear-file')?.addEventListener('click', clearManualReceiptFile);
 
   document.getElementById('btn-cancel-manual').onclick = () => closeModal('modal-manual');
 
@@ -2508,6 +2669,7 @@ function setupEventListeners() {
       document.querySelectorAll('#manual-cat-grid .cat-btn').forEach(b => b.classList.remove('selected'));
       btn.classList.add('selected');
       selectedManualCategory = btn.dataset.cat;
+      renderManualNoteRecommendations(selectedManualCategory);
 
       // Show/Hide opsi tarif UPD jika kategori UPD dipilih
       const updWrap = document.getElementById('manual-upd-type-wrap');
@@ -2562,9 +2724,25 @@ function setupEventListeners() {
       return;
     }
 
-    const dateVal = document.getElementById('manual-date-select').value;
-    const day = currentDays.find(d => d.date === dateVal);
+    const dateVal = document.getElementById('manual-date-select').value || getTodayDateStr();
+    const woVal = document.getElementById('manual-wo').value.trim();
+    const notesVal = document.getElementById('manual-notes').value.trim();
 
+    if (!woVal) {
+      alert('Nomor WO wajib dipilih/diisi.');
+      return;
+    }
+    if (!notesVal) {
+      alert('Keterangan wajib diisi.');
+      return;
+    }
+    const isUpd = ['UPD', 'UPAH PERJALANAN DINAS'].includes((selectedManualCategory || '').toUpperCase());
+    if (!isUpd && !manualSelectedFile) {
+      alert('Foto/bukti nota wajib dilampirkan (pilih Foto Langsung atau Dari Galeri).');
+      return;
+    }
+
+    const day = currentDays.find(d => d.date === dateVal);
     const formData = new FormData();
     if (day && currentSt) {
       formData.append('st_id', currentSt.id);
@@ -2573,20 +2751,31 @@ function setupEventListeners() {
     formData.append('date', dateVal);
     formData.append('category', selectedManualCategory);
     formData.append('amount', amount);
-    formData.append('wo_number', document.getElementById('manual-wo').value.trim());
-    formData.append('keterangan', document.getElementById('manual-notes').value.trim());
+    formData.append('wo_number', woVal);
+    formData.append('keterangan', notesVal);
 
-    const manualFileInput = document.getElementById('manual-receipt-file');
-    if (manualFileInput.files.length > 0) {
-      formData.append('receipt', manualFileInput.files[0]);
+    if (manualSelectedFile) {
+      formData.append('receipt', manualSelectedFile);
     }
 
-    await fetch('/api/expenses', { method: 'POST', body: formData });
-    closeModal('modal-manual');
-    if (currentSt) {
-      await loadStDetail(currentSt.id);
+    const saveBtn = document.getElementById('btn-save-manual');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Menyimpan...'; }
+
+    try {
+      const res = await fetch('/api/expenses', { method: 'POST', body: formData });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert('Gagal menyimpan: ' + (errData.error || res.statusText));
+        return;
+      }
+      closeModal('modal-manual');
+      if (currentSt) {
+        await loadStDetail(currentSt.id);
+      }
+      await checkUnassignedExpenses();
+    } finally {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Simpan'; }
     }
-    await checkUnassignedExpenses();
   };
 
   const setTopNavActive = (activeId) => {

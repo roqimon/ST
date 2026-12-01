@@ -607,7 +607,8 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   if (!(keterangan || '').trim()) {
     return res.status(400).json({ error: 'Keterangan wajib diisi untuk setiap pengeluaran.' });
   }
-  if ((category || '').toUpperCase() !== 'UPD' && !req.file) {
+  const catUpper = (category || '').trim().toUpperCase();
+  if (catUpper !== 'UPD' && catUpper !== 'UPAH PERJALANAN DINAS' && !req.file) {
     return res.status(400).json({ error: 'Nota wajib dilampirkan untuk pengeluaran selain UPD.' });
   }
   const receipt_path = req.file ? `/uploads/${req.file.filename}` : '';

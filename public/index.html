@@ -368,9 +368,20 @@
     <h3 style="font-size: 16px; margin-bottom: 12px;">⌨️ Input Manual</h3>
     
     <div class="form-group">
-      <label class="form-label">Tanggal</label>
-      <select id="manual-date-select" class="form-control">
-      </select>
+      <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>📅 Tanggal Pengeluaran</span>
+        <span style="font-size:11px; color:var(--bp-orange); font-weight:800;">Pilih dari Kalender ›</span>
+      </label>
+      <button type="button" id="btn-manual-open-date" class="form-control"
+              style="height: 44px; border-radius: 12px; background: #ffffff; border: 1.5px solid var(--bp-orange-border); display: flex; align-items: center; justify-content: space-between; padding: 0 12px; cursor: pointer; text-align: left; width: 100%;">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <span style="font-size:15px;">🗓️</span>
+          <span id="manual-date-label" style="font-size: 13px; font-weight: 800; color: #1e293b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Pilih Tanggal</span>
+          <span id="manual-date-badge" style="display:none; font-size:10px; font-weight:800; padding:2px 6px; border-radius:6px; white-space:nowrap;"></span>
+        </div>
+        <span style="font-size: 11px; color: var(--bp-orange); font-weight: 850; margin-left:6px;">▼</span>
+      </button>
+      <input type="hidden" id="manual-date-select" value="" />
     </div>
 
     <div class="form-group">
@@ -416,13 +427,42 @@
     </div>
 
     <div class="form-group">
-      <label class="form-label">Keterangan</label>
-      <input type="text" id="manual-notes" list="expense-notes-suggestions" class="form-control" placeholder="Keterangan singkat" />
+      <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>📝 Keterangan</span>
+        <span style="font-size:10.5px; color:var(--muted); font-weight:600;">Pilih saran atau ketik manual</span>
+      </label>
+      <input type="text" id="manual-notes" list="expense-notes-suggestions" class="form-control" placeholder="Ketik manual atau pilih rekomendasi di bawah..." autocomplete="off" />
+      <div id="manual-notes-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
     </div>
 
     <div class="form-group">
-      <label class="form-label">Foto Struk (Opsional)</label>
-      <input type="file" id="manual-receipt-file" accept="image/*,application/pdf" class="form-control" />
+      <label class="form-label">📷 Foto / Bukti Struk <span style="font-weight:600; color:var(--muted);">(Kamera / Galeri)</span></label>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <button type="button" id="btn-manual-source-camera" style="height: 44px; border-radius: 12px; border: 1.5px solid var(--bp-orange); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-weight: 800; font-size: 12.5px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
+          <span style="font-size: 16px;">📷</span>
+          <span>1. Foto Langsung</span>
+        </button>
+
+        <button type="button" id="btn-manual-source-gallery" style="height: 44px; border-radius: 12px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #334155; font-weight: 800; font-size: 12.5px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
+          <span style="font-size: 16px;">🖼️</span>
+          <span>2. Dari Galeri</span>
+        </button>
+      </div>
+
+      <input type="file" id="manual-file-camera" accept="image/*" capture="environment" style="display:none;" />
+      <input type="file" id="manual-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+
+      <div id="manual-file-preview-box" style="display:none; margin-top:8px; padding:10px 12px; background:#f8fafc; border-radius:12px; border:1px dashed var(--line); align-items:center; justify-content:space-between; gap:10px;">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+          <img id="manual-img-preview" src="" style="display:none; width:44px; height:44px; object-fit:cover; border-radius:8px; border:1px solid var(--line); flex-shrink:0;" />
+          <span id="manual-pdf-icon" style="display:none; font-size:24px; flex-shrink:0;">📄</span>
+          <div style="min-width:0;">
+            <div id="manual-file-source-label" style="font-size:10.5px; font-weight:800; color:var(--bp-orange-dark);"></div>
+            <div id="manual-file-name" style="font-size:11.5px; color:#334155; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></div>
+          </div>
+        </div>
+        <button type="button" id="btn-manual-clear-file" style="border:none; background:#fee2e2; color:#dc2626; font-size:11px; font-weight:800; padding:5px 9px; border-radius:8px; cursor:pointer; flex-shrink:0;">✕ Hapus</button>
+      </div>
     </div>
 
     <div class="btn-row">
