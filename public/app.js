@@ -483,11 +483,17 @@ async function loadStDetail(stId) {
     document.getElementById('st-title-display').textContent = currentSt.title;
     document.getElementById('st-advance-val').textContent = fmtRp(currentSt.advance_money);
 
-    // Calculate total including UPD of each day
-    let grandTotalExpense = 0;
-    currentDays.forEach(d => {
-      grandTotalExpense += (d.upd_amount || 0);
+    // Calculate total including UPD of each day (hindari double-count jika UPD sudah tercatat di allExpenses)
+    const hasUpdInExpenses = allExpenses.some(e => {
+      const desc = (e.description || '').toUpperCase();
+      return desc.includes('UPD') || desc.includes('UPAH PERJALANAN DINAS');
     });
+    let grandTotalExpense = 0;
+    if (!hasUpdInExpenses) {
+      currentDays.forEach(d => {
+        grandTotalExpense += (d.upd_amount || 0);
+      });
+    }
     allExpenses.forEach(e => {
       grandTotalExpense += (e.amount || 0);
     });
