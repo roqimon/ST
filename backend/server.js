@@ -526,13 +526,30 @@ app.post('/api/wo/sync', async (req, res) => {
       // Auto-link pengeluaran non-ST yang masuk dalam rentang tanggal ST ini
       autoLinkUnassignedExpensesToSt(stId);
 
-      // Simpan rincian pengeluaran hasil sync dari portal BP jika ST belum memiliki pengeluaran di DB lokal
+      // Simpan atau perbarui rincian pengeluaran hasil sync dari portal BP
       if (Array.isArray(st.expenses) && st.expenses.length > 0) {
         const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
         if (!expCountRow || expCountRow.cnt === 0) {
           const insExp = db.prepare("INSERT INTO expenses (st_id, date, category, keterangan, amount, wo_number) VALUES (?, ?, ?, ?, ?, ?)");
           for (const ex of st.expenses) {
             insExp.run(stId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null);
+          }
+        } else {
+          // Backfill wo_number yang masih kosong di expenses & daily_plans jika di PPNet sudah ada WO-nya
+          const updExpWo = db.prepare(`
+            UPDATE expenses SET wo_number = ?
+            WHERE st_id = ? AND date = ? AND amount = ? AND (wo_number IS NULL OR wo_number = '')
+          `);
+          const updPlanWo = db.prepare(`
+            UPDATE daily_plans SET wo_number = ?
+            WHERE st_id = ? AND date = ? AND (wo_number IS NULL OR wo_number = '')
+          `);
+          for (const ex of st.expenses) {
+            if (ex.wo_number) {
+              const exDate = ex.date || st.start_date;
+              updExpWo.run(ex.wo_number, stId, exDate, ex.amount);
+              updPlanWo.run(ex.wo_number, stId, exDate);
+            }
           }
         }
       }

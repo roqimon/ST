@@ -1166,8 +1166,15 @@ function renderStHierarchy() {
     const d = new Date(day.date);
     const dayExps = allExpenses.filter(e => e.date === day.date);
 
-    // Calculate Total for this specific Date (UPD + Expenses)
-    let dayTotal = day.upd_amount || 0;
+    const hasDayUpdExpense = dayExps.some(e => {
+      const desc = (e.description || '').toUpperCase();
+      const cat = (e.category || '').toUpperCase();
+      return desc.includes('UPD') || desc.includes('UPAH PERJALANAN DINAS') || cat.includes('UPD') || cat.includes('UPAH PERJALANAN DINAS');
+    });
+    const skipDailyPlanUpd = isStFinished(currentSt) || hasDayUpdExpense;
+
+    // Calculate Total for this specific Date (UPD + Expenses, hindari double-count jika UPD sudah ada di expenses / ST close)
+    let dayTotal = skipDailyPlanUpd ? 0 : (day.upd_amount || 0);
     dayExps.forEach(e => dayTotal += e.amount);
 
     const isExpanded = expandedDayIds.has(day.id);
@@ -1200,8 +1207,8 @@ function renderStHierarchy() {
     const txList = document.createElement('div');
     txList.className = 'tx-list';
 
-    // Item UPD (Harian) - WO melekat pada baris UPD ini
-    if (day.upd_amount > 0) {
+    // Item UPD (Harian) - WO melekat pada baris UPD ini (lewati jika sudah ada UPD di expenses / ST sudah close)
+    if (day.upd_amount > 0 && !skipDailyPlanUpd) {
       const updRow = document.createElement('div');
       updRow.className = 'tx-item';
       updRow.title = 'Klik untuk mengatur WO atau tarif UPD hari ini';
