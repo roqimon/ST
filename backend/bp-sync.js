@@ -239,7 +239,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
   const tryFetchData = async (activeCookie) => {
     // 1. Ambil WO
     const woMap = new Map();
-    for (let page = 1; page <= 1; page++) {
+    for (let page = 1; page <= 5; page++) {
       const pageUrl = page === 1
         ? `${LIST_WO_URL}?apply_filter=Y&clear_filter=Y`
         : `${LIST_WO_URL}?PAGEN_1=${page}&apply_filter=Y&clear_filter=Y`;
