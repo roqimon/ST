@@ -135,6 +135,7 @@ export function parseSuratTugasHtml(html) {
     const idxTglMulai = findCol(['tanggal mulai', 'tgl mulai'], 8);
     const idxTglSelesai = findCol(['tanggal selesai', 'tgl selesai'], 9);
     const idxKeperluan = findCol(['keperluan', 'agenda', 'tujuan'], 10);
+    const idxCustomer = findCol(['customer', 'pelanggan', 'perusahaan'], 11);
     const idxLokasi = findCol(['lokasi', 'tempat'], 12);
     const idxStatus = findCol(['status', 'approval'], 14);
 
@@ -152,6 +153,7 @@ export function parseSuratTugasHtml(html) {
         const tgl_mulai_raw = cells[idxTglMulai] || ''; // DD/MM/YYYY
         const tgl_selesai_raw = cells[idxTglSelesai] || ''; // DD/MM/YYYY
         const keperluan = cells[idxKeperluan] || 'Dinas Lapangan';
+        const customer = cells[idxCustomer] || '';
         const lokasi = cells[idxLokasi] || '';
         const rawStatus = (cells[idxStatus] || '').trim();
         const status = /dept\s*head\s*\(\s*approved\s*\)|approved|selesai|closed/i.test(rawStatus)
