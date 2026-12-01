@@ -512,9 +512,9 @@ app.post('/api/wo/sync', async (req, res) => {
       if (Array.isArray(st.expenses) && st.expenses.length > 0) {
         const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
         if (!expCountRow || expCountRow.cnt === 0) {
-          const insExp = db.prepare("INSERT INTO expenses (st_id, user_id, date, category, description, amount) VALUES (?, ?, ?, ?, ?, ?)");
+          const insExp = db.prepare("INSERT INTO expenses (st_id, user_id, date, category, description, amount, wo_number) VALUES (?, ?, ?, ?, ?, ?, ?)");
           for (const ex of st.expenses) {
-            insExp.run(stId, userId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount);
+            insExp.run(stId, userId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null);
           }
         }
       }

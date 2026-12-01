@@ -245,47 +245,35 @@ export function parseSuratTugasDetailHtml(html) {
   const tableMatches = [...html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/gi)];
   for (const tbl of tableMatches) {
     const tHtml = tbl[0];
-    if (!/nominal|jumlah|biaya|total|keterangan|uraian|tanggal/i.test(tHtml)) continue;
+    if (!/Uang Muka/i.test(tHtml) || !/Tanggal Kuitansi/i.test(tHtml)) continue;
     const rows = [...tHtml.matchAll(/<tr[\s\S]*?<\/tr>/gi)];
+    let currentCategory = 'Lainnya';
     for (let i = 1; i < rows.length; i++) {
       const cells = [...rows[i][0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
         .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-      if (cells.length < 2) continue;
+      if (cells.length < 4) continue;
 
-      let amount = 0;
+      if (cells[0]) currentCategory = cells[0];
+      const nilaiRaw = cells[2] || '';
+      const ketRaw = cells[3] || '';
+      const tglRaw = cells[4] || '';
+      const woRaw = (cells[6] || '').trim();
+
+      const cleanNilai = nilaiRaw.replace(/Rp\.?\s*/gi, '').replace(/\.\d{2}$/, '').replace(/[^\d]/g, '');
+      const amount = parseInt(cleanNilai, 10) || 0;
+      if (amount <= 0) continue;
+
       let dateStr = null;
-      let desc = '';
+      const dm = tglRaw.match(/(\d{2})[\/\-](\d{2})[\/\-](\d{4})/);
+      if (dm) dateStr = `${dm[3]}-${dm[2]}-${dm[1]}`;
 
-      for (const c of cells) {
-        if (!dateStr) {
-          const dm = c.match(/(\d{2})[\/\-](\d{2})[\/\-](\d{4})/);
-          if (dm) dateStr = `${dm[3]}-${dm[2]}-${dm[1]}`;
-          else {
-            const iso = c.match(/(\d{4})-(\d{2})-(\d{2})/);
-            if (iso) dateStr = iso[0];
-          }
-        }
-        const amtMatch = c.match(/(?:Rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,})/i);
-        if (amtMatch) {
-          const parsed = parseInt(amtMatch[1].replace(/[.,]/g, ''), 10);
-          if (parsed >= 1000 && parsed > amount) amount = parsed;
-        }
-        if (c.length > 3 && !/^\d+$/.test(c) && !/^(Rp\.?\s*)?[\d.,]+$/i.test(c) && !/^\d{2}[\/\-]\d{2}[\/\-]\d{4}$/.test(c)) {
-          if (c.length > desc.length) desc = c;
-        }
-      }
-
-      if (amount > 0 && desc) {
-        expenses.push({
-          date: dateStr,
-          description: desc.slice(0, 120),
-          amount,
-          category: /hotel|penginapan|inap/i.test(desc) ? 'Hotel'
-            : /bensin|bbm|solar|pertalite|pertamax|tol|parkir|transport|ojek|grab|gojek|taxi|tiket/i.test(desc) ? 'Transport'
-            : /makan|konsumsi|minum|snack/i.test(desc) ? 'Makan'
-            : 'Lainnya'
-        });
-      }
+      expenses.push({
+        date: dateStr,
+        description: ketRaw || currentCategory,
+        amount,
+        category: currentCategory,
+        wo_number: /^\d{6,}$/.test(woRaw) ? woRaw : null
+      });
     }
   }
   return expenses;
@@ -366,9 +354,9 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const stHtml = await listStRes.text();
     const { stList, employeeProfile } = parseSuratTugasHtml(stHtml);
 
-    // 2b. Tarik rincian pengeluaran untuk ST yang sudah DECLARED (maks 15 ST terbaru)
+    // 2b. Tarik rincian pengeluaran untuk ST yang memiliki detail_path (maks 15 ST terbaru)
     if (!options.skipDetails) {
-      const declaredWithPath = stList.filter(s => s.status === 'DECLARED' && s.detail_path).slice(0, 15);
+      const declaredWithPath = stList.filter(s => s.detail_path).slice(0, 15);
       const ST_BATCH = 5;
       for (let i = 0; i < declaredWithPath.length; i += ST_BATCH) {
         const batch = declaredWithPath.slice(i, i + ST_BATCH);
