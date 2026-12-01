@@ -473,6 +473,15 @@ app.post('/api/wo/sync', async (req, res) => {
       VALUES (?, ?, ?)
     `);
 
+    // Hapus data lama yang salah ter-sync sebagai nomor deklarasi (BP/HC/DKL/...)
+    const staleDklRows = db.prepare("SELECT id FROM surat_tugas WHERE user_id = ? AND st_number LIKE 'BP/HC/DKL/%'").all(userId);
+    for (const row of staleDklRows) {
+      db.prepare("DELETE FROM expenses WHERE st_id = ?").run(row.id);
+      db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
+      db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
+      db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
+    }
+
     for (const st of result.stList) {
       if (!st.st_number || !st.start_date || !st.end_date) continue;
       const existing = checkStStmt.get(st.st_number, userId);
