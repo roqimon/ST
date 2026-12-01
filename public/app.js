@@ -2474,10 +2474,26 @@ function setupEventListeners() {
     await checkUnassignedExpenses();
   };
 
-  // ST Picker Handlers
+  const setTopNavActive = (activeId) => {
+    ['btn-st-list', 'btn-wo-list'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('active', id === activeId);
+    });
+  };
+
+  document.querySelector('.brand-wrap')?.addEventListener('click', () => {
+    closeModal('modal-st-picker');
+    closeModal('modal-full-wo-list');
+    setTopNavActive(null);
+  });
+
+  // ST Picker Handlers (Full Page)
   document.getElementById('btn-st-list').onclick = async () => {
     try {
-      // Ambil seluruh ST tersimpan (tidak dibatasi hanya 2) agar semua ST aktif terlihat
+      closeModal('modal-full-wo-list');
+      const stModal = document.getElementById('modal-st-picker');
+      if (stModal) stModal.classList.add('full-page-mode');
+      setTopNavActive('btn-st-list');
       const res = await fetch('/api/st');
       const sts = await res.json();
       renderStPickerList(sts);
@@ -2487,8 +2503,29 @@ function setupEventListeners() {
     }
   };
 
+  // WO List Handlers (Full Page)
+  document.getElementById('btn-wo-list')?.addEventListener('click', async () => {
+    closeModal('modal-st-picker');
+    const woModal = document.getElementById('modal-full-wo-list');
+    if (woModal) woModal.classList.add('full-page-mode');
+    setTopNavActive('btn-wo-list');
+    activeWoPickerTarget = 'header-search';
+    const searchInp = document.getElementById('full-wo-search');
+    if (searchInp) searchInp.value = '';
+    if (!allMasterWos || allMasterWos.length === 0) {
+      try {
+        const res = await fetch('/api/wo');
+        if (res.ok) allMasterWos = await res.json();
+      } catch (e) {}
+    }
+    renderFullWoPickerList('');
+    openModal('modal-full-wo-list');
+  });
+
   // Master WO Search Handlers dari tombol icon header
   document.getElementById('btn-master-wo')?.addEventListener('click', () => {
+    const woModal = document.getElementById('modal-full-wo-list');
+    if (woModal) woModal.classList.remove('full-page-mode');
     activeWoPickerTarget = 'header-search';
     const searchInp = document.getElementById('full-wo-search');
     if (searchInp) searchInp.value = '';
