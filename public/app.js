@@ -514,18 +514,18 @@ async function loadStDetail(stId) {
     const totalExpEl = document.getElementById('st-total-expense-val');
     if (totalExpEl) totalExpEl.textContent = `Total: ${fmtRp(grandTotalExpense)}`;
 
-    const finished = isStFinished(currentSt);
+    const locked = isStLocked(currentSt);
 
-    // Sembunyikan form Catat cepat jika ST sudah close
+    // Sembunyikan form Catat cepat jika ST sudah close atau ON_PROGRESS (belum di-unlock)
     const quickCard = document.querySelector('.home-quick-card');
     if (quickCard) {
-      quickCard.style.display = finished ? 'none' : '';
+      quickCard.style.display = locked ? 'none' : '';
     }
 
-    // Sembunyikan daftar duplikat di bawah jika ST sudah close
+    // Sembunyikan daftar duplikat di bawah jika ST sudah close atau terkunci
     const homeExpListEl = document.getElementById('home-expense-list');
     if (homeExpListEl) {
-      if (finished) {
+      if (locked) {
         homeExpListEl.style.display = 'none';
         homeExpListEl.innerHTML = '';
       } else {
@@ -538,8 +538,8 @@ async function loadStDetail(stId) {
     // Populate dropdowns in modals
     populateDateDropdowns();
 
-    // Default semua tanggal terbuka untuk ST yang sudah close
-    if (finished) {
+    // Default semua tanggal terbuka untuk ST yang terkunci (close / on progress)
+    if (locked) {
       expandedDayIds = new Set(currentDays.map(d => d.id));
     }
 
@@ -549,10 +549,10 @@ async function loadStDetail(stId) {
     // Check & update Unassigned Staging Box
     await checkUnassignedExpenses();
 
-    // Sembunyikan tombol Deklarasikan ST jika ST sudah close / selesai deklarasi
+    // Sembunyikan tombol Deklarasikan ST jika ST sudah close atau ON_PROGRESS (belum di-unlock)
     const btnDeklarasi = document.getElementById('btn-deklarasi-action');
     if (btnDeklarasi) {
-      btnDeklarasi.style.display = isStFinished(currentSt) ? 'none' : '';
+      btnDeklarasi.style.display = locked ? 'none' : '';
     }
   } catch (err) {
     console.error('Error load ST detail:', err);
@@ -1149,15 +1149,29 @@ function renderStHierarchy() {
   const container = document.getElementById('st-hierarchy-container');
   container.innerHTML = '';
 
-  if (isStFinished(currentSt) && currentDays.length > 0) {
+  const locked = isStLocked(currentSt);
+  const onProgress = isStOnProgress(currentSt);
+
+  if ((locked || onProgress) && currentDays.length > 0) {
     const allExpanded = currentDays.every(d => expandedDayIds.has(d.id));
+    const unlockBtnHtml = onProgress
+      ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
+          ${locked ? '🔓 Unlock Revisi' : '🔒 Kunci Kembali'}
+        </button>`
+      : '';
+    const toggleAllBtnHtml = locked
+      ? `<button type="button" onclick="toggleAllDayAccordions(${!allExpanded})" style="background:#ffffff; border:1px solid var(--line); border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:var(--bp-orange-dark); cursor:pointer;">
+          ${allExpanded ? '▲ Tutup Semua' : '▼ Buka Semua'}
+        </button>`
+      : '';
     const toolbar = document.createElement('div');
-    toolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; padding:0 2px;';
+    toolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:0 2px;';
     toolbar.innerHTML = `
-      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 Histori Pengeluaran (${currentDays.length} Hari)</span>
-      <button type="button" onclick="toggleAllDayAccordions(${!allExpanded})" style="background:#ffffff; border:1px solid var(--line); border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:var(--bp-orange-dark); cursor:pointer;">
-        ${allExpanded ? '▲ Tutup Semua' : '▼ Buka Semua'}
-      </button>
+      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 ${onProgress ? 'On Progress' : 'Histori Pengeluaran'} (${currentDays.length} Hari)</span>
+      <div style="display:flex; align-items:center; gap:6px;">
+        ${unlockBtnHtml}
+        ${toggleAllBtnHtml}
+      </div>
     `;
     container.appendChild(toolbar);
   }
@@ -1171,7 +1185,7 @@ function renderStHierarchy() {
       const cat = (e.category || '').toUpperCase();
       return desc.includes('UPD') || desc.includes('UPAH PERJALANAN DINAS') || cat.includes('UPD') || cat.includes('UPAH PERJALANAN DINAS');
     });
-    const skipDailyPlanUpd = isStFinished(currentSt) || hasDayUpdExpense;
+    const skipDailyPlanUpd = locked || hasDayUpdExpense;
 
     // Calculate Total for this specific Date (UPD + Expenses, hindari double-count jika UPD sudah ada di expenses / ST close)
     let dayTotal = skipDailyPlanUpd ? 0 : (day.upd_amount || 0);
@@ -1305,8 +1319,8 @@ function renderStHierarchy() {
       `;
     }
 
-    // Tombol Cepat Tambah Pengeluaran Langsung di Tanggal Ini (sembunyikan jika ST sudah close)
-    if (!isStFinished(currentSt)) {
+    // Tombol Cepat Tambah Pengeluaran Langsung di Tanggal Ini (sembunyikan jika ST terkunci: close / on_progress)
+    if (!locked) {
       const addExpenseBtn = document.createElement('div');
       addExpenseBtn.style.cssText = 'padding: 8px 12px; margin-top: 6px; display: flex; justify-content: flex-end;';
       addExpenseBtn.innerHTML = `
@@ -3467,8 +3481,28 @@ window.filterStPicker = function(filter) {
 };
 
 function isStFinished(st) {
+  if (!st) return false;
   const rawStatus = (st.status || '').toUpperCase();
   return rawStatus.includes('APPROVED') || rawStatus.includes('CONFIRMED') || rawStatus.includes('COMPLETED') || rawStatus === 'CLOSED' || rawStatus.includes('DECLARED') || rawStatus.includes('SELESAI') || rawStatus.includes('DONE') || rawStatus.includes('VERIFIED') || rawStatus.includes('FINISH');
+}
+
+let unlockedStIds = new Set();
+
+function isStOnProgress(st) {
+  return Boolean(st && (st.status || '').toUpperCase() === 'ON_PROGRESS');
+}
+
+function isStLocked(st) {
+  return isStFinished(st) || (isStOnProgress(st) && !unlockedStIds.has(st.id));
+}
+
+function toggleUnlockSt(stId) {
+  if (unlockedStIds.has(stId)) {
+    unlockedStIds.delete(stId);
+  } else {
+    unlockedStIds.add(stId);
+  }
+  loadStDetail(stId);
 }
 
 function isValidIsoDate(d) {

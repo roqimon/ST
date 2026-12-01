@@ -128,6 +128,7 @@ export function parseSuratTugasHtml(html) {
       return idx >= 0 ? idx : fallbackIdx;
     };
 
+    const idxNoDekl = findCol(['no. registrasi deklarasi', 'no registrasi deklarasi'], 1);
     const idxNoSt = findCol(['no. registrasi pengajuan', 'no. surat tugas', 'no surat tugas', 'no. st', 'no st'], 2);
     const idxPemohon = findCol(['pemohon', 'nama'], 4);
     const idxNrp = findCol(['nrp'], 5);
@@ -155,10 +156,14 @@ export function parseSuratTugasHtml(html) {
         const keperluan = cells[idxKeperluan] || 'Dinas Lapangan';
         const customer = cells[idxCustomer] || '';
         const lokasi = cells[idxLokasi] || '';
+        const no_deklarasi = (cells[idxNoDekl] || '').trim();
         const rawStatus = (cells[idxStatus] || '').trim();
-        const status = /dept\s*head\s*\(\s*approved\s*\)|approved|selesai|closed/i.test(rawStatus)
-          ? 'DECLARED'
-          : 'ACTIVE';
+        let status = 'ACTIVE';
+        if (/dept\s*head\s*\(\s*approved\s*\)|approved|confirmed|selesai|closed/i.test(rawStatus)) {
+          status = 'DECLARED';
+        } else if (no_deklarasi && no_deklarasi !== '-') {
+          status = 'ON_PROGRESS';
+        }
         const hrefMatch = row.match(/href=["']([^"']*(?:deklarasi|detail|view|ID=)[^"']*)["']/i);
         const detail_path = hrefMatch ? hrefMatch[1].replace(/&amp;/g, '&') : '';
 
@@ -505,36 +510,11 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const listStRes = await fetch(LIST_ST_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders });
     const stHtml = await listStRes.text();
     const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
+    const pengajuanProfile = null;
+    console.log(`[BP Sync] deklarasi=${deklarasiList.length}`);
 
-    let pengajuanList = [];
-    let pengajuanProfile = null;
-    try {
-      const listPengajuanRes = await fetch(LIST_PENGAJUAN_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders });
-      if (listPengajuanRes.ok) {
-        const pengajuanHtml = await listPengajuanRes.text();
-        const parsedPengajuan = parsePengajuanDinasHtml(pengajuanHtml);
-        pengajuanList = parsedPengajuan.stList || [];
-        pengajuanProfile = parsedPengajuan.employeeProfile;
-      }
-    } catch {
-      // Abaikan jika parsing pengajuan gagal agar sync deklarasi tetap berjalan
-    }
-    console.log(`[BP Sync] deklarasi=${deklarasiList.length}, pengajuan=${pengajuanList.length}`);
-
-    // Gabungkan daftar ST:
-    // - Dari list_pengajuandinas.php: hanya masukkan yang sudah APPROVED (yang belum approve/cancel diabaikan),
-    //   dan status deklarasinya diset ACTIVE jika belum ada di list_deklarasidinas.php.
-    // - Dari list_deklarasidinas.php: prioritaskan data & status deklarasinya jika st_number sama.
-    const stMap = new Map();
-    for (const st of pengajuanList) {
-      if (st.st_number) {
-        stMap.set(st.st_number, st);
-      }
-    }
-    for (const st of deklarasiList) {
-      if (st.st_number) stMap.set(st.st_number, st);
-    }
-    const stList = Array.from(stMap.values());
+    // Fokus hanya pada list_deklarasidinas.php (sumber paling valid)
+    const stList = deklarasiList.filter(st => Boolean(st.st_number));
     const finalEmployeeProfile = employeeProfile || pengajuanProfile;
 
     // 2b. Tarik rincian pengeluaran untuk ST yang memiliki detail_path
