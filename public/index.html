@@ -204,8 +204,8 @@
   </section>
 
   <!-- ==================== INDEPENDENT VIEW: DAFTAR WO ==================== -->
-  <section id="wo-inline-section" class="inline-page-section" style="display:none;">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+  <section id="wo-inline-section" class="inline-page-section" style="display:none; overflow:hidden; padding-bottom:0;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-shrink:0;">
       <div style="display:flex; align-items:center; gap:8px;">
         <button type="button" class="btn-back-modal" id="btn-back-full-wo" 
                 style="border:0; background:#f1f5f9; width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:16px; cursor:pointer; color:var(--ink); font-weight:800;" 
@@ -217,17 +217,13 @@
       <span style="font-size:11px; background:var(--bp-orange-light); color:var(--bp-orange-dark); padding:3px 10px; border-radius:12px; font-weight:800;" id="full-wo-count">25 WO</span>
     </div>
 
-    <p style="font-size: 12px; color: var(--muted); margin-bottom: 12px; padding-left: 42px;">
-      Pilih WO tujuan untuk hari kerja ini. Urutan dari yang paling baru dibuat.
-    </p>
-
-    <div style="position: relative; margin-bottom: 12px;">
+    <div style="position: relative; margin-bottom: 12px; flex-shrink: 0;">
       <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 14px; opacity: 0.6;">🔍</span>
       <input type="text" id="full-wo-search" class="form-control" placeholder="Cari nomor WO, customer, unit, atau SN..." 
              style="padding-left: 36px; height: 42px; border-radius: 12px; font-size: 12.5px; font-weight: 600; background: #fff;" autocomplete="off" />
     </div>
 
-    <div id="full-wo-items-container" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px;"></div>
+    <div id="full-wo-items-container" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 96px; -webkit-overflow-scrolling: touch;"></div>
   </section>
 
   <!-- CashFlow Style Bottom Navigation -->
