@@ -21,6 +21,7 @@
     <div class="top-actions" style="display:flex; align-items:center; gap:6px;">
       <button class="top-pill-btn" id="btn-sync-bp" title="Tarik WO dari Bina Pertiwi">🔄 WO</button>
       <button class="top-pill-btn" id="btn-st-list" title="Pilih Surat Tugas">📋 ST</button>
+      <button class="top-pill-btn" id="btn-logout-user" title="Keluar / Ganti Akun" style="display:none; color:#dc2626; border-color:#fecaca; background:#fef2f2;">🚪 Keluar</button>
     </div>
   </header>
 
@@ -125,41 +126,6 @@
       </div>
     </section>
 
-    <!-- HIERARKI FEED PENGELUARAN PER TANGGAL (1 ST PENUH) -->
-    <div style="padding: 0 16px 8px;">
-      <div class="sec-label" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <span>Pengeluaran Surat Tugas</span>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <button type="button" id="btn-toggle-bulk-mode" onclick="toggleBulkSelectMode()"
-                  style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155; font-size:11px; font-weight:800; padding:4px 10px; border-radius:8px; cursor:pointer; display:flex; align-items:center; gap:4px;">
-            ☑️ Pilih Banyak
-          </button>
-          <span style="color: var(--green); font-weight: 850;" id="st-total-expense-val">Total: Rp 3.200.000</span>
-        </div>
-      </div>
-
-      <!-- Bulk Action Bar (muncul saat mode Pilih Banyak aktif) -->
-      <div id="bulk-action-bar" style="display:none; margin-top:8px; padding:10px 12px; background:#eff6ff; border:1.5px solid #93c5fd; border-radius:12px; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span id="bulk-selected-count" style="font-size:12px; font-weight:800; color:#1e40af;">0 dipilih</span>
-          <button type="button" id="btn-bulk-select-all" onclick="toggleSelectAllVisibleExpenses()"
-                  style="background:#ffffff; border:1px solid #bfdbfe; color:#1d4ed8; font-size:11px; font-weight:700; padding:4px 9px; border-radius:8px; cursor:pointer;">
-            Pilih Semua
-          </button>
-        </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <button type="button" id="btn-bulk-delete" onclick="executeBulkDelete()" disabled
-                  style="background:#dc2626; border:none; color:#ffffff; font-size:11.5px; font-weight:800; padding:6px 12px; border-radius:8px; cursor:pointer; opacity:0.5;">
-            🗑️ Hapus Terpilih
-          </button>
-          <button type="button" onclick="toggleBulkSelectMode(false)"
-                  style="background:#e2e8f0; border:none; color:#334155; font-size:11.5px; font-weight:700; padding:6px 10px; border-radius:8px; cursor:pointer;">
-            ✕ Batal
-          </button>
-        </div>
-      </div>
-    </div>
-
     <!-- Container Grup Tanggal & List Pengeluaran -->
     <div id="st-hierarchy-container">
       <!-- Generated via app.js -->
@@ -168,24 +134,39 @@
     <!-- Tombol Eksekusi Deklarasi -->
     <button class="btn-deklarasi" id="btn-deklarasi-action">
       <span>🚀</span>
-      <span>DEKLARASIKAN KE BINA PERTIWI SEKARANG</span>
+      <span>DEKLARASIKAN ST</span>
     </button>
   </div>
 
-  <!-- ==================== INLINE VIEW: MENU REVIEW ==================== -->
-  <section id="review-inline-section" style="display:none; padding:14px 16px 100px 16px;">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+  <!-- ==================== INDEPENDENT VIEW: MENU REVIEW ==================== -->
+  <section id="review-inline-section" style="display:none; flex:1; overflow-y:auto; padding:16px 16px 100px 16px; background:var(--bg, #f8fafc);">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px;">
       <div>
-        <h3 style="font-size: 16px; margin:0 0 2px 0;">📋 Review Kelengkapan Harian</h3>
-        <p style="font-size: 12px; color: var(--muted); margin:0;">Pantau status pengeluaran per tanggal sebelum deklarasi.</p>
+        <h3 style="font-size: 18px; font-weight: 800; color: #0f172a; margin:0 0 3px 0; letter-spacing:-0.3px;">📋 Review Kelengkapan</h3>
+        <p style="font-size: 12px; color: var(--muted, #64748b); margin:0;">Cek status pengeluaran &amp; nota per tanggal sebelum deklarasi.</p>
       </div>
-      <button class="btn-secondary" id="btn-close-review" style="padding:6px 12px; font-size:12px;">✕ Tutup</button>
+      <button type="button" id="btn-close-review" style="background:#ffffff; border:1px solid #e2e8f0; color:#475569; padding:6px 12px; border-radius:10px; font-size:12px; font-weight:700; cursor:pointer; box-shadow:0 1px 2px rgba(0,0,0,0.04);">✕ Tutup</button>
     </div>
-    <div style="display:flex; gap:8px; margin-bottom:12px;">
-      <button class="btn-secondary" id="review-filter-all" style="flex:1; padding:6px 10px; font-size:12px;">Semua Tanggal</button>
-      <button class="btn-secondary" id="review-filter-incomplete" style="flex:1; padding:6px 10px; font-size:12px;">Belum Lengkap</button>
+
+    <!-- Summary Progress Card -->
+    <div id="review-summary-card" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color:#ffffff; border-radius:16px; padding:14px 16px; margin-bottom:14px; box-shadow:0 4px 12px rgba(15,23,42,0.12);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span style="font-size:11.5px; color:#94a3b8; font-weight:600;">Progres Kelengkapan ST</span>
+        <span id="review-summary-badge" style="font-size:11px; font-weight:800; background:rgba(255,255,255,0.14); padding:3px 9px; border-radius:999px;">0 / 0 Hari</span>
+      </div>
+      <div style="width:100%; height:7px; background:rgba(255,255,255,0.12); border-radius:999px; overflow:hidden; margin-bottom:8px;">
+        <div id="review-progress-bar" style="width:0%; height:100%; background:#22c55e; border-radius:999px; transition:width 0.3s ease;"></div>
+      </div>
+      <div id="review-summary-sub" style="font-size:11.5px; color:#cbd5e1;">Memuat ringkasan...</div>
     </div>
-    <div id="review-daily-list"></div>
+
+    <!-- Segmented Filter -->
+    <div style="display:flex; gap:6px; background:#e2e8f0; padding:4px; border-radius:12px; margin-bottom:14px;">
+      <button type="button" id="review-filter-all" style="flex:1; padding:7px 10px; font-size:12px; font-weight:700; border:none; border-radius:9px; cursor:pointer; background:#ffffff; color:#0f172a; box-shadow:0 1px 3px rgba(0,0,0,0.08); transition:all 0.15s;">Semua Tanggal</button>
+      <button type="button" id="review-filter-incomplete" style="flex:1; padding:7px 10px; font-size:12px; font-weight:700; border:none; border-radius:9px; cursor:pointer; background:transparent; color:#475569; transition:all 0.15s;">Belum Lengkap</button>
+    </div>
+
+    <div id="review-daily-list" style="display:flex; flex-direction:column; gap:10px;"></div>
   </section>
 
   <!-- CashFlow Style Bottom Navigation -->
@@ -298,7 +279,7 @@
 
     <div class="form-group">
       <label class="form-label">Nominal (Rp)</label>
-      <input type="number" id="camera-amount-input" class="form-control" placeholder="0" />
+      <input type="text" id="camera-amount-input" class="form-control" placeholder="Contoh: 100rb atau 100000" />
     </div>
     <div class="form-group">
       <label class="form-label">No WO</label>
@@ -306,7 +287,7 @@
     </div>
     <div class="form-group">
       <label class="form-label">Keterangan</label>
-      <input type="text" id="camera-notes-input" class="form-control" placeholder="Keterangan singkat" />
+      <input type="text" id="camera-notes-input" list="expense-notes-suggestions" class="form-control" placeholder="Keterangan singkat" />
     </div>
     <div class="btn-row">
       <button class="btn-secondary" id="btn-cancel-camera">Batal</button>
@@ -353,7 +334,7 @@
 
     <div class="form-group">
       <label class="form-label">Nominal (Rp)</label>
-      <input type="number" id="manual-amount" class="form-control" placeholder="0" />
+      <input type="text" id="manual-amount" class="form-control" placeholder="Contoh: 100rb atau 100000" />
     </div>
 
     <div class="form-group">
@@ -371,7 +352,7 @@
 
     <div class="form-group">
       <label class="form-label">Keterangan</label>
-      <input type="text" id="manual-notes" class="form-control" placeholder="Keterangan singkat" />
+      <input type="text" id="manual-notes" list="expense-notes-suggestions" class="form-control" placeholder="Keterangan singkat" />
     </div>
 
     <div class="form-group">
@@ -673,9 +654,10 @@
       <div class="form-group" style="margin: 0;">
         <label class="form-label">📝 Keterangan</label>
         <div style="position: relative;">
-          <input type="text" id="edit-exp-notes" class="form-control" placeholder="Contoh: Hotel Harmoni kamar 204 atau SPBU Pangkalpinang" 
+          <input type="text" id="edit-exp-notes" list="expense-notes-suggestions" class="form-control" placeholder="Contoh: Hotel Harmoni kamar 204 atau SPBU Pangkalpinang" 
                  style="height: 44px; border-radius: 12px; border: 1.5px solid var(--line); font-size: 12.5px; font-weight: 600; background: #ffffff;" />
         </div>
+        <datalist id="expense-notes-suggestions"></datalist>
       </div>
 
       <!-- Foto / Bukti Nota Modern dengan 2 Opsi (Kamera & Galeri) -->

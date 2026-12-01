@@ -95,11 +95,16 @@
         }
       };
     } else {
-      const badge = document.createElement('button');
-      badge.textContent = `${u.username} (Ganti Akun)`;
-      badge.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:9999;padding:6px 10px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,0.12);cursor:pointer;';
-      badge.onclick = window.logoutStUser;
-      document.body.appendChild(badge);
+      const logoutBtn = document.getElementById('btn-logout-user');
+      if (logoutBtn) {
+        logoutBtn.style.display = 'inline-flex';
+        logoutBtn.title = `Keluar dari akun ${u.username} & login akun lain`;
+        logoutBtn.onclick = () => {
+          if (confirm(`Keluar dari akun ${u.username} dan login dengan akun lain?`)) {
+            window.logoutStUser();
+          }
+        };
+      }
     }
   });
 })();
@@ -158,8 +163,122 @@ const catIcons = {
 document.addEventListener('DOMContentLoaded', async () => {
   setupEventListeners();
   initSpeechRecognition();
+  ['quick-input-text', 'manual-notes', 'camera-notes-input', 'edit-exp-notes'].forEach(attachFuzzyNoteSuggest);
   await loadInitialData();
+  triggerBackgroundAutoSync();
 });
+
+function parseAmountShorthand(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!s) return 0;
+  const m = s.match(/^([\d.,]+)\s*(rb|ribu|k|jt|juta)?$/);
+  if (!m) return Number(s.replace(/[^\d]/g, '')) || 0;
+  let numStr = m[1];
+  const unit = m[2] || '';
+  if (unit) {
+    numStr = numStr.replace(',', '.');
+    const num = parseFloat(numStr) || 0;
+    if (unit === 'rb' || unit === 'ribu' || unit === 'k') return Math.round(num * 1000);
+    if (unit === 'jt' || unit === 'juta') return Math.round(num * 1000000);
+  }
+  return Number(numStr.replace(/[.,]/g, '')) || 0;
+}
+
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i - 1] === b[j - 1]
+        ? dp[i - 1][j - 1]
+        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+    }
+  }
+  return dp[m][n];
+}
+
+function getNoteSuggestionsList() {
+  const defaults = [
+    'UPD 79500', 'UPD FULL 132500',
+    'BBM', 'Solar', 'Bensin', 'Pertalite', 'Pertamax',
+    'Hotel', 'Penginapan', 'Laundry',
+    'Taxi', 'Grab', 'Gojek', 'Sewa Transport', 'Tol', 'Parkir', 'Cuci Mobil',
+    'Tiket Pesawat', 'Tiket Kapal',
+    'Airport Tax', 'Wrapping Bagasi'
+  ];
+  const fromHistory = (allExpenses || []).map(e => (e.keterangan || '').trim()).filter(Boolean);
+  return Array.from(new Set([...fromHistory, ...defaults])).slice(0, 50);
+}
+
+function attachFuzzyNoteSuggest(inputId) {
+  const inp = document.getElementById(inputId);
+  if (!inp || inp.dataset.fuzzyAttached) return;
+  inp.dataset.fuzzyAttached = '1';
+  const box = document.createElement('div');
+  box.style.cssText = 'display:none;flex-wrap:wrap;gap:6px;margin-top:6px;';
+  inp.parentNode.insertBefore(box, inp.nextSibling);
+
+  const render = () => {
+    const q = inp.value.trim().toLowerCase();
+    if (!q) { box.style.display = 'none'; return; }
+    const list = getNoteSuggestionsList();
+    const matches = list
+      .map(item => {
+        const low = item.toLowerCase();
+        if (low.includes(q)) return { item, score: 0 };
+        const dist = Math.min(...low.split(/\s+/).map(w => levenshtein(q, w.slice(0, Math.max(q.length, w.length)))));
+        return { item, score: dist };
+      })
+      .filter(x => x.score <= 2 && x.item.toLowerCase() !== q)
+      .sort((a, b) => a.score - b.score)
+      .slice(0, 5);
+
+    if (matches.length === 0) { box.style.display = 'none'; return; }
+    box.innerHTML = matches.map(m => `<button type="button" style="background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;cursor:pointer;">${m.item}</button>`).join('');
+    box.style.display = 'flex';
+    box.querySelectorAll('button').forEach(btn => {
+      btn.onclick = () => {
+        inp.value = btn.textContent;
+        box.style.display = 'none';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+    });
+  };
+  inp.addEventListener('input', render);
+}
+
+function updateExpenseNotesSuggestions() {
+  const dl = document.getElementById('expense-notes-suggestions');
+  if (!dl) return;
+  const defaults = ['Makan Siang', 'Makan Malam', 'Sarapan', 'Hotel', 'BBM / Pertalite / Pertamax', 'Tol', 'Parkir', 'Taxi / Grab / Gojek', 'Laundry'];
+  const fromHistory = (allExpenses || []).map(e => (e.keterangan || '').trim()).filter(Boolean);
+  const unique = Array.from(new Set([...fromHistory, ...defaults])).slice(0, 50);
+  dl.innerHTML = unique.map(v => `<option value="${v.replace(/"/g, '&quot;')}"></option>`).join('');
+}
+
+async function triggerBackgroundAutoSync() {
+  const u = window.getStUser?.();
+  const token = localStorage.getItem('st_token');
+  if (!u || !u.id || !token) return;
+
+  const COOLDOWN_MS = 15 * 60 * 1000; // 15 menit
+  const lastSync = Number(localStorage.getItem('st_last_sync') || 0);
+  if (Date.now() - lastSync < COOLDOWN_MS) return;
+
+  try {
+    const res = await fetch('/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    if (!res.ok) return;
+    localStorage.setItem('st_last_sync', String(Date.now()));
+    await loadInitialData();
+  } catch (err) {
+    console.warn('[Auto-Sync] Gagal di background:', err?.message || err);
+  }
+}
 
 async function loadInitialData() {
   try {
@@ -356,7 +475,9 @@ async function loadStDetail(stId) {
       document.getElementById('st-date-badge').textContent = `${formatShortDate(first)} – ${formatShortDate(last)}`;
     }
 
-    document.getElementById('st-total-expense-val').textContent = `Total: ${fmtRp(grandTotalExpense)}`;
+    const totalExpEl = document.getElementById('st-total-expense-val');
+    if (totalExpEl) totalExpEl.textContent = `Total: ${fmtRp(grandTotalExpense)}`;
+    updateExpenseNotesSuggestions();
 
     // Populate dropdowns in modals
     populateDateDropdowns();
@@ -725,23 +846,58 @@ function renderInteractiveWoPicker(filterKeyword = '') {
     selectQuickWo('');
     closeModal('modal-wo-picker');
   };
-  container.appendChild(defaultCard);
 
-  // 2. Filter list WO
+  // Opsi Tanpa WO (Overhead) di paling atas tepat di bawah search bar
+  const isNoneSelected = selectedWoVal === 'NONE';
+  const noneCard = document.createElement('div');
+  noneCard.style.cssText = `padding: 12px 14px; border-radius: 14px; border: 1.5px solid ${isNoneSelected ? 'var(--bp-orange)' : 'var(--line)'}; background: ${isNoneSelected ? '#fff7ed' : '#ffffff'}; cursor: pointer; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;`;
+  noneCard.innerHTML = `
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <div style="width: 36px; height: 36px; border-radius: 10px; background: ${isNoneSelected ? 'var(--bp-orange)' : '#f1f5f9'}; color: ${isNoneSelected ? '#fff' : '#64748b'}; display: flex; align-items: center; justify-content: center; font-size: 16px;">🚫</div>
+      <div>
+        <div style="font-size: 13.5px; font-weight: 850; color: ${isNoneSelected ? 'var(--bp-orange-dark)' : 'var(--ink)'};">Tanpa WO (Overhead)</div>
+        <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;">Simpan pengeluaran tanpa nomor WO</div>
+      </div>
+    </div>
+    <div>${isNoneSelected ? '<span style="font-weight:900; color:var(--bp-orange); font-size:16px;">✓</span>' : ''}</div>
+  `;
+  noneCard.onclick = () => {
+    const woInp = document.getElementById('quick-input-wo');
+    const woLbl = document.getElementById('quick-wo-label');
+    if (woInp) woInp.value = 'NONE';
+    if (woLbl) woLbl.textContent = 'Tanpa WO';
+    closeModal('modal-wo-picker');
+  };
+
+  container.appendChild(noneCard);
+
+  const effectiveSelectedWo = selectedWoVal === 'NONE' ? 'NONE' : (selectedWoVal || defaultWoNum || '');
+
+  // 2. Filter & urutkan list WO: Terpilih paling atas -> Aktif terbaru -> Aktif terlama -> Close terbaru -> Close terlama
   const kw = filterKeyword.toLowerCase().trim();
-  const filtered = allMasterWos.filter(w => {
-    if (!kw) return true;
-    return (w.wo_number && w.wo_number.toLowerCase().includes(kw)) ||
-           (w.customer && w.customer.toLowerCase().includes(kw)) ||
-           (w.job_description && w.job_description.toLowerCase().includes(kw)) ||
-           (w.unit_model && w.unit_model.toLowerCase().includes(kw)) ||
-           (w.serial_number && w.serial_number.toLowerCase().includes(kw));
-  });
+  const filtered = allMasterWos
+    .filter(w => {
+      if (!kw) return true;
+      return (w.wo_number && w.wo_number.toLowerCase().includes(kw)) ||
+             (w.customer && w.customer.toLowerCase().includes(kw)) ||
+             (w.job_description && w.job_description.toLowerCase().includes(kw)) ||
+             (w.unit_model && w.unit_model.toLowerCase().includes(kw)) ||
+             (w.serial_number && w.serial_number.toLowerCase().includes(kw));
+    })
+    .sort((a, b) => {
+      const aSel = effectiveSelectedWo && a.wo_number === effectiveSelectedWo ? 1 : 0;
+      const bSel = effectiveSelectedWo && b.wo_number === effectiveSelectedWo ? 1 : 0;
+      if (aSel !== bSel) return bSel - aSel;
+      const aActive = a.status === 'ACTIVE' ? 1 : 0;
+      const bActive = b.status === 'ACTIVE' ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return (b.id || 0) - (a.id || 0);
+    });
 
   if (countEl) countEl.textContent = `${filtered.length} WO`;
 
   filtered.forEach(wo => {
-    const isSelected = selectedWoVal === wo.wo_number;
+    const isSelected = effectiveSelectedWo === wo.wo_number;
     const isActive = wo.status === 'ACTIVE';
 
     // Format spesifik sesuai permintaan: No WO - Pekerjaan - Unit/Material SN
@@ -2182,7 +2338,7 @@ function setupEventListeners() {
   document.getElementById('btn-cancel-camera').onclick = () => closeModal('modal-camera');
 
   document.getElementById('btn-save-camera').onclick = async () => {
-    const amount = document.getElementById('camera-amount-input').value;
+    const amount = parseAmountShorthand(document.getElementById('camera-amount-input').value);
     if (!amount || parseInt(amount) <= 0) {
       alert('Masukkan nominal pengeluaran');
       return;
@@ -2284,7 +2440,7 @@ function setupEventListeners() {
   });
 
   document.getElementById('btn-save-manual').onclick = async () => {
-    const amount = document.getElementById('manual-amount').value;
+    const amount = parseAmountShorthand(document.getElementById('manual-amount').value);
     if (!amount || parseInt(amount) <= 0) {
       alert('Masukkan nominal yang valid');
       return;
@@ -2301,7 +2457,7 @@ function setupEventListeners() {
     formData.append('date', dateVal);
     formData.append('category', selectedManualCategory);
     formData.append('amount', amount);
-    formData.append('wo_number', document.getElementById('manual-wo').value.trim() || (day ? day.wo_number : ''));
+    formData.append('wo_number', document.getElementById('manual-wo').value.trim());
     formData.append('keterangan', document.getElementById('manual-notes').value.trim());
 
     const manualFileInput = document.getElementById('manual-receipt-file');
@@ -2339,9 +2495,17 @@ function setupEventListeners() {
     openModal('modal-full-wo-list');
   });
 
-  // Nav Tab Home: scroll halus ke atas
+  // Nav Tab Home: tampilkan Rincian ST & sembunyikan Review
   document.getElementById('nav-tab-home')?.addEventListener('click', () => {
-    document.querySelector('.main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
+    const mainContent = document.querySelector('.main-content');
+    const reviewSec = document.getElementById('review-inline-section');
+    if (reviewSec) reviewSec.style.display = 'none';
+    if (mainContent) {
+      mainContent.style.display = 'block';
+      mainContent.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    document.getElementById('nav-tab-home')?.classList.add('active');
+    document.getElementById('nav-tab-review')?.classList.remove('active');
   });
 
   document.getElementById('btn-close-st-picker').onclick = () => {
@@ -2561,59 +2725,80 @@ function setupEventListeners() {
     }
 
     let rendered = 0;
+    let completeCount = 0;
+    let totalAllExp = 0;
+
     allDates.forEach(date => {
       const plan = plans.find(p => p.date === date);
       const dayExps = expByDate.get(date) || [];
       const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      totalAllExp += total;
       const hasMissingReceipt = dayExps.some(e => e.category !== 'UPD' && !e.receipt_path);
 
       let badge = '🟢 Lengkap';
       let badgeBg = '#dcfce7';
       let badgeColor = '#166534';
+      let accentColor = '#22c55e';
       let isIncomplete = false;
 
       if (dayExps.length === 0) {
         badge = '🔴 Kosong';
         badgeBg = '#fee2e2';
         badgeColor = '#991b1b';
+        accentColor = '#ef4444';
         isIncomplete = true;
       } else if (hasMissingReceipt || !(plan?.wo_number || dayExps.some(e => e.wo_number))) {
         badge = '🟡 Perlu Cek';
         badgeBg = '#fef3c7';
         badgeColor = '#92400e';
+        accentColor = '#f59e0b';
         isIncomplete = true;
+      } else {
+        completeCount++;
       }
 
       if (reviewFilterIncomplete && !isIncomplete) return;
       rendered++;
 
       const card = document.createElement('div');
-      card.style.cssText = 'border:1px solid var(--border, #e2e8f0); border-radius:10px; padding:10px 12px; margin-bottom:8px; background:#fff;';
+      card.style.cssText = `border:1px solid #e2e8f0; border-left:4px solid ${accentColor}; border-radius:14px; padding:12px 14px; background:#ffffff; box-shadow:0 2px 6px rgba(15,23,42,0.04);`;
       const woText = plan?.wo_number || dayExps.find(e => e.wo_number)?.wo_number || 'Tanpa WO';
+      const woBg = woText === 'Tanpa WO' ? '#f1f5f9' : '#eff6ff';
+      const woColor = woText === 'Tanpa WO' ? '#64748b' : '#1d4ed8';
       const itemsHtml = dayExps.length
-        ? dayExps.map(e => `<div style="display:flex; justify-content:space-between; font-size:12px; padding:2px 0; color:#475569;"><span>${e.category}${e.receipt_path ? ' 📎' : ''}</span><span>Rp ${Number(e.amount).toLocaleString('id-ID')}</span></div>`).join('')
-        : '<div style="font-size:12px; color:#94a3b8;">Belum ada pengeluaran tercatat.</div>';
+        ? dayExps.map(e => `<div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; padding:3px 0; color:#334155;"><span>${e.category}${e.receipt_path ? ' <span title="Ada Nota">📎</span>' : (e.category !== 'UPD' ? ' <span style="color:#ef4444;font-size:10px;">(tanpa nota)</span>' : '')}</span><span style="font-weight:600;">Rp ${Number(e.amount).toLocaleString('id-ID')}</span></div>`).join('')
+        : '<div style="font-size:12px; color:#94a3b8; font-style:italic; padding:2px 0;">Belum ada pengeluaran tercatat.</div>';
 
       card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-          <div>
-            <strong style="font-size:13px;">${date}</strong>
-            <span style="font-size:11px; color:var(--muted); margin-left:6px;">${woText}</span>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong style="font-size:13.5px; color:#0f172a;">${date}</strong>
+            <span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px; background:${woBg}; color:${woColor};">${woText}</span>
           </div>
-          <span style="font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:${badgeBg}; color:${badgeColor};">${badge}</span>
+          <span style="font-size:10.5px; font-weight:700; padding:3px 8px; border-radius:999px; background:${badgeBg}; color:${badgeColor}; white-space:nowrap;">${badge}</span>
         </div>
-        ${itemsHtml}
-        <div style="border-top:1px dashed #e2e8f0; margin-top:6px; padding-top:4px; display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
+        <div style="display:flex; flex-direction:column; gap:1px;">
+          ${itemsHtml}
+        </div>
+        <div style="border-top:1px dashed #e2e8f0; margin-top:8px; padding-top:6px; display:flex; justify-content:space-between; font-size:12.5px; font-weight:800; color:#0f172a;">
           <span>Total Harian</span>
           <span>Rp ${total.toLocaleString('id-ID')}</span>
         </div>
-        <div style="display:flex; gap:6px; margin-top:8px;">
-          <button class="btn-secondary review-edit-wo" data-date="${date}" data-wo="${woText === 'Tanpa WO' ? '' : woText}" style="flex:1; padding:5px 8px; font-size:11px;">✏️ Edit WO</button>
-          <button class="btn-secondary review-add-exp" data-date="${date}" style="flex:1; padding:5px 8px; font-size:11px;">+ Pengeluaran</button>
+        <div style="display:flex; gap:8px; margin-top:10px;">
+          <button type="button" class="review-edit-wo" data-date="${date}" data-wo="${woText === 'Tanpa WO' ? '' : woText}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; cursor:pointer;">✏️ Edit WO</button>
+          <button type="button" class="review-add-exp" data-date="${date}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:none; background:#0f172a; color:#ffffff; cursor:pointer;">+ Pengeluaran</button>
         </div>
       `;
       container.appendChild(card);
     });
+
+    const summaryBadge = document.getElementById('review-summary-badge');
+    const progressBar = document.getElementById('review-progress-bar');
+    const summarySub = document.getElementById('review-summary-sub');
+    const pct = allDates.length ? Math.round((completeCount / allDates.length) * 100) : 0;
+    if (summaryBadge) summaryBadge.textContent = `${completeCount} / ${allDates.length} Hari Lengkap`;
+    if (progressBar) progressBar.style.width = `${pct}%`;
+    if (summarySub) summarySub.textContent = `Total pengeluaran tercatat: Rp ${totalAllExp.toLocaleString('id-ID')}`;
 
     container.querySelectorAll('.review-edit-wo').forEach(btn => {
       btn.onclick = async () => {
@@ -2716,21 +2901,38 @@ function setupEventListeners() {
 
   const navReviewBtn = document.getElementById('nav-tab-review');
   const reviewSection = document.getElementById('review-inline-section');
+  const updateReviewFilterUI = () => {
+    const allBtn = document.getElementById('review-filter-all');
+    const incBtn = document.getElementById('review-filter-incomplete');
+    if (allBtn && incBtn) {
+      allBtn.style.background = !reviewFilterIncomplete ? '#ffffff' : 'transparent';
+      allBtn.style.color = !reviewFilterIncomplete ? '#0f172a' : '#475569';
+      allBtn.style.boxShadow = !reviewFilterIncomplete ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+      incBtn.style.background = reviewFilterIncomplete ? '#ffffff' : 'transparent';
+      incBtn.style.color = reviewFilterIncomplete ? '#0f172a' : '#475569';
+      incBtn.style.boxShadow = reviewFilterIncomplete ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+    }
+  };
   if (navReviewBtn) navReviewBtn.onclick = () => {
+    const mainContent = document.querySelector('.main-content');
+    if (mainContent) mainContent.style.display = 'none';
     if (reviewSection) {
       reviewSection.style.display = 'block';
-      reviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      reviewSection.scrollTop = 0;
     }
+    document.getElementById('nav-tab-home')?.classList.remove('active');
+    navReviewBtn.classList.add('active');
+    updateReviewFilterUI();
     renderReviewModal();
   };
   const closeReviewBtn = document.getElementById('btn-close-review');
   if (closeReviewBtn) closeReviewBtn.onclick = () => {
-    if (reviewSection) reviewSection.style.display = 'none';
+    document.getElementById('nav-tab-home')?.click();
   };
   const filterAllBtn = document.getElementById('review-filter-all');
-  if (filterAllBtn) filterAllBtn.onclick = () => { reviewFilterIncomplete = false; renderReviewModal(); };
+  if (filterAllBtn) filterAllBtn.onclick = () => { reviewFilterIncomplete = false; updateReviewFilterUI(); renderReviewModal(); };
   const filterIncBtn = document.getElementById('review-filter-incomplete');
-  if (filterIncBtn) filterIncBtn.onclick = () => { reviewFilterIncomplete = true; renderReviewModal(); };
+  if (filterIncBtn) filterIncBtn.onclick = () => { reviewFilterIncomplete = true; updateReviewFilterUI(); renderReviewModal(); };
 
   // Rekap WO Modal (dihapus dari navigasi)
   const navRekapBtn = document.getElementById('nav-tab-rekap');

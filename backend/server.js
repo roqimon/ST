@@ -51,7 +51,7 @@ initDatabase();
 const app = express();
 const PORT = 3005;
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3005,http://127.0.0.1:3005,https://st.bisabaca.web.id')
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3005,http://127.0.0.1:3005,https://st.bisabaca.web.id,https://st.bpservice.web.id')
   .split(',')
   .map(s => s.trim())
   .filter(Boolean);
@@ -97,11 +97,13 @@ app.get('/api/st', (req, res) => {
   if (limit) {
     q += ` LIMIT ${limit}`;
   }
-  const stList = db.prepare(q).all(DEFAULT_USER_ID);
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const stList = db.prepare(q).all(userId);
   res.json(stList);
 });
 
 app.post('/api/st', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { st_number, title, advance_money, start_date, end_date, allow_overlap } = req.body;
   if (!st_number || !start_date || !end_date) {
     return res.status(400).json({ error: 'Data Surat Tugas tidak lengkap.' });
@@ -112,7 +114,7 @@ app.post('/api/st', (req, res) => {
       SELECT id, st_number, start_date, end_date FROM surat_tugas
       WHERE user_id = ? AND status = 'ACTIVE' AND start_date <= ? AND end_date >= ?
       LIMIT 1
-    `).get(DEFAULT_USER_ID, end_date, start_date);
+    `).get(userId, end_date, start_date);
     if (overlap) {
       return res.status(409).json({
         error: `Rentang tanggal bertabrakan dengan ST ${overlap.st_number} (${overlap.start_date} s/d ${overlap.end_date}).`,
@@ -124,7 +126,7 @@ app.post('/api/st', (req, res) => {
   const result = db.prepare(`
     INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date)
     VALUES (?, ?, ?, ?, ?, ?)
-  `).run(DEFAULT_USER_ID, st_number.trim(), title || `Dinas ${st_number}`, advance_money || 0, start_date, end_date);
+  `).run(userId, st_number.trim(), title || `Dinas ${st_number}`, advance_money || 0, start_date, end_date);
 
   const stId = result.lastInsertRowid;
 
@@ -394,7 +396,7 @@ app.post('/api/wo/sync', async (req, res) => {
         UPDATE users 
         SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP 
         WHERE id = ?
-      `).run(result.cookies, DEFAULT_USER_ID);
+      `).run(result.cookies, userId);
     }
 
     // 1. Update profil karyawan jika terdeteksi
@@ -407,7 +409,7 @@ app.post('/api/wo/sync', async (req, res) => {
         result.employeeProfile.pemohon || '',
         result.employeeProfile.nrp || '',
         result.employeeProfile.dept || '',
-        DEFAULT_USER_ID
+        userId
       );
     }
 
@@ -473,14 +475,14 @@ app.post('/api/wo/sync', async (req, res) => {
 
     for (const st of result.stList) {
       if (!st.st_number || !st.start_date || !st.end_date) continue;
-      const existing = checkStStmt.get(st.st_number, DEFAULT_USER_ID);
+      const existing = checkStStmt.get(st.st_number, userId);
       let stId;
       if (existing) {
         stId = existing.id;
         updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.ess_form_id || null, stId);
       } else {
         const resSt = insertStStmt.run(
-          DEFAULT_USER_ID,
+          userId,
           st.st_number,
           st.title,
           st.advance_money || 0,
@@ -511,8 +513,8 @@ app.post('/api/wo/sync', async (req, res) => {
 
     // Ambil daftar WO & ST terbaru
     const updatedWos = db.prepare("SELECT * FROM work_orders ORDER BY id DESC LIMIT 200").all();
-    const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(DEFAULT_USER_ID);
-    const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(DEFAULT_USER_ID);
+    const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
+    const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 
     res.json({
       success: true,
@@ -563,13 +565,14 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   const receipt_path = req.file ? `/uploads/${req.file.filename}` : '';
 
   let parsedStId = null;
+  const userId = req.authUserId || DEFAULT_USER_ID;
   let parsedDailyPlanId = null;
   if (date) {
     const matchedSt = db.prepare(`
       SELECT id FROM surat_tugas
       WHERE user_id = ? AND start_date <= ? AND end_date >= ?
       ORDER BY id DESC LIMIT 1
-    `).get(DEFAULT_USER_ID, date, date);
+    `).get(userId, date, date);
     if (matchedSt) {
       parsedStId = matchedSt.id;
       db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 132500)').run(parsedStId, date);
@@ -831,16 +834,16 @@ app.post('/api/st/:id/declare', (req, res) => {
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
 
   const exps = db.prepare('SELECT date, category, wo_number, keterangan, receipt_path FROM expenses WHERE st_id = ?').all(stId);
-  const missingWo = exps.filter(e => !(e.wo_number || '').trim());
   const missingKet = exps.filter(e => !(e.keterangan || '').trim());
   const missingReceipt = exps.filter(e => (e.category || '').toUpperCase() !== 'UPD' && !(e.receipt_path || '').trim());
-  if (missingWo.length > 0 || missingKet.length > 0 || missingReceipt.length > 0) {
+  if (missingKet.length > 0 || missingReceipt.length > 0) {
     return res.status(400).json({
-      error: `Deklarasi ditolak: ${missingWo.length} tanpa No. WO, ${missingKet.length} tanpa keterangan, ${missingReceipt.length} non-UPD tanpa nota.`,
+      error: `Deklarasi ditolak: ${missingKet.length} tanpa keterangan, ${missingReceipt.length} non-UPD tanpa nota.`,
     });
   }
 
-  const jobId = enqueueDeclarationJob(stId, DEFAULT_USER_ID);
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const jobId = enqueueDeclarationJob(stId, userId);
   res.json({ success: true, jobId, status: 'pending' });
 });
 
@@ -853,4 +856,30 @@ app.get('/api/jobs/:jobId', (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[ST Server] Running on http://localhost:${PORT}`);
+
+  // Auto-sync terjadwal setiap 24 jam
+  const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+  setInterval(async () => {
+    try {
+      const user = db.prepare('SELECT id, username, bp_login, bp_password FROM users WHERE id = ?').get(DEFAULT_USER_ID);
+      if (!user || !user.bp_login || !user.bp_password) return;
+      const token = signToken({ userId: user.id, username: user.username });
+      const res = await fetch(`http://127.0.0.1:${PORT}/api/sync`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: '{}'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        console.log(`[Auto-Sync 24h] Selesai: ${data.synced_wo_count || 0} WO, ${data.synced_st_count || 0} ST`);
+      } else {
+        console.warn(`[Auto-Sync 24h] Gagal status ${res.status}`);
+      }
+    } catch (err) {
+      console.error('[Auto-Sync 24h] Error:', err.message);
+    }
+  }, TWENTY_FOUR_HOURS_MS);
 });

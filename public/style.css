@@ -571,7 +571,8 @@ body {
 
 /* Floating Action Button / Deklarasi */
 .btn-deklarasi {
-  margin: 10px 16px 20px;
+  width: calc(100% - 32px);
+  margin: 10px auto 20px;
   padding: 14px;
   background: linear-gradient(135deg, #f25c05 0%, #c84400 100%);
   color: white;
