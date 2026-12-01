@@ -514,11 +514,34 @@ async function loadStDetail(stId) {
     const totalExpEl = document.getElementById('st-total-expense-val');
     if (totalExpEl) totalExpEl.textContent = `Total: ${fmtRp(grandTotalExpense)}`;
 
-    renderHomeExpenseList();
+    const finished = isStFinished(currentSt);
+
+    // Sembunyikan form Catat cepat jika ST sudah close
+    const quickCard = document.querySelector('.home-quick-card');
+    if (quickCard) {
+      quickCard.style.display = finished ? 'none' : '';
+    }
+
+    // Sembunyikan daftar duplikat di bawah jika ST sudah close
+    const homeExpListEl = document.getElementById('home-expense-list');
+    if (homeExpListEl) {
+      if (finished) {
+        homeExpListEl.style.display = 'none';
+        homeExpListEl.innerHTML = '';
+      } else {
+        homeExpListEl.style.display = '';
+        renderHomeExpenseList();
+      }
+    }
     updateExpenseNotesSuggestions();
 
     // Populate dropdowns in modals
     populateDateDropdowns();
+
+    // Default semua tanggal terbuka untuk ST yang sudah close
+    if (finished) {
+      expandedDayIds = new Set(currentDays.map(d => d.id));
+    }
 
     // Render 2-Level Hierarchy
     renderStHierarchy();
@@ -1113,9 +1136,31 @@ window.executeBulkDelete = async function() {
   }
 };
 
+function toggleAllDayAccordions(expand) {
+  if (expand) {
+    expandedDayIds = new Set(currentDays.map(d => d.id));
+  } else {
+    expandedDayIds.clear();
+  }
+  renderStHierarchy();
+}
+
 function renderStHierarchy() {
   const container = document.getElementById('st-hierarchy-container');
   container.innerHTML = '';
+
+  if (isStFinished(currentSt) && currentDays.length > 0) {
+    const allExpanded = currentDays.every(d => expandedDayIds.has(d.id));
+    const toolbar = document.createElement('div');
+    toolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; padding:0 2px;';
+    toolbar.innerHTML = `
+      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 Histori Pengeluaran (${currentDays.length} Hari)</span>
+      <button type="button" onclick="toggleAllDayAccordions(${!allExpanded})" style="background:#ffffff; border:1px solid var(--line); border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:var(--bp-orange-dark); cursor:pointer;">
+        ${allExpanded ? '▲ Tutup Semua' : '▼ Buka Semua'}
+      </button>
+    `;
+    container.appendChild(toolbar);
+  }
 
   currentDays.forEach((day, idx) => {
     const d = new Date(day.date);
