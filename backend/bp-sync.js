@@ -122,18 +122,18 @@ export function parseSuratTugasHtml(html) {
       const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
         .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
 
-      if (cells.length >= 9 && cells[2]) {
-        const no_st = cells[2];
-        const pemohon = cells[3];
-        const nrp = cells[4];
-        const dept = cells[5];
-        const tgl_pengajuan = cells[6];
-        const tgl_mulai_raw = cells[7]; // DD/MM/YYYY
-        const tgl_selesai_raw = cells[8]; // DD/MM/YYYY
-        const keperluan = cells[9] || 'Dinas Lapangan';
-        const customer = cells[10] || '';
-        const lokasi = cells[11] || '';
-        const rawStatus = (cells[13] || '').trim();
+      if (cells.length >= 15 && (cells[3] || cells[2])) {
+        const no_st = cells[3] || cells[2];
+        const pemohon = cells[4];
+        const nrp = cells[5];
+        const dept = cells[6];
+        const tgl_pengajuan = cells[7];
+        const tgl_mulai_raw = cells[8]; // DD/MM/YYYY
+        const tgl_selesai_raw = cells[9]; // DD/MM/YYYY
+        const keperluan = cells[10] || 'Dinas Lapangan';
+        const customer = cells[11] || '';
+        const lokasi = cells[12] || '';
+        const rawStatus = (cells[14] || '').trim();
         const status = /dept\s*head\s*\(\s*approved\s*\)/i.test(rawStatus)
           ? 'DECLARED'
           : 'ACTIVE';
