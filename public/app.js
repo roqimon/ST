@@ -3400,7 +3400,13 @@ window.filterStPicker = function(filter) {
 
 function isStFinished(st) {
   const rawStatus = (st.status || '').toUpperCase();
-  return rawStatus.includes('APPROVED') || rawStatus.includes('CONFIRMED') || rawStatus.includes('COMPLETED') || rawStatus === 'CLOSED' || rawStatus.includes('DECLARED') || rawStatus.includes('SELESAI') || rawStatus.includes('DONE') || rawStatus.includes('VERIFIED') || rawStatus.includes('FINISH');
+  const statusFinished = rawStatus.includes('APPROVED') || rawStatus.includes('CONFIRMED') || rawStatus.includes('COMPLETED') || rawStatus === 'CLOSED' || rawStatus.includes('DECLARED') || rawStatus.includes('SELESAI') || rawStatus.includes('DONE') || rawStatus.includes('VERIFIED') || rawStatus.includes('FINISH');
+  if (statusFinished) return true;
+  if (st.end_date && !st.end_date.startsWith('-') && !st.end_date.startsWith('0000')) {
+    const endMs = new Date(st.end_date + 'T23:59:59').getTime();
+    if (!Number.isNaN(endMs) && endMs < Date.now()) return true;
+  }
+  return false;
 }
 
 function isValidIsoDate(d) {
