@@ -661,17 +661,17 @@ body {
 
 .modal-overlay.full-page-mode {
   position: fixed;
-  top: 56px;
+  top: 62px;
   left: 50%;
   transform: translateX(-50%);
   width: 100%;
   max-width: 480px;
-  bottom: 0;
+  bottom: 70px;
   background: var(--bg, #f8fafc);
   padding: 0;
   align-items: stretch;
   justify-content: stretch;
-  z-index: 50;
+  z-index: 45;
 }
 
 .modal-overlay.full-page-mode .modal-sheet {
@@ -681,7 +681,7 @@ body {
   max-height: 100% !important;
   border-radius: 0;
   box-shadow: none;
-  padding: 14px 16px 20px;
+  padding: 16px 16px 16px;
   animation: none;
 }
 
