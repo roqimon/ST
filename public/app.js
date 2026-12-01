@@ -1609,6 +1609,13 @@ function renderFullWoPickerList(filterKeyword = '') {
            (item.job_description || '').toLowerCase().includes(q) ||
            (item.unit_model || '').toLowerCase().includes(q) ||
            (item.serial_number || '').toLowerCase().includes(q);
+  }).sort((a, b) => {
+    const activeDiff = (b.status === 'ACTIVE' ? 1 : 0) - (a.status === 'ACTIVE' ? 1 : 0);
+    if (activeDiff !== 0) return activeDiff;
+    const dateA = new Date(a.updated_at || a.created_at || 0).getTime() || 0;
+    const dateB = new Date(b.updated_at || b.created_at || 0).getTime() || 0;
+    if (dateB !== dateA) return dateB - dateA;
+    return (b.id || 0) - (a.id || 0);
   });
 
   if (countEl) countEl.textContent = `${filtered.length} WO`;
@@ -3383,12 +3390,19 @@ function renderStPickerList(sts) {
   const countLabel = document.getElementById('st-picker-count');
   if (!container) return;
 
-  // Filter ST berdasarkan status deklarasi & tanggal selesai
+  // Filter ST berdasarkan status deklarasi & tanggal selesai, lalu urutkan aktif & terbaru
   const filteredSts = cachedStPickerList.filter(st => {
     const isDeclared = isStFinished(st);
     if (currentStFilter === 'active') return !isDeclared;
     if (currentStFilter === 'declared') return isDeclared;
     return true; // 'all'
+  }).sort((a, b) => {
+    const finDiff = (isStFinished(a) ? 1 : 0) - (isStFinished(b) ? 1 : 0);
+    if (finDiff !== 0) return finDiff;
+    const dateA = isValidIsoDate(a.end_date) ? new Date(a.end_date).getTime() : (isValidIsoDate(a.start_date) ? new Date(a.start_date).getTime() : 0);
+    const dateB = isValidIsoDate(b.end_date) ? new Date(b.end_date).getTime() : (isValidIsoDate(b.start_date) ? new Date(b.start_date).getTime() : 0);
+    if (dateB !== dateA) return dateB - dateA;
+    return (b.id || 0) - (a.id || 0);
   });
 
   if (countLabel) countLabel.textContent = `${filteredSts.length} ST`;
