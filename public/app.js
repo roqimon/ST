@@ -1150,10 +1150,15 @@ function renderStHierarchy() {
   container.innerHTML = '';
 
   const locked = isStLocked(currentSt);
+  const finished = isStFinished(currentSt);
   const onProgress = isStOnProgress(currentSt);
 
-  if ((locked || onProgress) && currentDays.length > 0) {
-    const allExpanded = currentDays.every(d => expandedDayIds.has(d.id));
+  const visibleDays = finished
+    ? currentDays.filter(day => allExpenses.some(e => e.date === day.date))
+    : currentDays;
+
+  if ((locked || onProgress) && visibleDays.length > 0) {
+    const allExpanded = visibleDays.every(d => expandedDayIds.has(d.id));
     const unlockBtnHtml = onProgress
       ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
           ${locked ? '🔓 Unlock Revisi' : '🔒 Kunci Kembali'}
@@ -1167,7 +1172,7 @@ function renderStHierarchy() {
     const toolbar = document.createElement('div');
     toolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:0 2px;';
     toolbar.innerHTML = `
-      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 ${onProgress ? 'On Progress' : 'Histori Pengeluaran'} (${currentDays.length} Hari)</span>
+      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 ${onProgress ? 'On Progress' : 'Histori Pengeluaran'} (${visibleDays.length} Hari)</span>
       <div style="display:flex; align-items:center; gap:6px;">
         ${unlockBtnHtml}
         ${toggleAllBtnHtml}
@@ -1176,7 +1181,7 @@ function renderStHierarchy() {
     container.appendChild(toolbar);
   }
 
-  currentDays.forEach((day, idx) => {
+  visibleDays.forEach((day, idx) => {
     const d = new Date(day.date);
     const dayExps = allExpenses.filter(e => e.date === day.date);
 
