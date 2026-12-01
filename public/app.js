@@ -2754,17 +2754,8 @@ function setupEventListeners() {
     const woVal = document.getElementById('manual-wo').value.trim();
     const notesVal = document.getElementById('manual-notes').value.trim();
 
-    if (!woVal) {
-      alert('Nomor WO wajib dipilih/diisi.');
-      return;
-    }
     if (!notesVal) {
       alert('Keterangan wajib diisi.');
-      return;
-    }
-    const isUpd = ['UPD', 'UPAH PERJALANAN DINAS'].includes((selectedManualCategory || '').toUpperCase());
-    if (!isUpd && !manualSelectedFile) {
-      alert('Foto/bukti nota wajib dilampirkan (pilih Foto Langsung atau Dari Galeri).');
       return;
     }
 

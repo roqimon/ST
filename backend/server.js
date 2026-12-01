@@ -601,15 +601,8 @@ app.get('/api/expenses', (req, res) => {
 // Single Expense Add (Bisa tanpa st_id / unassigned staging)
 app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   const { st_id, daily_plan_id, date, category, amount, keterangan, wo_number } = req.body;
-  if (!(wo_number || '').trim()) {
-    return res.status(400).json({ error: 'Nomor WO wajib diisi untuk setiap pengeluaran.' });
-  }
   if (!(keterangan || '').trim()) {
     return res.status(400).json({ error: 'Keterangan wajib diisi untuk setiap pengeluaran.' });
-  }
-  const catUpper = (category || '').trim().toUpperCase();
-  if (catUpper !== 'UPD' && catUpper !== 'UPAH PERJALANAN DINAS' && !req.file) {
-    return res.status(400).json({ error: 'Nota wajib dilampirkan untuk pengeluaran selain UPD.' });
   }
   const receipt_path = req.file ? `/uploads/${req.file.filename}` : '';
 
@@ -884,10 +877,9 @@ app.post('/api/st/:id/declare', (req, res) => {
 
   const exps = db.prepare('SELECT date, category, wo_number, keterangan, receipt_path FROM expenses WHERE st_id = ?').all(stId);
   const missingKet = exps.filter(e => !(e.keterangan || '').trim());
-  const missingReceipt = exps.filter(e => (e.category || '').toUpperCase() !== 'UPD' && !(e.receipt_path || '').trim());
-  if (missingKet.length > 0 || missingReceipt.length > 0) {
+  if (missingKet.length > 0) {
     return res.status(400).json({
-      error: `Deklarasi ditolak: ${missingKet.length} tanpa keterangan, ${missingReceipt.length} non-UPD tanpa nota.`,
+      error: `Deklarasi ditolak: ${missingKet.length} pengeluaran belum memiliki keterangan.`,
     });
   }
 
