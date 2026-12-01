@@ -660,13 +660,14 @@ body {
 }
 
 .modal-overlay.full-page-mode {
-  position: fixed;
+  position: absolute;
   top: 62px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 100%;
-  max-width: 480px;
+  left: 0;
+  right: 0;
   bottom: 70px;
+  width: auto;
+  max-width: none;
+  transform: none;
   background: var(--bg, #f8fafc);
   padding: 0;
   align-items: stretch;
