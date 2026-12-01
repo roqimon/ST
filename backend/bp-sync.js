@@ -6,6 +6,7 @@
 const BASE_URL = 'https://apps.binapertiwi.co.id';
 const LIST_WO_URL = `${BASE_URL}/workorder/lists.php`;
 const LIST_ST_URL = `${BASE_URL}/ess/list_deklarasidinas.php`;
+const LIST_PENGAJUAN_URL = `${BASE_URL}/ess/list_pengajuandinas.php`;
 const LOGIN_ACTION_URL = `${BASE_URL}/workorder/lists.php?login=yes`;
 
 /**
@@ -350,17 +351,42 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
     }
 
-    // 2. Ambil ST ESS
-    const listStRes = await fetch(LIST_ST_URL, {
-      signal: AbortSignal.timeout(15000),
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Cookie': activeCookie,
-        'Referer': LIST_WO_URL
-      }
-    });
+    // 2. Ambil ST ESS (Deklarasi Dinas + Pengajuan Dinas)
+    const fetchHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      'Cookie': activeCookie,
+      'Referer': LIST_WO_URL
+    };
+    const [listStRes, listPengajuanRes] = await Promise.all([
+      fetch(LIST_ST_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders }),
+      fetch(LIST_PENGAJUAN_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders }).catch(() => null)
+    ]);
     const stHtml = await listStRes.text();
-    const { stList, employeeProfile } = parseSuratTugasHtml(stHtml);
+    const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
+
+    let pengajuanList = [];
+    let pengajuanProfile = null;
+    if (listPengajuanRes && listPengajuanRes.ok) {
+      try {
+        const pengajuanHtml = await listPengajuanRes.text();
+        const parsedPengajuan = parseSuratTugasHtml(pengajuanHtml);
+        pengajuanList = parsedPengajuan.stList || [];
+        pengajuanProfile = parsedPengajuan.employeeProfile;
+      } catch {
+        // Abaikan jika parsing pengajuan gagal agar sync deklarasi tetap berjalan
+      }
+    }
+
+    // Gabungkan daftar ST: prioritaskan data dari list_deklarasidinas.php jika no_st sama
+    const stMap = new Map();
+    for (const st of pengajuanList) {
+      if (st.no_st) stMap.set(st.no_st, st);
+    }
+    for (const st of deklarasiList) {
+      if (st.no_st) stMap.set(st.no_st, st);
+    }
+    const stList = Array.from(stMap.values());
+    const finalEmployeeProfile = employeeProfile || pengajuanProfile;
 
     // 2b. Tarik rincian pengeluaran untuk ST yang memiliki detail_path (maks 15 ST terbaru)
     if (!options.skipDetails) {
@@ -390,7 +416,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
     }
 
-    return { workOrders, stList, employeeProfile };
+    return { workOrders, stList, employeeProfile: finalEmployeeProfile };
   };
 
   // Coba gunakan cookie lama jika ada
