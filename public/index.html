@@ -410,7 +410,7 @@
 
     <div class="form-group">
       <label class="form-label">Nominal (Rp)</label>
-      <input type="text" id="manual-amount" class="form-control" placeholder="Contoh: 100rb atau 100000" />
+      <input type="text" id="manual-amount" class="form-control" inputmode="text" placeholder="Contoh: 100.000, 100rb, atau 100k" autocomplete="off" />
     </div>
 
     <div class="form-group">
@@ -427,12 +427,8 @@
     </div>
 
     <div class="form-group">
-      <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
-        <span>📝 Keterangan</span>
-        <span style="font-size:10.5px; color:var(--muted); font-weight:600;">Pilih saran atau ketik manual</span>
-      </label>
-      <input type="text" id="manual-notes" list="expense-notes-suggestions" class="form-control" placeholder="Ketik manual atau pilih rekomendasi di bawah..." autocomplete="off" />
-      <div id="manual-notes-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
+      <label class="form-label">📝 Keterangan</label>
+      <input type="text" id="manual-notes" list="expense-notes-suggestions" class="form-control" placeholder="Ketik keterangan pengeluaran..." autocomplete="off" />
     </div>
 
     <div class="form-group">

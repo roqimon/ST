@@ -170,7 +170,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 function parseAmountShorthand(raw) {
-  const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+  const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, '').replace(/^rp\.?/i, '');
   if (!s) return 0;
   const m = s.match(/^([\d.,]+)\s*(rb|ribu|k|jt|juta)?$/);
   if (!m) return Number(s.replace(/[^\d]/g, '')) || 0;
@@ -183,6 +183,39 @@ function parseAmountShorthand(raw) {
     if (unit === 'jt' || unit === 'juta') return Math.round(num * 1000000);
   }
   return Number(numStr.replace(/[.,]/g, '')) || 0;
+}
+
+/**
+ * Format input nominal otomatis dengan pemisah ribuan (.) saat mengetik angka,
+ * sambil tetap mengizinkan input shorthand (100rb, 100k, 1.5jt) hingga blur.
+ */
+function attachSmartAmountInput(inputEl) {
+  if (!inputEl || inputEl.dataset.smartAmountAttached) return;
+  inputEl.dataset.smartAmountAttached = '1';
+
+  inputEl.addEventListener('input', () => {
+    const val = inputEl.value;
+    if (!val || /[a-zA-Z,]/.test(val)) return;
+
+    const selStart = inputEl.selectionStart ?? val.length;
+    const digitsBeforeCursor = val.slice(0, selStart).replace(/\D/g, '').length;
+    const formatted = formatNumberInputWithDots(val);
+    if (formatted === val) return;
+
+    inputEl.value = formatted;
+    let newPos = 0;
+    let seenDigits = 0;
+    while (newPos < formatted.length && seenDigits < digitsBeforeCursor) {
+      if (/\d/.test(formatted[newPos])) seenDigits++;
+      newPos++;
+    }
+    inputEl.setSelectionRange(newPos, newPos);
+  });
+
+  inputEl.addEventListener('blur', () => {
+    const parsed = parseAmountShorthand(inputEl.value);
+    inputEl.value = parsed > 0 ? formatNumberInputWithDots(String(parsed)) : '';
+  });
 }
 
 function levenshtein(a, b) {
@@ -1484,48 +1517,6 @@ function syncManualWoForDate(dateStr) {
   }
 }
 
-function renderManualNoteRecommendations(category) {
-  const container = document.getElementById('manual-notes-chips');
-  const notesInput = document.getElementById('manual-notes');
-  if (!container) return;
-
-  const defaultsByCat = {
-    'Fuel': ['BBM Solar', 'Pertalite', 'Pertamax', 'Isi BBM SPBU'],
-    'Hotel': ['Penginapan Hotel', 'Laundry'],
-    'Taxi': ['Grab / Gojek', 'Tol', 'Parkir', 'Sewa Transport', 'Cuci Mobil'],
-    'Ticket': ['Tiket Pesawat', 'Tiket Kapal'],
-    'Airport Tax': ['Airport Tax', 'Wrapping Bagasi'],
-    'Upah Perjalanan Dinas': ['UPD Menginap', 'UPD Tidak Menginap'],
-    'UPD': ['UPD Menginap', 'UPD Tidak Menginap']
-  };
-
-  const catLower = (category || '').toLowerCase();
-  const historyForCat = (allExpenses || [])
-    .filter(e => (e.category || '').toLowerCase() === catLower && (e.keterangan || '').trim())
-    .map(e => e.keterangan.trim());
-
-  const merged = Array.from(new Set([
-    ...historyForCat,
-    ...(defaultsByCat[category] || ['Biaya Operasional'])
-  ])).slice(0, 6);
-
-  container.innerHTML = '';
-  merged.forEach(text => {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.textContent = text;
-    chip.style.cssText = 'background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:11px;font-weight:750;padding:4px 10px;border-radius:999px;cursor:pointer;transition:all 0.12s;';
-    chip.onclick = () => {
-      if (notesInput) {
-        notesInput.value = text;
-        notesInput.focus();
-        notesInput.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    };
-    container.appendChild(chip);
-  });
-}
-
 function setManualReceiptFile(file, sourceLabel) {
   if (!file) return;
   manualSelectedFile = file;
@@ -1582,7 +1573,6 @@ window.openQuickAddExpense = function(targetDate, dayId) {
   const woNum = day ? (day.wo_number || '') : '';
   applySelectedWoToManual(woNum, woNum ? `WO #${woNum}` : '');
   clearManualReceiptFile();
-  renderManualNoteRecommendations(selectedManualCategory);
   openModal('modal-manual');
 };
 
@@ -1781,7 +1771,42 @@ function updateEditWoTriggerCard(woNumber) {
   }
 }
 
-let activeWoPickerTarget = 'edit-day'; // 'edit-day' or 'manual'
+let activeWoPickerTarget = 'edit-day'; // 'edit-day', 'manual', 'edit-expense', 'split-day-*', 'header-search'
+let woPickerReturnModalId = null;
+
+async function openWoPickerFor(target, returnModalId = null) {
+  activeWoPickerTarget = target;
+  woPickerReturnModalId = returnModalId;
+  if (returnModalId) {
+    closeModal(returnModalId);
+  }
+  const searchInp = document.getElementById('full-wo-search');
+  if (searchInp) searchInp.value = '';
+  if (!Array.isArray(allMasterWos) || allMasterWos.length === 0) {
+    try {
+      const res = await fetch('/api/wo');
+      if (res.ok) {
+        const data = await res.json();
+        allMasterWos = Array.isArray(data) ? data : [];
+      } else {
+        allMasterWos = [];
+      }
+    } catch (e) {
+      allMasterWos = [];
+    }
+  }
+  renderFullWoPickerList('');
+  showInlinePage('wo');
+}
+
+function closeWoPickerAndReturn() {
+  showInlinePage('home');
+  if (woPickerReturnModalId) {
+    const modalToRestore = woPickerReturnModalId;
+    woPickerReturnModalId = null;
+    openModal(modalToRestore);
+  }
+}
 
 function renderFullWoPickerList(filterKeyword = '') {
   const container = document.getElementById('full-wo-items-container');
@@ -1830,16 +1855,17 @@ function renderFullWoPickerList(filterKeyword = '') {
     } else if (activeWoPickerTarget.startsWith('split-day-')) {
       const dayId = activeWoPickerTarget.replace('split-day-', '');
       applySelectedWoToSplitDay(dayId, '');
-    } else {
+    } else if (activeWoPickerTarget === 'edit-day') {
       applySelectedWoToDay('', '', '');
     }
-    showInlinePage('home');
+    closeWoPickerAndReturn();
   };
   container.appendChild(emptyCard);
 
   // Filter list
   const q = (filterKeyword || '').toLowerCase().trim();
-  const filtered = allMasterWos.filter(item => {
+  const woList = Array.isArray(allMasterWos) ? allMasterWos : [];
+  const filtered = woList.filter(item => {
     if (!q) return true;
     return (item.wo_number || '').toLowerCase().includes(q) ||
            (item.customer || '').toLowerCase().includes(q) ||
@@ -1916,10 +1942,10 @@ function renderFullWoPickerList(filterKeyword = '') {
       } else if (activeWoPickerTarget.startsWith('split-day-')) {
         const dayId = activeWoPickerTarget.replace('split-day-', '');
         applySelectedWoToSplitDay(dayId, wo.wo_number);
-      } else {
+      } else if (activeWoPickerTarget === 'edit-day') {
         applySelectedWoToDay(wo.wo_number, wo.customer || '', `${jobText}${unitText ? ' - ' + unitText : ''}`);
       }
-      showInlinePage('home');
+      closeWoPickerAndReturn();
     };
 
     container.appendChild(card);
@@ -2633,10 +2659,11 @@ function setupEventListeners() {
       applySelectedWoToManual(defaultWo, defaultWo ? `WO #${defaultWo}` : '');
       
       clearManualReceiptFile();
-      renderManualNoteRecommendations(selectedManualCategory);
       openModal('modal-manual');
     };
   }
+
+  attachSmartAmountInput(document.getElementById('manual-amount'));
 
   document.getElementById('btn-manual-open-date')?.addEventListener('click', () => {
     const curDate = document.getElementById('manual-date-select')?.value || getTodayDateStr();
@@ -2669,7 +2696,6 @@ function setupEventListeners() {
       document.querySelectorAll('#manual-cat-grid .cat-btn').forEach(b => b.classList.remove('selected'));
       btn.classList.add('selected');
       selectedManualCategory = btn.dataset.cat;
-      renderManualNoteRecommendations(selectedManualCategory);
 
       // Show/Hide opsi tarif UPD jika kategori UPD dipilih
       const updWrap = document.getElementById('manual-upd-type-wrap');
@@ -2677,7 +2703,7 @@ function setupEventListeners() {
       if (updWrap) {
         if (selectedManualCategory === 'UPD' || selectedManualCategory === 'Upah Perjalanan Dinas') {
           updWrap.style.display = 'block';
-          if (!amountInp.value) amountInp.value = '132500';
+          if (!amountInp.value) amountInp.value = '132.500';
         } else {
           updWrap.style.display = 'none';
         }
@@ -2687,7 +2713,7 @@ function setupEventListeners() {
 
   // Toggle UPD Menginap vs Tidak Menginap di Input Manual
   document.getElementById('btn-manual-upd-overnight')?.addEventListener('click', () => {
-    document.getElementById('manual-amount').value = '132500';
+    document.getElementById('manual-amount').value = '132.500';
     document.getElementById('btn-manual-upd-overnight').style.borderColor = '#2563eb';
     document.getElementById('btn-manual-upd-overnight').style.background = '#eff6ff';
     document.getElementById('btn-manual-upd-daily').style.borderColor = '#cbd5e1';
@@ -2695,7 +2721,7 @@ function setupEventListeners() {
   });
 
   document.getElementById('btn-manual-upd-daily')?.addEventListener('click', () => {
-    document.getElementById('manual-amount').value = '79500';
+    document.getElementById('manual-amount').value = '79.500';
     document.getElementById('btn-manual-upd-daily').style.borderColor = '#2563eb';
     document.getElementById('btn-manual-upd-daily').style.background = '#eff6ff';
     document.getElementById('btn-manual-upd-overnight').style.borderColor = '#cbd5e1';
@@ -2833,27 +2859,13 @@ function setupEventListeners() {
   };
 
   // WO List Handlers (Inline Page)
-  document.getElementById('btn-wo-list')?.addEventListener('click', async () => {
-    activeWoPickerTarget = 'header-search';
-    const searchInp = document.getElementById('full-wo-search');
-    if (searchInp) searchInp.value = '';
-    if (!allMasterWos || allMasterWos.length === 0) {
-      try {
-        const res = await fetch('/api/wo');
-        if (res.ok) allMasterWos = await res.json();
-      } catch (e) {}
-    }
-    renderFullWoPickerList('');
-    showInlinePage('wo');
+  document.getElementById('btn-wo-list')?.addEventListener('click', () => {
+    openWoPickerFor('header-search');
   });
 
   // Master WO Search Handlers dari tombol icon header
   document.getElementById('btn-master-wo')?.addEventListener('click', () => {
-    activeWoPickerTarget = 'header-search';
-    const searchInp = document.getElementById('full-wo-search');
-    if (searchInp) searchInp.value = '';
-    renderFullWoPickerList('');
-    showInlinePage('wo');
+    openWoPickerFor('header-search');
   });
 
   // Nav Tab Home: tampilkan Rincian ST & sembunyikan halaman lain
@@ -2872,29 +2884,17 @@ function setupEventListeners() {
 
   // Trigger buka Full WO List Modal dari Card WO di Atur WO
   document.getElementById('btn-trigger-wo-list')?.addEventListener('click', () => {
-    activeWoPickerTarget = 'edit-day';
-    const searchInp = document.getElementById('full-wo-search');
-    if (searchInp) searchInp.value = '';
-    renderFullWoPickerList('');
-    showInlinePage('wo');
+    openWoPickerFor('edit-day', 'modal-edit-wo');
   });
 
   // Trigger buka Full WO List dari Input Manual
   document.getElementById('btn-trigger-manual-wo')?.addEventListener('click', () => {
-    activeWoPickerTarget = 'manual';
-    const searchInp = document.getElementById('full-wo-search');
-    if (searchInp) searchInp.value = '';
-    renderFullWoPickerList('');
-    showInlinePage('wo');
+    openWoPickerFor('manual', 'modal-manual');
   });
 
-  document.getElementById('btn-back-full-wo')?.addEventListener('click', () => {
-    showInlinePage('home');
-  });
+  document.getElementById('btn-back-full-wo')?.addEventListener('click', closeWoPickerAndReturn);
 
-  document.getElementById('btn-close-full-wo')?.addEventListener('click', () => {
-    showInlinePage('home');
-  });
+  document.getElementById('btn-close-full-wo')?.addEventListener('click', closeWoPickerAndReturn);
 
   document.getElementById('full-wo-search')?.addEventListener('input', (e) => {
     renderFullWoPickerList(e.target.value);
@@ -3387,11 +3387,7 @@ function setupEventListeners() {
 
   // Trigger WO Selector di Modal Edit Expense
   document.getElementById('btn-trigger-edit-wo-picker')?.addEventListener('click', () => {
-    activeWoPickerTarget = 'edit-expense';
-    const searchInp = document.getElementById('full-wo-search');
-    if (searchInp) searchInp.value = '';
-    renderFullWoPickerList('');
-    showInlinePage('wo');
+    openWoPickerFor('edit-expense', 'modal-edit-expense');
   });
 
   // Saat tanggal di Edit Expense diganti, pertahankan WO yang sudah dipilih
@@ -3908,11 +3904,7 @@ function renderSplitDaysList() {
 
     btnChangeWo.onclick = (e) => {
       e.stopPropagation();
-      activeWoPickerTarget = `split-day-${day.id}`;
-      const searchInp = document.getElementById('full-wo-search');
-      if (searchInp) searchInp.value = '';
-      renderFullWoPickerList('');
-      showInlinePage('wo');
+      openWoPickerFor(`split-day-${day.id}`, 'modal-split');
     };
 
     const toggleCardState = () => {
