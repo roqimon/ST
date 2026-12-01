@@ -2557,9 +2557,9 @@ function setupEventListeners() {
     showInlinePage('home');
   });
 
-  document.getElementById('btn-close-st-picker').onclick = () => {
+  document.getElementById('btn-close-st-picker')?.addEventListener('click', () => {
     showInlinePage('home');
-  };
+  });
 
   // Edit WO Modal
   const closeEditWo = () => closeModal('modal-edit-wo');
