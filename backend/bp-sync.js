@@ -377,10 +377,15 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
     }
 
-    // Gabungkan daftar ST: prioritaskan data dari list_deklarasidinas.php jika no_st sama
+    // Gabungkan daftar ST:
+    // - Dari list_pengajuandinas.php: hanya masukkan yang sudah APPROVED (yang belum approve/cancel diabaikan),
+    //   dan status deklarasinya diset ACTIVE jika belum ada di list_deklarasidinas.php.
+    // - Dari list_deklarasidinas.php: prioritaskan data & status deklarasinya jika no_st sama.
     const stMap = new Map();
     for (const st of pengajuanList) {
-      if (st.no_st) stMap.set(st.no_st, st);
+      if (st.no_st && st.status === 'DECLARED') {
+        stMap.set(st.no_st, { ...st, status: 'ACTIVE' });
+      }
     }
     for (const st of deklarasiList) {
       if (st.no_st) stMap.set(st.no_st, st);
