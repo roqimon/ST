@@ -1298,16 +1298,18 @@ function renderStHierarchy() {
       `;
     }
 
-    // Tombol Cepat Tambah Pengeluaran Langsung di Tanggal Ini
-    const addExpenseBtn = document.createElement('div');
-    addExpenseBtn.style.cssText = 'padding: 8px 12px; margin-top: 6px; display: flex; justify-content: flex-end;';
-    addExpenseBtn.innerHTML = `
-      <button onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.id})" 
-              style="background:#f1f5f9; border:1px dashed #cbd5e1; color:#2563eb; font-size:12px; font-weight:700; padding:6px 12px; border-radius:8px; cursor:pointer; display:flex; align-items:center; gap:4px;">
-        ➕ Tambah Nota / Pengeluaran Hari Ini
-      </button>
-    `;
-    collapseBody.appendChild(addExpenseBtn);
+    // Tombol Cepat Tambah Pengeluaran Langsung di Tanggal Ini (sembunyikan jika ST sudah close)
+    if (!isStFinished(currentSt)) {
+      const addExpenseBtn = document.createElement('div');
+      addExpenseBtn.style.cssText = 'padding: 8px 12px; margin-top: 6px; display: flex; justify-content: flex-end;';
+      addExpenseBtn.innerHTML = `
+        <button onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.id})" 
+                style="background:#f1f5f9; border:1px dashed #cbd5e1; color:#2563eb; font-size:12px; font-weight:700; padding:6px 12px; border-radius:8px; cursor:pointer; display:flex; align-items:center; gap:4px;">
+          ➕ Tambah Nota / Pengeluaran Hari Ini
+        </button>
+      `;
+      collapseBody.appendChild(addExpenseBtn);
+    }
 
     collapseBody.appendChild(txList);
     card.appendChild(collapseBody);
