@@ -3049,7 +3049,8 @@ function setupEventListeners() {
 
   const getExpenseCompleteness = (exp, plan, stNeedsWo = true) => {
     const needsReceipt = exp.category !== 'UPD';
-    const hasReceipt = !needsReceipt || !!exp.receipt_path;
+    const receiptSrc = exp.receipt_path || exp.receipt_url || '';
+    const hasReceipt = !needsReceipt || !!receiptSrc;
     const hasWo = !stNeedsWo || !!(exp.wo_number || plan?.wo_number);
     const missing = [];
     if (!hasWo) missing.push('WO');
@@ -3057,6 +3058,7 @@ function setupEventListeners() {
     return {
       complete: missing.length === 0,
       missing,
+      receiptSrc,
       woText: exp.wo_number || plan?.wo_number || ''
     };
   };
@@ -3072,12 +3074,15 @@ function setupEventListeners() {
     if (exp.description) subParts.push(exp.description);
     if (status.woText) subParts.push(`WO: ${status.woText}`);
     const subText = subParts.join(' • ');
+    const receiptLinkHtml = status.receiptSrc
+      ? ` <a href="${status.receiptSrc}" target="_blank" onclick="event.stopPropagation();" title="Lihat Nota" style="text-decoration:none; margin-left:4px;">📷</a>`
+      : '';
 
     return `
       <div class="review-item-row" data-exp-id="${exp.id}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; cursor:pointer; transition:background 0.15s;">
         <div style="min-width:0; flex:1;">
           <div style="font-size:12.5px; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-            ${primaryLabel}${exp.receipt_path ? ' <span title="Ada Nota">📎</span>' : ''}
+            ${primaryLabel}${receiptLinkHtml}
           </div>
           ${subText ? `<div style="font-size:11px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px;">${subText}</div>` : ''}
         </div>
