@@ -2807,6 +2807,7 @@ function setupEventListeners() {
   };
 
   const showInlinePage = (pageName) => {
+    try { localStorage.setItem('st_active_page', pageName); } catch {}
     const mainContent = document.querySelector('.main-content');
     const reviewSec = document.getElementById('review-inline-section');
     const stSec = document.getElementById('st-inline-section');
@@ -4485,9 +4486,26 @@ async function submitStagingAssign() {
   }
 }
 
-// Inisialisasi gesture swipe saat DOM siap
+// Inisialisasi gesture swipe & restore menu terakhir saat DOM siap
+const restoreLastActivePage = () => {
+  try {
+    const lastPage = localStorage.getItem('st_active_page');
+    if (lastPage === 'review') {
+      setTimeout(() => document.getElementById('nav-tab-review')?.click(), 350);
+    } else if (lastPage === 'st') {
+      setTimeout(() => document.getElementById('btn-st-list')?.click(), 350);
+    } else if (lastPage === 'wo') {
+      setTimeout(() => document.getElementById('btn-wo-list')?.click(), 350);
+    }
+  } catch {}
+};
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initGlobalModalSwipeGestures);
+  document.addEventListener('DOMContentLoaded', () => {
+    initGlobalModalSwipeGestures();
+    restoreLastActivePage();
+  });
 } else {
   initGlobalModalSwipeGestures();
+  restoreLastActivePage();
 }
