@@ -353,13 +353,19 @@ async function authenticateBP(username, password) {
 export function parseSuratTugasDetailHtml(html) {
   const expenses = [];
   let totalAdvance = 0;
-  if (!html || typeof html !== 'string') return { expenses, totalAdvance };
+  let foundExpenseTable = false;
+  let hasWoColumn = false;
+  if (!html || typeof html !== 'string') return { expenses, totalAdvance, woRequired: false };
 
   const tableMatches = [...html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/gi)];
   for (const tbl of tableMatches) {
     const tHtml = tbl[0];
     if (!/Uang Muka/i.test(tHtml) || !/Tanggal Kuitansi/i.test(tHtml)) continue;
+    foundExpenseTable = true;
     const rows = [...tHtml.matchAll(/<tr[\s\S]*?<\/tr>/gi)];
+    if (rows.length > 0 && /nomor\s*wo|no\.?\s*wo/i.test(rows[0][0])) {
+      hasWoColumn = true;
+    }
     let currentCategory = 'Lainnya';
     for (let i = 1; i < rows.length; i++) {
       const rawCells = [...rows[i][0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map(m => m[1]);
@@ -404,7 +410,8 @@ export function parseSuratTugasDetailHtml(html) {
       });
     }
   }
-  const woRequired = /nomor\s*wo|no\.?\s*wo/i.test(html);
+  const isOthersTravel = /Status\s*Perjalanan[\s\S]{0,120}?\bOthers\b/i.test(html);
+  const woRequired = foundExpenseTable ? hasWoColumn : !isOthersTravel;
   return { expenses, totalAdvance, woRequired };
 }
 

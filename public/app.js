@@ -3461,8 +3461,97 @@ function setupEventListeners() {
   // Deklarasi Button
   document.getElementById('btn-deklarasi-action').onclick = () => {
     if (currentSt && isStFinished(currentSt)) return;
+
+    const allExpenses = [];
+    currentDays.forEach(d => {
+      (d.expenses || []).forEach(exp => {
+        allExpenses.push({ ...exp, dayDate: d.date });
+      });
+    });
+
+    const stNeedsWo = currentSt && currentSt.wo_required !== 0 && currentSt.wo_required !== false;
+    const missingWo = stNeedsWo
+      ? allExpenses.filter(exp => !exp.wo_number || !String(exp.wo_number).trim())
+      : [];
+
+    const missingReceipt = allExpenses.filter(exp => {
+      const cat = (exp.category || '').trim();
+      const desc = (exp.description || '').trim();
+      const isUpd = /\bupd\b|upah\s*perjalanan\s*dinas/i.test(cat) || /\bupd\b|upah\s*perjalanan\s*dinas/i.test(desc);
+      if (isUpd) return false;
+      return !exp.receipt_path && !exp.receipt_url;
+    });
+
+    const warnings = [];
+    if (missingWo.length > 0) {
+      const listWo = missingWo.map((e, idx) => `${idx + 1}. [${e.dayDate || '-'}] ${e.category || e.description || 'Pengeluaran'}`).join('\n');
+      warnings.push(`⚠️ Pengeluaran berikut belum memiliki Nomor WO (${missingWo.length} item):\n${listWo}`);
+    }
+    if (missingReceipt.length > 0) {
+      const listNota = missingReceipt.map((e, idx) => `${idx + 1}. [${e.dayDate || '-'}] ${e.category || e.description || 'Pengeluaran'}`).join('\n');
+      warnings.push(`⚠️ Pengeluaran berikut belum memiliki Nota/Kuitansi (${missingReceipt.length} item):\n${listNota}`);
+    }
+
+    if (warnings.length > 0) {
+      showDeklarasiWarningModal({ missingWo, missingReceipt }, () => {
+        alert(`🚀 Siap Mengisi Deklarasi!\nSeluruh ${currentDays.length} hari dinas pada ST ${currentSt.st_number} beserta nota kuitansi dan pembebanan WO siap dikirim ke web Bitrix Bina Pertiwi.`);
+      });
+      return;
+    }
+
     alert(`🚀 Siap Mengisi Deklarasi!\nSeluruh ${currentDays.length} hari dinas pada ST ${currentSt.st_number} beserta nota kuitansi dan pembebanan WO siap dikirim ke web Bitrix Bina Pertiwi.`);
   };
+
+  function showDeklarasiWarningModal({ missingWo, missingReceipt }, onProceed) {
+    const existing = document.getElementById('modal-deklarasi-warning');
+    if (existing) existing.remove();
+
+    const renderSection = (title, badgeColor, badgeBg, items) => {
+      if (!items.length) return '';
+      const listHtml = items.map(e => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px;">
+          <span style="font-weight:600; color:#1e293b;">${e.category || e.description || 'Pengeluaran'}</span>
+          <span style="font-size:11.5px; color:#64748b;">${e.dayDate || '-'}</span>
+        </div>
+      `).join('');
+      return `
+        <div style="margin-bottom:14px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+            <span style="font-size:12.5px; font-weight:700; color:#0f172a;">${title}</span>
+            <span style="font-size:11px; font-weight:700; color:${badgeColor}; background:${badgeBg}; padding:2px 8px; border-radius:999px;">${items.length} item</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px; max-height:140px; overflow-y:auto;">${listHtml}</div>
+        </div>
+      `;
+    };
+
+    const overlay = document.createElement('div');
+    overlay.id = 'modal-deklarasi-warning';
+    overlay.style.cssText = 'position:fixed; inset:0; z-index:9999; background:rgba(15,23,42,0.45); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; padding:16px;';
+    overlay.innerHTML = `
+      <div style="background:#ffffff; width:100%; max-width:420px; border-radius:18px; padding:20px; box-shadow:0 20px 40px rgba(15,23,42,0.18); border:1px solid #e2e8f0;">
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
+          <div style="width:36px; height:36px; border-radius:10px; background:#fef3c7; color:#d97706; display:flex; align-items:center; justify-content:center; font-size:18px;">⚠️</div>
+          <div>
+            <div style="font-size:15px; font-weight:800; color:#0f172a;">Kelengkapan Data Deklarasi</div>
+            <div style="font-size:12px; color:#64748b;">Beberapa item belum lengkap, tetap lanjutkan?</div>
+          </div>
+        </div>
+        ${renderSection('Belum memiliki Nomor WO', '#b45309', '#fef3c7', missingWo)}
+        ${renderSection('Belum memiliki Nota / Kuitansi', '#0369a1', '#e0f2fe', missingReceipt)}
+        <div style="display:flex; gap:10px; margin-top:16px;">
+          <button id="btn-warn-cancel" style="flex:1; padding:10px 14px; border-radius:10px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:13px; font-weight:700; cursor:pointer;">Lengkapi Dulu</button>
+          <button id="btn-warn-proceed" style="flex:1; padding:10px 14px; border-radius:10px; border:none; background:#0284c7; color:#ffffff; font-size:13px; font-weight:700; cursor:pointer;">Tetap Kirim</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    document.getElementById('btn-warn-cancel').onclick = () => overlay.remove();
+    document.getElementById('btn-warn-proceed').onclick = () => {
+      overlay.remove();
+      onProceed();
+    };
+  }
 
   // Staging Area Handlers
   document.getElementById('btn-open-staging-modal')?.addEventListener('click', openStagingModal);
@@ -3781,7 +3870,9 @@ function renderStPickerList(sts) {
             : '<span style="font-size:11px; color:#64748b; font-weight:600;">Pilih ➔</span>'}
         </div>
 
-        <div style="font-size:13px; font-weight:700; color:#1e293b; line-height:1.35;">${st.title || 'Dinas Lapangan'}</div>
+        <div style="font-size:13px; font-weight:700; color:#1e293b; line-height:1.35;">
+          ${st.title || 'Dinas Lapangan'}${(!isDeclared && st.wo_required !== 0 && st.wo_required !== false) ? '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:800; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:1px 6px; border-radius:6px; vertical-align:middle;">WO</span>' : ''}
+        </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; padding-top:6px; border-top:1px solid ${isCurrent ? '#bae6fd' : '#f1f5f9'}; font-size:11.5px; color:${isCurrent ? '#0369a1' : 'var(--muted)'};">
           <span style="display:flex; align-items:center; gap:4px;">
