@@ -3048,7 +3048,8 @@ function setupEventListeners() {
   let reviewGroupBy = 'date'; // 'date' | 'category'
 
   const getExpenseCompleteness = (exp, plan, stNeedsWo = true) => {
-    const needsReceipt = exp.category !== 'UPD';
+    const catLower = (exp.category || '').trim().toLowerCase();
+    const needsReceipt = catLower !== 'upd' && catLower !== 'upah perjalanan dinas';
     const receiptSrc = exp.receipt_path || exp.receipt_url || '';
     const hasReceipt = !needsReceipt || !!receiptSrc;
     const hasWo = !stNeedsWo || !!(exp.wo_number || plan?.wo_number);
