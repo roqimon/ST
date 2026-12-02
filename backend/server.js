@@ -532,25 +532,32 @@ app.post('/api/wo/sync', async (req, res) => {
       if (Array.isArray(st.expenses) && st.expenses.length > 0) {
         const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
         if (!expCountRow || expCountRow.cnt === 0) {
-          const insExp = db.prepare("INSERT INTO expenses (st_id, date, category, keterangan, amount, wo_number) VALUES (?, ?, ?, ?, ?, ?)");
+          const insExp = db.prepare("INSERT INTO expenses (st_id, date, category, keterangan, amount, wo_number, receipt_path) VALUES (?, ?, ?, ?, ?, ?, ?)");
           for (const ex of st.expenses) {
-            insExp.run(stId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null);
+            insExp.run(stId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null, ex.receipt_url || null);
           }
         } else {
-          // Backfill wo_number yang masih kosong di expenses & daily_plans jika di PPNet sudah ada WO-nya
+          // Backfill wo_number & receipt_path yang masih kosong di expenses & daily_plans jika di PPNet sudah ada
           const updExpWo = db.prepare(`
             UPDATE expenses SET wo_number = ?
             WHERE st_id = ? AND date = ? AND amount = ? AND (wo_number IS NULL OR wo_number = '')
+          `);
+          const updExpReceipt = db.prepare(`
+            UPDATE expenses SET receipt_path = ?
+            WHERE st_id = ? AND date = ? AND amount = ? AND (receipt_path IS NULL OR receipt_path = '')
           `);
           const updPlanWo = db.prepare(`
             UPDATE daily_plans SET wo_number = ?
             WHERE st_id = ? AND date = ? AND (wo_number IS NULL OR wo_number = '')
           `);
           for (const ex of st.expenses) {
+            const exDate = ex.date || st.start_date;
             if (ex.wo_number) {
-              const exDate = ex.date || st.start_date;
               updExpWo.run(ex.wo_number, stId, exDate, ex.amount);
               updPlanWo.run(ex.wo_number, stId, exDate);
+            }
+            if (ex.receipt_url) {
+              updExpReceipt.run(ex.receipt_url, stId, exDate, ex.amount);
             }
           }
         }
