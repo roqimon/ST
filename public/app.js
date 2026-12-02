@@ -3168,15 +3168,12 @@ function setupEventListeners() {
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <strong style="font-size:13.5px; color:#0f172a;">${date}</strong>
               ${stNeedsWo ? `<span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px; background:${woBg}; color:${woColor};">${woText}</span>` : ''}
+              <button type="button" class="review-add-exp" title="Tambah Pengeluaran" data-date="${date}" style="width:22px; height:22px; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:14px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0;">+</button>
             </div>
             <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
           </div>
           <div style="display:flex; flex-direction:column; gap:6px;">
             ${itemsHtml}
-          </div>
-          <div style="display:flex; gap:8px; margin-top:10px;">
-            ${stNeedsWo ? `<button type="button" class="review-edit-wo" title="Edit WO" data-date="${date}" data-wo="${woText === 'Tanpa WO' ? '' : woText}" style="flex:0 0 auto; padding:7px 12px; font-size:12px; font-weight:700; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; cursor:pointer;">✏️</button>` : ''}
-            <button type="button" class="review-add-exp" data-date="${date}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:none; background:#0f172a; color:#ffffff; cursor:pointer;">+ Pengeluaran</button>
           </div>
         `;
         container.appendChild(card);
