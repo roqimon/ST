@@ -3043,8 +3043,55 @@ function setupEventListeners() {
     await loadStDetail(currentSt.id);
   };
 
-  // Menu Review (Kartu Timeline Harian)
+  // Menu Review (Kartu Kompak Per Tanggal / Per Kategori + Indikator Per Item)
   let reviewFilterIncomplete = false;
+  let reviewGroupBy = 'date'; // 'date' | 'category'
+
+  const getExpenseCompleteness = (exp, plan) => {
+    const needsReceipt = exp.category !== 'UPD';
+    const hasReceipt = !needsReceipt || !!exp.receipt_path;
+    const hasWo = !!(exp.wo_number || plan?.wo_number);
+    const missing = [];
+    if (!hasWo) missing.push('WO');
+    if (!hasReceipt) missing.push('Nota');
+    return {
+      complete: missing.length === 0,
+      missing,
+      woText: exp.wo_number || plan?.wo_number || ''
+    };
+  };
+
+  const renderReviewItemRow = (exp, plan, showDateInsteadOfCategory) => {
+    const status = getExpenseCompleteness(exp, plan);
+    const dotColor = status.complete ? '#22c55e' : '#ef4444';
+    const pillBg = status.complete ? '#dcfce7' : '#fee2e2';
+    const pillColor = status.complete ? '#166534' : '#991b1b';
+    const statusLabel = status.complete ? 'Lengkap' : `Kurang ${status.missing.join(' & ')}`;
+    const primaryLabel = showDateInsteadOfCategory ? exp.date : exp.category;
+    const subParts = [];
+    if (exp.description) subParts.push(exp.description);
+    if (status.woText) subParts.push(`WO: ${status.woText}`);
+    const subText = subParts.join(' • ');
+
+    return `
+      <div class="review-item-row" data-exp-id="${exp.id}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; cursor:pointer; transition:background 0.15s;">
+        <div style="min-width:0; flex:1;">
+          <div style="font-size:12.5px; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            ${primaryLabel}${exp.receipt_path ? ' <span title="Ada Nota">📎</span>' : ''}
+          </div>
+          ${subText ? `<div style="font-size:11px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px;">${subText}</div>` : ''}
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+          <span style="font-size:12px; font-weight:700; color:#0f172a;">Rp ${Number(exp.amount || 0).toLocaleString('id-ID')}</span>
+          <span title="${statusLabel}" style="display:inline-flex; align-items:center; gap:4px; font-size:10px; font-weight:700; padding:3px 7px; border-radius:999px; background:${pillBg}; color:${pillColor}; white-space:nowrap;">
+            <span style="width:7px; height:7px; border-radius:50%; background:${dotColor}; display:inline-block;"></span>
+            ${status.complete ? 'OK' : status.missing.join('/')}
+          </span>
+        </div>
+      </div>
+    `;
+  };
+
   const renderReviewModal = async () => {
     const container = document.getElementById('review-daily-list');
     if (!currentSt) {
@@ -3060,93 +3107,135 @@ function setupEventListeners() {
     const expenses = expRes.ok ? await expRes.json() : [];
     container.innerHTML = '';
 
-    const expByDate = new Map();
-    expenses.forEach(e => {
-      if (!expByDate.has(e.date)) expByDate.set(e.date, []);
-      expByDate.get(e.date).push(e);
-    });
-
-    const allDates = Array.from(new Set([...plans.map(p => p.date), ...expByDate.keys()])).sort();
-    if (allDates.length === 0) {
-      container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Belum ada tanggal dinas tercatat.</div>';
-      return;
-    }
-
-    let rendered = 0;
-    let completeCount = 0;
+    const planByDate = new Map(plans.map(p => [p.date, p]));
+    let totalItems = expenses.length;
+    let completeItems = 0;
     let totalAllExp = 0;
 
-    allDates.forEach(date => {
-      const plan = plans.find(p => p.date === date);
-      const dayExps = expByDate.get(date) || [];
-      const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-      totalAllExp += total;
-      const hasMissingReceipt = dayExps.some(e => e.category !== 'UPD' && !e.receipt_path);
-
-      let badge = '🟢 Lengkap';
-      let badgeBg = '#dcfce7';
-      let badgeColor = '#166534';
-      let accentColor = '#22c55e';
-      let isIncomplete = false;
-
-      if (dayExps.length === 0) {
-        badge = '🔴 Kosong';
-        badgeBg = '#fee2e2';
-        badgeColor = '#991b1b';
-        accentColor = '#ef4444';
-        isIncomplete = true;
-      } else if (hasMissingReceipt || !(plan?.wo_number || dayExps.some(e => e.wo_number))) {
-        badge = '🟡 Perlu Cek';
-        badgeBg = '#fef3c7';
-        badgeColor = '#92400e';
-        accentColor = '#f59e0b';
-        isIncomplete = true;
-      } else {
-        completeCount++;
+    expenses.forEach(e => {
+      totalAllExp += Number(e.amount) || 0;
+      if (getExpenseCompleteness(e, planByDate.get(e.date)).complete) {
+        completeItems++;
       }
-
-      if (reviewFilterIncomplete && !isIncomplete) return;
-      rendered++;
-
-      const card = document.createElement('div');
-      card.style.cssText = `border:1px solid #e2e8f0; border-left:4px solid ${accentColor}; border-radius:14px; padding:12px 14px; background:#ffffff; box-shadow:0 2px 6px rgba(15,23,42,0.04);`;
-      const woText = plan?.wo_number || dayExps.find(e => e.wo_number)?.wo_number || 'Tanpa WO';
-      const woBg = woText === 'Tanpa WO' ? '#f1f5f9' : '#eff6ff';
-      const woColor = woText === 'Tanpa WO' ? '#64748b' : '#1d4ed8';
-      const itemsHtml = dayExps.length
-        ? dayExps.map(e => `<div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; padding:3px 0; color:#334155;"><span>${e.category}${e.receipt_path ? ' <span title="Ada Nota">📎</span>' : (e.category !== 'UPD' ? ' <span style="color:#ef4444;font-size:10px;">(tanpa nota)</span>' : '')}</span><span style="font-weight:600;">Rp ${Number(e.amount).toLocaleString('id-ID')}</span></div>`).join('')
-        : '<div style="font-size:12px; color:#94a3b8; font-style:italic; padding:2px 0;">Belum ada pengeluaran tercatat.</div>';
-
-      card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <strong style="font-size:13.5px; color:#0f172a;">${date}</strong>
-            <span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px; background:${woBg}; color:${woColor};">${woText}</span>
-          </div>
-          <span style="font-size:10.5px; font-weight:700; padding:3px 8px; border-radius:999px; background:${badgeBg}; color:${badgeColor}; white-space:nowrap;">${badge}</span>
-        </div>
-        <div style="display:flex; flex-direction:column; gap:1px;">
-          ${itemsHtml}
-        </div>
-        <div style="border-top:1px dashed #e2e8f0; margin-top:8px; padding-top:6px; display:flex; justify-content:space-between; font-size:12.5px; font-weight:800; color:#0f172a;">
-          <span>Total Harian</span>
-          <span>Rp ${total.toLocaleString('id-ID')}</span>
-        </div>
-        <div style="display:flex; gap:8px; margin-top:10px;">
-          <button type="button" class="review-edit-wo" data-date="${date}" data-wo="${woText === 'Tanpa WO' ? '' : woText}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; cursor:pointer;">✏️ Edit WO</button>
-          <button type="button" class="review-add-exp" data-date="${date}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:none; background:#0f172a; color:#ffffff; cursor:pointer;">+ Pengeluaran</button>
-        </div>
-      `;
-      container.appendChild(card);
     });
 
     const summaryBadge = document.getElementById('review-summary-badge');
     const progressBar = document.getElementById('review-progress-bar');
     const summarySub = document.getElementById('review-summary-sub');
-    const pct = allDates.length ? Math.round((completeCount / allDates.length) * 100) : 0;
-    if (summaryBadge) summaryBadge.textContent = `${completeCount} / ${allDates.length} Hari Lengkap`;
+    const pct = totalItems ? Math.round((completeItems / totalItems) * 100) : 0;
+    if (summaryBadge) summaryBadge.textContent = `${completeItems} / ${totalItems} Item Lengkap`;
     if (progressBar) progressBar.style.width = `${pct}%`;
     if (summarySub) summarySub.textContent = `Total pengeluaran tercatat: Rp ${totalAllExp.toLocaleString('id-ID')}`;
+
+    let renderedGroups = 0;
+
+    if (reviewGroupBy === 'date') {
+      const expByDate = new Map();
+      expenses.forEach(e => {
+        if (!expByDate.has(e.date)) expByDate.set(e.date, []);
+        expByDate.get(e.date).push(e);
+      });
+      const allDates = Array.from(new Set([...plans.map(p => p.date), ...expByDate.keys()])).sort();
+      if (allDates.length === 0) {
+        container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Belum ada tanggal dinas tercatat.</div>';
+        return;
+      }
+
+      allDates.forEach(date => {
+        const plan = planByDate.get(date);
+        const dayExps = expByDate.get(date) || [];
+        const filteredExps = reviewFilterIncomplete
+          ? dayExps.filter(e => !getExpenseCompleteness(e, plan).complete)
+          : dayExps;
+
+        if (reviewFilterIncomplete && dayExps.length > 0 && filteredExps.length === 0) return;
+        renderedGroups++;
+
+        const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const woText = plan?.wo_number || dayExps.find(e => e.wo_number)?.wo_number || 'Tanpa WO';
+        const woBg = woText === 'Tanpa WO' ? '#f1f5f9' : '#eff6ff';
+        const woColor = woText === 'Tanpa WO' ? '#64748b' : '#1d4ed8';
+
+        const itemsHtml = filteredExps.length
+          ? filteredExps.map(e => renderReviewItemRow(e, plan, false)).join('')
+          : '<div style="font-size:12px; color:#94a3b8; font-style:italic; padding:4px 0;">Belum ada pengeluaran tercatat.</div>';
+
+        const card = document.createElement('div');
+        card.style.cssText = 'border:1px solid #e2e8f0; border-radius:14px; padding:12px 14px; background:#ffffff; box-shadow:0 2px 6px rgba(15,23,42,0.04);';
+        card.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <strong style="font-size:13.5px; color:#0f172a;">${date}</strong>
+              <span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px; background:${woBg}; color:${woColor};">${woText}</span>
+            </div>
+            <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${itemsHtml}
+          </div>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <button type="button" class="review-edit-wo" data-date="${date}" data-wo="${woText === 'Tanpa WO' ? '' : woText}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; cursor:pointer;">✏️ Edit WO</button>
+            <button type="button" class="review-add-exp" data-date="${date}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:none; background:#0f172a; color:#ffffff; cursor:pointer;">+ Pengeluaran</button>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    } else {
+      // Group by Category
+      const expByCat = new Map();
+      expenses.forEach(e => {
+        const cat = e.category || 'Lainnya';
+        if (!expByCat.has(cat)) expByCat.set(cat, []);
+        expByCat.get(cat).push(e);
+      });
+      const allCats = Array.from(expByCat.keys()).sort();
+      if (allCats.length === 0) {
+        container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Belum ada pengeluaran tercatat.</div>';
+        return;
+      }
+
+      allCats.forEach(cat => {
+        const catExps = expByCat.get(cat) || [];
+        const filteredExps = reviewFilterIncomplete
+          ? catExps.filter(e => !getExpenseCompleteness(e, planByDate.get(e.date)).complete)
+          : catExps;
+
+        if (filteredExps.length === 0) return;
+        renderedGroups++;
+
+        const total = catExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const itemsHtml = filteredExps
+          .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+          .map(e => renderReviewItemRow(e, planByDate.get(e.date), true))
+          .join('');
+
+        const card = document.createElement('div');
+        card.style.cssText = 'border:1px solid #e2e8f0; border-radius:14px; padding:12px 14px; background:#ffffff; box-shadow:0 2px 6px rgba(15,23,42,0.04);';
+        card.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
+            <strong style="font-size:13.5px; color:#0f172a;">🏷️ ${cat} <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span></strong>
+            <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${itemsHtml}
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    if (renderedGroups === 0) {
+      container.innerHTML = '<div style="padding:20px; color:#166534; background:#dcfce7; border-radius:12px; text-align:center; font-size:12.5px; font-weight:700;">🎉 Semua item pengeluaran sudah lengkap!</div>';
+    }
+
+    container.querySelectorAll('.review-item-row').forEach(row => {
+      row.onclick = () => {
+        const expId = Number(row.dataset.expId);
+        if (expId && typeof openEditExpenseModal === 'function') {
+          openEditExpenseModal(expId);
+        }
+      };
+    });
 
     container.querySelectorAll('.review-edit-wo').forEach(btn => {
       btn.onclick = async () => {
@@ -3261,8 +3350,21 @@ function setupEventListeners() {
       incBtn.style.boxShadow = reviewFilterIncomplete ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
     }
   };
+  const updateReviewViewUI = () => {
+    const dateBtn = document.getElementById('review-view-date');
+    const catBtn = document.getElementById('review-view-category');
+    if (dateBtn && catBtn) {
+      dateBtn.style.background = reviewGroupBy === 'date' ? '#ffffff' : 'transparent';
+      dateBtn.style.color = reviewGroupBy === 'date' ? '#0f172a' : '#475569';
+      dateBtn.style.boxShadow = reviewGroupBy === 'date' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+      catBtn.style.background = reviewGroupBy === 'category' ? '#ffffff' : 'transparent';
+      catBtn.style.color = reviewGroupBy === 'category' ? '#0f172a' : '#475569';
+      catBtn.style.boxShadow = reviewGroupBy === 'category' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+    }
+  };
   if (navReviewBtn) navReviewBtn.onclick = () => {
     showInlinePage('review');
+    updateReviewViewUI();
     updateReviewFilterUI();
     renderReviewModal();
   };
@@ -3270,6 +3372,10 @@ function setupEventListeners() {
   if (closeReviewBtn) closeReviewBtn.onclick = () => {
     document.getElementById('nav-tab-home')?.click();
   };
+  const viewDateBtn = document.getElementById('review-view-date');
+  if (viewDateBtn) viewDateBtn.onclick = () => { reviewGroupBy = 'date'; updateReviewViewUI(); renderReviewModal(); };
+  const viewCatBtn = document.getElementById('review-view-category');
+  if (viewCatBtn) viewCatBtn.onclick = () => { reviewGroupBy = 'category'; updateReviewViewUI(); renderReviewModal(); };
   const filterAllBtn = document.getElementById('review-filter-all');
   if (filterAllBtn) filterAllBtn.onclick = () => { reviewFilterIncomplete = false; updateReviewFilterUI(); renderReviewModal(); };
   const filterIncBtn = document.getElementById('review-filter-incomplete');
