@@ -3871,7 +3871,9 @@ function renderStPickerList(sts) {
         </div>
 
         <div style="font-size:13px; font-weight:700; color:#1e293b; line-height:1.35;">
-          ${st.title || 'Dinas Lapangan'}${(!isDeclared && st.wo_required !== 0 && st.wo_required !== false) ? '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:800; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:1px 6px; border-radius:6px; vertical-align:middle;">WO</span>' : ''}
+          ${st.title || 'Dinas Lapangan'}${!isDeclared ? (st.wo_required !== 0 && st.wo_required !== false
+            ? '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:800; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:1px 6px; border-radius:6px; vertical-align:middle;">NEED WO</span>'
+            : '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:800; background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; padding:1px 6px; border-radius:6px; vertical-align:middle;">NO WO</span>') : ''}
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; padding-top:6px; border-top:1px solid ${isCurrent ? '#bae6fd' : '#f1f5f9'}; font-size:11.5px; color:${isCurrent ? '#0369a1' : 'var(--muted)'};">
