@@ -327,7 +327,11 @@ async function loadInitialData() {
     const list = await res.json();
     cachedStPickerList = list;
     if (list.length > 0) {
-      await loadStDetail(list[0].id);
+      const savedStId = Number(localStorage.getItem('st_selected_id') || 0);
+      const savedSt = savedStId ? list.find(s => Number(s.id) === savedStId) : null;
+      const activeSt = list.find(s => typeof isStFinished === 'function' ? !isStFinished(s) : true);
+      const targetSt = savedSt || activeSt || list[0];
+      await loadStDetail(targetSt.id);
     }
   } catch (err) {
     console.error('Error load initial ST:', err);
@@ -3890,6 +3894,7 @@ function renderStPickerList(sts) {
 }
 
 window.selectActiveSt = async function(stId) {
+  localStorage.setItem('st_selected_id', String(stId));
   showInlinePage('home');
   await loadStDetail(stId);
 };
