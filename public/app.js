@@ -3047,10 +3047,10 @@ function setupEventListeners() {
   let reviewFilterIncomplete = false;
   let reviewGroupBy = 'date'; // 'date' | 'category'
 
-  const getExpenseCompleteness = (exp, plan) => {
+  const getExpenseCompleteness = (exp, plan, stNeedsWo = true) => {
     const needsReceipt = exp.category !== 'UPD';
     const hasReceipt = !needsReceipt || !!exp.receipt_path;
-    const hasWo = !!(exp.wo_number || plan?.wo_number);
+    const hasWo = !stNeedsWo || !!(exp.wo_number || plan?.wo_number);
     const missing = [];
     if (!hasWo) missing.push('WO');
     if (!hasReceipt) missing.push('Nota');
@@ -3061,8 +3061,8 @@ function setupEventListeners() {
     };
   };
 
-  const renderReviewItemRow = (exp, plan, showDateInsteadOfCategory) => {
-    const status = getExpenseCompleteness(exp, plan);
+  const renderReviewItemRow = (exp, plan, showDateInsteadOfCategory, stNeedsWo = true) => {
+    const status = getExpenseCompleteness(exp, plan, stNeedsWo);
     const dotColor = status.complete ? '#22c55e' : '#ef4444';
     const pillBg = status.complete ? '#dcfce7' : '#fee2e2';
     const pillColor = status.complete ? '#166534' : '#991b1b';
@@ -3107,6 +3107,7 @@ function setupEventListeners() {
     const expenses = expRes.ok ? await expRes.json() : [];
     container.innerHTML = '';
 
+    const stNeedsWo = stData?.wo_required !== 0 && stData?.wo_required !== false && currentSt?.wo_required !== 0 && currentSt?.wo_required !== false;
     const planByDate = new Map(plans.map(p => [p.date, p]));
     let totalItems = expenses.length;
     let completeItems = 0;
@@ -3114,7 +3115,7 @@ function setupEventListeners() {
 
     expenses.forEach(e => {
       totalAllExp += Number(e.amount) || 0;
-      if (getExpenseCompleteness(e, planByDate.get(e.date)).complete) {
+      if (getExpenseCompleteness(e, planByDate.get(e.date), stNeedsWo).complete) {
         completeItems++;
       }
     });
@@ -3145,7 +3146,7 @@ function setupEventListeners() {
         const plan = planByDate.get(date);
         const dayExps = expByDate.get(date) || [];
         const filteredExps = reviewFilterIncomplete
-          ? dayExps.filter(e => !getExpenseCompleteness(e, plan).complete)
+          ? dayExps.filter(e => !getExpenseCompleteness(e, plan, stNeedsWo).complete)
           : dayExps;
 
         if (reviewFilterIncomplete && dayExps.length > 0 && filteredExps.length === 0) return;
@@ -3157,7 +3158,7 @@ function setupEventListeners() {
         const woColor = woText === 'Tanpa WO' ? '#64748b' : '#1d4ed8';
 
         const itemsHtml = filteredExps.length
-          ? filteredExps.map(e => renderReviewItemRow(e, plan, false)).join('')
+          ? filteredExps.map(e => renderReviewItemRow(e, plan, false, stNeedsWo)).join('')
           : '<div style="font-size:12px; color:#94a3b8; font-style:italic; padding:4px 0;">Belum ada pengeluaran tercatat.</div>';
 
         const card = document.createElement('div');
@@ -3166,7 +3167,7 @@ function setupEventListeners() {
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <strong style="font-size:13.5px; color:#0f172a;">${date}</strong>
-              <span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px; background:${woBg}; color:${woColor};">${woText}</span>
+              ${stNeedsWo ? `<span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px; background:${woBg}; color:${woColor};">${woText}</span>` : ''}
             </div>
             <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
           </div>
@@ -3174,7 +3175,7 @@ function setupEventListeners() {
             ${itemsHtml}
           </div>
           <div style="display:flex; gap:8px; margin-top:10px;">
-            <button type="button" class="review-edit-wo" data-date="${date}" data-wo="${woText === 'Tanpa WO' ? '' : woText}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; cursor:pointer;">✏️ Edit WO</button>
+            ${stNeedsWo ? `<button type="button" class="review-edit-wo" title="Edit WO" data-date="${date}" data-wo="${woText === 'Tanpa WO' ? '' : woText}" style="flex:0 0 auto; padding:7px 12px; font-size:12px; font-weight:700; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; cursor:pointer;">✏️</button>` : ''}
             <button type="button" class="review-add-exp" data-date="${date}" style="flex:1; padding:7px 10px; font-size:11.5px; font-weight:700; border-radius:9px; border:none; background:#0f172a; color:#ffffff; cursor:pointer;">+ Pengeluaran</button>
           </div>
         `;
@@ -3197,7 +3198,7 @@ function setupEventListeners() {
       allCats.forEach(cat => {
         const catExps = expByCat.get(cat) || [];
         const filteredExps = reviewFilterIncomplete
-          ? catExps.filter(e => !getExpenseCompleteness(e, planByDate.get(e.date)).complete)
+          ? catExps.filter(e => !getExpenseCompleteness(e, planByDate.get(e.date), stNeedsWo).complete)
           : catExps;
 
         if (filteredExps.length === 0) return;
@@ -3206,7 +3207,7 @@ function setupEventListeners() {
         const total = catExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
         const itemsHtml = filteredExps
           .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
-          .map(e => renderReviewItemRow(e, planByDate.get(e.date), true))
+          .map(e => renderReviewItemRow(e, planByDate.get(e.date), true, stNeedsWo))
           .join('');
 
         const card = document.createElement('div');
