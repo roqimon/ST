@@ -72,11 +72,25 @@
         <span style="font-size: 11px; background: var(--orange-soft); color: var(--orange-dark); padding: 2px 8px; border-radius: 12px; font-weight: 700;">Smart Text</span>
       </div>
 
+      <!-- Pilihan Kategori Cepat (Ikon) -->
+      <div id="quick-cat-grid" style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px; margin-bottom:8px;">
+        <button type="button" class="cat-btn" data-cat="Airport Tax" style="padding:7px 4px; font-size:11px; border-radius:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="cat-icon">📦</span>Airport Tax</button>
+        <button type="button" class="cat-btn" data-cat="Ticket" style="padding:7px 4px; font-size:11px; border-radius:10px; white-space:nowrap;"><span class="cat-icon">🎫</span>Ticket</button>
+        <button type="button" class="cat-btn" data-cat="Taxi" style="padding:7px 4px; font-size:11px; border-radius:10px; white-space:nowrap;"><span class="cat-icon">🚕</span>Taxi</button>
+        <button type="button" class="cat-btn" data-cat="Hotel" style="padding:7px 4px; font-size:11px; border-radius:10px; white-space:nowrap;"><span class="cat-icon">🏨</span>Hotel</button>
+        <button type="button" class="cat-btn" data-cat="Fuel" style="padding:7px 4px; font-size:11px; border-radius:10px; white-space:nowrap;"><span class="cat-icon">⛽</span>Fuel</button>
+        <button type="button" class="cat-btn" data-cat="Upah Perjalanan Dinas" style="padding:7px 4px; font-size:11px; border-radius:10px; white-space:nowrap;"><span class="cat-icon">💼</span>UPD</button>
+      </div>
+
       <!-- Quick Text Input Bar -->
-      <div style="position: relative; margin-bottom: 8px;">
-        <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 16px; opacity: 0.6;">✏️</span>
-        <input type="text" id="quick-input-text" class="form-control" placeholder="Tulis pengeluaran..." 
-               style="padding-left: 36px; height: 44px; border-radius: 14px; border: 1px solid var(--line); background: #faf7f2; font-size: 13px; font-weight: 600;" autocomplete="off" />
+      <div style="position: relative; margin-bottom: 8px; display:flex; align-items:center; gap:6px;">
+        <div style="position: relative; flex:1;">
+          <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 16px; opacity: 0.6;">✏️</span>
+          <input type="text" id="quick-input-text" class="form-control" inputmode="numeric" placeholder="Nominal pengeluaran..." 
+                 style="padding-left: 36px; height: 44px; border-radius: 14px; border: 1px solid var(--line); background: #faf7f2; font-size: 13px; font-weight: 600; width:100%;" autocomplete="off" />
+        </div>
+        <button type="button" id="btn-quick-unit-rb" style="height:44px; padding:0 12px; border-radius:12px; border:1px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-weight:800; font-size:12px; cursor:pointer; white-space:nowrap;">rb</button>
+        <button type="button" id="btn-quick-unit-jt" style="height:44px; padding:0 12px; border-radius:12px; border:1px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-weight:800; font-size:12px; cursor:pointer; white-space:nowrap;">jt</button>
       </div>
 
       <!-- Row Pemilihan Tanggal & No WO Cepat -->
@@ -101,22 +115,22 @@
         </div>
       </div>
 
+      <div id="quick-date-warning" style="display:none; margin-bottom:8px; padding:6px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#b45309; font-size:11px; font-weight:700; line-height:1.35;">
+        ⚠️ Tanggal ini di luar periode ST
+      </div>
+
       <!-- Quick Live Preview Box -->
       <div id="quick-preview-box" style="display: none; padding: 8px 12px; background: var(--bp-orange-light); border: 1px solid var(--bp-orange-border); border-radius: 10px; font-size: 11.5px; margin-bottom: 10px;">
       </div>
 
-      <!-- 3 Tombol Utama: Suara | Foto | + Simpan -->
-      <div style="display: grid; grid-template-columns: 1fr 1fr 1.6fr; gap: 8px; align-items: stretch;">
-        <button type="button" id="btn-quick-voice" class="quick-action-btn" 
-                style="height: 48px; border-radius: 14px; border: 1px solid var(--bp-orange-border); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-weight: 800; font-size: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer;">
-          <span style="font-size: 16px;">🎙️</span>
-          <span>Suara</span>
-        </button>
-
-        <button type="button" id="btn-quick-camera" class="quick-action-btn" 
-                style="height: 48px; border-radius: 14px; border: 1px solid var(--bp-orange-border); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-weight: 800; font-size: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer;">
-          <span style="font-size: 16px;">📷</span>
-          <span>Foto</span>
+      <!-- 2 Tombol Utama: Foto Nota | + Simpan -->
+      <input type="file" id="quick-receipt-camera" accept="image/*" capture="environment" style="display:none;" />
+      <input type="file" id="quick-receipt-gallery" accept="image/*" style="display:none;" />
+      <div style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 8px; align-items: stretch;">
+        <button type="button" id="btn-quick-receipt" class="quick-action-btn" 
+                style="height: 48px; min-width: 0; overflow: hidden; border-radius: 14px; border: 1px solid var(--bp-orange-border); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; cursor: pointer;">
+          <span style="font-size: 16px; flex-shrink: 0;">📷</span>
+          <span id="quick-receipt-label" style="min-width: 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Foto Nota</span>
         </button>
 
         <button type="button" id="btn-quick-save" 
@@ -430,12 +444,15 @@
         <span style="font-size: 11px; color: var(--bp-orange); font-weight: 850; margin-left:6px;">▼</span>
       </button>
       <input type="hidden" id="manual-date-select" value="" />
+      <div id="manual-date-warning" style="display:none; margin-top:6px; padding:7px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#b45309; font-size:11px; font-weight:700; line-height:1.35;">
+        ⚠️ Tanggal ini di luar periode ST
+      </div>
     </div>
 
     <div class="form-group">
       <label class="form-label">Kategori (Sesuai Kolom Form BP)</label>
       <div class="category-grid" id="manual-cat-grid">
-        <div class="cat-btn selected" data-cat="Fuel"><span class="cat-icon">⛽</span>Fuel</div>
+        <div class="cat-btn" data-cat="Fuel"><span class="cat-icon">⛽</span>Fuel</div>
         <div class="cat-btn" data-cat="Hotel"><span class="cat-icon">🏨</span>Hotel</div>
         <div class="cat-btn" data-cat="Taxi"><span class="cat-icon">🚕</span>Taxi</div>
         <div class="cat-btn" data-cat="Ticket"><span class="cat-icon">🎫</span>Ticket</div>
@@ -1047,6 +1064,50 @@
       <button type="button" class="btn-secondary" id="btn-close-staging" style="height:44px; font-weight:750; border-radius:12px;">Tutup</button>
       <button type="button" id="btn-submit-staging-assign" style="height:44px; font-weight:800; font-size:13px; border-radius:12px; border:0; background:linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color:#fff; cursor:pointer; box-shadow:0 3px 10px rgba(217,119,6,0.3);">
         ✓ Tautkan ke ST Aktif
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL PILIH SUMBER FOTO NOTA (KAMERA / GALERI) -->
+<div class="modal-backdrop" id="modal-quick-receipt-source" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); align-items:center; justify-content:center; padding:16px; z-index: 1200;">
+  <div class="modal-sheet" style="max-width: 360px;">
+    <div style="text-align:center; margin-bottom:14px;">
+      <div style="font-size:28px; margin-bottom:4px;">📷</div>
+      <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">Pilih Sumber Foto Nota</h3>
+    </div>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;">
+      <button type="button" id="btn-quick-source-camera" style="padding:14px 10px; border-radius:14px; border:2px solid #f25c05; background:#fff7ed; color:#c2410c; font-weight:800; font-size:13px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px;">
+        <span style="font-size:22px;">📷</span>
+        <span>Kamera</span>
+      </button>
+      <button type="button" id="btn-quick-source-gallery" style="padding:14px 10px; border-radius:14px; border:2px solid #2563eb; background:#eff6ff; color:#1d4ed8; font-weight:800; font-size:13px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px;">
+        <span style="font-size:22px;">🖼️</span>
+        <span>Galeri</span>
+      </button>
+    </div>
+    <button type="button" id="btn-close-quick-receipt-source" class="btn-secondary" style="width:100%; height:40px; border-radius:12px; font-weight:750;">Batal</button>
+  </div>
+</div>
+
+<!-- MODAL PILIHAN UPD CEPAT -->
+<div class="modal-backdrop" id="modal-quick-upd" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); align-items:center; justify-content:center; padding:16px; z-index: 1200;">
+  <div class="modal-sheet" style="max-width: 380px;">
+    <div style="text-align:center; margin-bottom:14px;">
+      <div style="font-size:28px; margin-bottom:4px;">💼</div>
+      <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">Pilih Tipe Tarif UPD</h3>
+      <p style="margin:4px 0 0; font-size:12px; color:#64748b;">Pilih salah satu sebelum melanjutkan</p>
+    </div>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;">
+      <button type="button" id="btn-modal-upd-overnight" style="padding:14px 10px; border-radius:14px; border:2px solid #2563eb; background:#eff6ff; color:#1d4ed8; font-weight:800; font-size:12.5px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:4px;">
+        <span style="font-size:20px;">🏨</span>
+        <span>Menginap</span>
+        <span style="font-size:11px; font-weight:700;">Rp 132.500</span>
+      </button>
+      <button type="button" id="btn-modal-upd-daily" style="padding:14px 10px; border-radius:14px; border:2px solid #0ea5e9; background:#f0f9ff; color:#0369a1; font-weight:800; font-size:12.5px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:4px;">
+        <span style="font-size:20px;">🚗</span>
+        <span>Tidak Menginap</span>
+        <span style="font-size:11px; font-weight:700;">Rp 79.500</span>
       </button>
     </div>
   </div>

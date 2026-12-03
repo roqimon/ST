@@ -114,7 +114,10 @@ let currentSt = null;
 let currentDays = [];
 let allExpenses = [];
 let allMasterWos = [];
-let selectedManualCategory = 'Hotel';
+let selectedManualCategory = '';
+let selectedQuickCategory = '';
+let quickSelectedFile = null;
+let quickUpdAmount = 132500;
 let isListeningVoice = false;
 let speechRecognizer = null;
 let activeEditingDayId = null;
@@ -1663,6 +1666,13 @@ function updateCameraDateLabel(dateStr) {
     label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
   }
 
+  const warnEl = document.getElementById('manual-date-warning');
+  if (warnEl) {
+    const outOfRange = currentSt && currentSt.start_date && currentSt.end_date &&
+      (target < currentSt.start_date || target > currentSt.end_date);
+    warnEl.style.display = outOfRange ? 'block' : 'none';
+  }
+
   if (badge) {
     const isStDay = currentDays.some(d => d.date === target);
     const todayStr = getTodayDateStr();
@@ -1723,6 +1733,13 @@ function updateManualDateLabel(dateStr) {
   if (label) {
     const d = new Date(target + 'T00:00:00');
     label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  const warnEl = document.getElementById('manual-date-warning');
+  if (warnEl) {
+    const outOfRange = currentSt && currentSt.start_date && currentSt.end_date &&
+      (target < currentSt.start_date || target > currentSt.end_date);
+    warnEl.style.display = outOfRange ? 'block' : 'none';
   }
 
   if (badge) {
@@ -2379,24 +2396,146 @@ function setupEventListeners() {
     }
 
     const parsed = parseTextToExpense(text);
+    const activeCat = selectedQuickCategory || '⚠️ Pilih Kategori';
+    const catColor = selectedQuickCategory ? '#15803d' : '#b45309';
     const dateVal = document.getElementById('quick-input-date').value;
     const woVal = document.getElementById('quick-input-wo').value;
     const day = currentDays.find(d => d.date === dateVal);
     const finalWo = woVal || (day ? day.wo_number : '-');
 
+    const qWarn = document.getElementById('quick-date-warning');
+    if (qWarn && dateVal) {
+      const outOfRange = currentSt && currentSt.start_date && currentSt.end_date &&
+        (dateVal < currentSt.start_date || dateVal > currentSt.end_date);
+      qWarn.style.display = outOfRange ? 'block' : 'none';
+    }
+
     quickPreviewBox.style.display = 'block';
     quickPreviewBox.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <span style="font-weight:800; color:#15803d;">${parsed.category} &bull; ${fmtRp(parsed.amount)}</span>
+        <span style="font-weight:800; color:${catColor};">${activeCat} &bull; ${fmtRp(parsed.amount)}</span>
         <span style="font-size:10px; color:#64748b; font-weight:700;">WO: ${finalWo || '-'}</span>
       </div>
       <div style="font-size:11px; color:#334155; margin-top:2px;">"${parsed.keterangan || text}" &bull; ${formatShortDate(dateVal)}</div>
     `;
   };
 
+  const setQuickUpdType = (amount) => {
+    quickUpdAmount = amount;
+    const btnOvernight = document.getElementById('btn-quick-upd-overnight');
+    const btnDaily = document.getElementById('btn-quick-upd-daily');
+    if (btnOvernight && btnDaily) {
+      const isOvernight = amount === 132500;
+      btnOvernight.style.border = isOvernight ? '2px solid #2563eb' : '1px solid #cbd5e1';
+      btnOvernight.style.background = isOvernight ? '#eff6ff' : '#fff';
+      btnOvernight.style.color = isOvernight ? '#1d4ed8' : '#475569';
+      btnDaily.style.border = !isOvernight ? '2px solid #2563eb' : '1px solid #cbd5e1';
+      btnDaily.style.background = !isOvernight ? '#eff6ff' : '#fff';
+      btnDaily.style.color = !isOvernight ? '#1d4ed8' : '#475569';
+    }
+    if (quickInput) {
+      quickInput.value = amount === 132500 ? '132.500' : '79.500';
+      updateQuickPreview();
+    }
+  };
+
+  document.getElementById('btn-quick-upd-overnight')?.addEventListener('click', () => setQuickUpdType(132500));
+  document.getElementById('btn-quick-upd-daily')?.addEventListener('click', () => setQuickUpdType(79500));
+  document.getElementById('btn-modal-upd-overnight')?.addEventListener('click', () => {
+    setQuickUpdType(132500);
+    const m = document.getElementById('modal-quick-upd');
+    if (m) m.style.display = 'none';
+    closeModal('modal-quick-upd');
+  });
+  document.getElementById('btn-modal-upd-daily')?.addEventListener('click', () => {
+    setQuickUpdType(79500);
+    const m = document.getElementById('modal-quick-upd');
+    if (m) m.style.display = 'none';
+    closeModal('modal-quick-upd');
+  });
+
+  document.getElementById('btn-quick-receipt')?.addEventListener('click', () => {
+    const m = document.getElementById('modal-quick-receipt-source');
+    if (m) m.style.display = 'flex';
+  });
+  document.getElementById('btn-close-quick-receipt-source')?.addEventListener('click', () => {
+    const m = document.getElementById('modal-quick-receipt-source');
+    if (m) m.style.display = 'none';
+  });
+  document.getElementById('btn-quick-source-camera')?.addEventListener('click', () => {
+    const m = document.getElementById('modal-quick-receipt-source');
+    if (m) m.style.display = 'none';
+    document.getElementById('quick-receipt-camera')?.click();
+  });
+  document.getElementById('btn-quick-source-gallery')?.addEventListener('click', () => {
+    const m = document.getElementById('modal-quick-receipt-source');
+    if (m) m.style.display = 'none';
+    document.getElementById('quick-receipt-gallery')?.click();
+  });
+  const handleQuickReceiptFile = (e) => {
+    const file = e.target.files?.[0] || null;
+    quickSelectedFile = file;
+    const lbl = document.getElementById('quick-receipt-label');
+    if (lbl) lbl.textContent = file ? `✓ ${file.name}` : 'Foto Nota';
+  };
+  document.getElementById('quick-receipt-camera')?.addEventListener('change', handleQuickReceiptFile);
+  document.getElementById('quick-receipt-gallery')?.addEventListener('change', handleQuickReceiptFile);
+
+  document.querySelectorAll('#quick-cat-grid .cat-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#quick-cat-grid .cat-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      selectedQuickCategory = btn.dataset.cat;
+      if (quickInput) quickInput.value = '';
+      if (selectedQuickCategory === 'Upah Perjalanan Dinas') {
+        const m = document.getElementById('modal-quick-upd');
+        if (m) m.style.display = 'flex';
+        openModal('modal-quick-upd');
+      }
+      updateQuickPreview();
+    });
+  });
+
+  document.getElementById('btn-quick-unit-rb')?.addEventListener('click', () => {
+    if (!quickInput) return;
+    const raw = quickInput.value.trim();
+    if (!raw) { quickInput.focus(); return; }
+    const val = parseAmountShorthand(raw + 'rb');
+    if (val > 0) {
+      quickInput.value = val.toLocaleString('id-ID');
+      updateQuickPreview();
+    }
+    quickInput.focus();
+  });
+
+  document.getElementById('btn-quick-unit-jt')?.addEventListener('click', () => {
+    if (!quickInput) return;
+    const raw = quickInput.value.trim();
+    if (!raw) { quickInput.focus(); return; }
+    const val = parseAmountShorthand(raw + 'jt');
+    if (val > 0) {
+      quickInput.value = val.toLocaleString('id-ID');
+      updateQuickPreview();
+    }
+    quickInput.focus();
+  });
+
   if (quickInput) {
-    quickInput.addEventListener('input', updateQuickPreview);
-    document.getElementById('quick-input-date')?.addEventListener('change', updateQuickPreview);
+    quickInput.addEventListener('input', () => {
+      const digitsOnly = quickInput.value.replace(/[^\d]/g, '');
+      quickInput.value = digitsOnly ? Number(digitsOnly).toLocaleString('id-ID') : '';
+      updateQuickPreview();
+    });
+    document.getElementById('quick-input-date')?.addEventListener('change', () => {
+      const dVal = document.getElementById('quick-input-date')?.value;
+      const qWarn = document.getElementById('quick-date-warning');
+      if (qWarn && dVal) {
+        const outOfRange = currentSt && currentSt.start_date && currentSt.end_date &&
+          (dVal < currentSt.start_date || dVal > currentSt.end_date);
+        qWarn.style.display = outOfRange ? 'block' : 'none';
+      }
+      updateQuickPreview();
+    });
     document.getElementById('quick-input-wo')?.addEventListener('change', updateQuickPreview);
 
     quickInput.addEventListener('keydown', (e) => {
@@ -2614,10 +2753,22 @@ function setupEventListeners() {
       return;
     }
 
-    if (!parsed.amount || parsed.amount <= 0) {
-      alert('Nominal belum terdeteksi. Contoh: makan siang 35 ribu atau bensin 150rb atau ketik upd');
+    if (!selectedQuickCategory) {
+      alert('Pilih ikon kategori di atas terlebih dahulu.');
+      return;
+    }
+
+    const quickAmount = parseAmountShorthand(text) || parsed.amount;
+    if (!quickAmount || quickAmount <= 0) {
+      alert('Nominal belum terdeteksi. Masukkan angka nominal pengeluaran.');
       quickInput.focus();
       return;
+    }
+
+    if (selectedQuickCategory !== 'Upah Perjalanan Dinas' && !quickSelectedFile) {
+      if (!confirm('Foto nota belum dilampirkan. Tetap simpan tanpa nota?')) {
+        return;
+      }
     }
 
     const formData = new FormData();
@@ -2627,13 +2778,24 @@ function setupEventListeners() {
       formData.append('daily_plan_id', day.id);
     }
     formData.append('date', dateVal);
-    formData.append('category', parsed.category);
-    formData.append('amount', parsed.amount);
-    formData.append('keterangan', parsed.keterangan || text);
+    formData.append('category', selectedQuickCategory);
+    formData.append('amount', quickAmount);
+    if (quickSelectedFile) {
+      formData.append('receipt', quickSelectedFile);
+    }
+    formData.append('keterangan', parsed.keterangan || selectedQuickCategory);
     formData.append('wo_number', assignedWo);
 
-    await fetch('/api/expenses', { method: 'POST', body: formData });
+    const res = await fetch('/api/expenses', { method: 'POST', body: formData });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      alert(errData.error || 'Gagal menyimpan pengeluaran.');
+      return;
+    }
     quickInput.value = '';
+    quickSelectedFile = null;
+    const rLbl = document.getElementById('quick-receipt-label');
+    if (rLbl) rLbl.textContent = 'Foto Nota';
     quickPreviewBox.style.display = 'none';
     resetQuickDateToToday();
     if (currentSt) {
@@ -3019,6 +3181,11 @@ function setupEventListeners() {
   });
 
   document.getElementById('btn-save-manual').onclick = async () => {
+    if (!selectedManualCategory) {
+      alert('Pilih kategori terlebih dahulu.');
+      return;
+    }
+
     const amount = parseAmountShorthand(document.getElementById('manual-amount').value);
     if (!amount || parseInt(amount) <= 0) {
       alert('Masukkan nominal yang valid');
