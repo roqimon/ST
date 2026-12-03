@@ -575,63 +575,90 @@ async function loadStDetail(stId) {
       const startEl = document.getElementById('extend-start-display');
       const endEl = document.getElementById('extend-end-display');
       const monthLabel = document.getElementById('extend-cal-month-label');
-      const grid = document.getElementById('extend-cal-grid');
+      const wrapper = document.getElementById('extend-cal-months-wrapper');
       if (startEl) startEl.textContent = fmtDmy(startIso);
       if (endEl) endEl.textContent = fmtDmy(extendSelectedEnd);
-      if (!grid || !monthLabel) return;
+      if (!wrapper || !monthLabel) return;
 
       const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-      monthLabel.textContent = `${monthNames[extendCalMonth]} ${extendCalYear}`;
+      const nextMonth = extendCalMonth === 11 ? 0 : extendCalMonth + 1;
+      const nextYear = extendCalMonth === 11 ? extendCalYear + 1 : extendCalYear;
+      monthLabel.textContent = `${monthNames[extendCalMonth]} ${extendCalYear} – ${monthNames[nextMonth]} ${nextYear}`;
 
-      const firstDay = new Date(extendCalYear, extendCalMonth, 1).getDay();
-      const daysInMonth = new Date(extendCalYear, extendCalMonth + 1, 0).getDate();
-      grid.innerHTML = '';
+      wrapper.innerHTML = '';
 
-      for (let i = 0; i < firstDay; i++) {
-        grid.appendChild(document.createElement('div'));
-      }
+      const buildMonthCard = (year, month) => {
+        const card = document.createElement('div');
+        card.style.cssText = 'border:1px solid var(--border); border-radius:12px; padding:14px; background:rgba(15,23,42,0.015);';
 
-      for (let d = 1; d <= daysInMonth; d++) {
-        const mm = String(extendCalMonth + 1).padStart(2, '0');
-        const dd = String(d).padStart(2, '0');
-        const iso = `${extendCalYear}-${mm}-${dd}`;
-        const cell = document.createElement('button');
-        cell.type = 'button';
-        cell.textContent = d;
+        const title = document.createElement('div');
+        title.style.cssText = 'text-align:center; font-size:15px; font-weight:700; margin-bottom:10px; color:var(--text);';
+        title.textContent = `${monthNames[month]} ${year}`;
+        card.appendChild(title);
 
-        const isBeforeStart = iso < startIso;
-        const conflict = isOccupiedByOther(iso);
-        const isStart = iso === startIso;
-        const isEnd = iso === extendSelectedEnd;
-        const inRange = iso >= startIso && iso <= extendSelectedEnd;
+        const weekdays = document.createElement('div');
+        weekdays.style.cssText = 'display:grid; grid-template-columns:repeat(7,1fr); text-align:center; font-size:12px; font-weight:700; color:var(--muted); margin-bottom:8px;';
+        weekdays.innerHTML = '<span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>';
+        card.appendChild(weekdays);
 
-        let style = 'padding:14px 0; border-radius:10px; border:none; font-size:15px; font-weight:600; cursor:pointer; transition:all 0.15s;';
-        if (isBeforeStart) {
-          style += 'background:transparent; color:var(--muted); opacity:0.35; cursor:not-allowed;';
-          cell.disabled = true;
-        } else if (conflict) {
-          style += 'background:rgba(239,68,68,0.12); color:#dc2626; text-decoration:line-through; cursor:not-allowed;';
-          cell.disabled = true;
-          cell.title = `Terpakai di ST ${conflict.st_number} (${fmtDmy(conflict.start_date)} - ${fmtDmy(conflict.end_date)})`;
-        } else if (isStart || isEnd) {
-          style += 'background:#ea580c; color:#fff; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
-        } else if (inRange) {
-          style += 'background:rgba(234,88,12,0.16); color:#ea580c;';
-        } else {
-          style += 'background:transparent; color:var(--text);';
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid; grid-template-columns:repeat(7,1fr); gap:6px;';
+
+        const firstDay = new Date(year, month, 1).getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+        for (let i = 0; i < firstDay; i++) {
+          grid.appendChild(document.createElement('div'));
         }
-        cell.style.cssText = style;
 
-        if (!cell.disabled) {
-          cell.onclick = () => {
-            extendSelectedEnd = iso;
-            const errEl = document.getElementById('extend-st-error');
-            if (errEl) errEl.style.display = 'none';
-            renderExtendCalendar();
-          };
+        for (let d = 1; d <= daysInMonth; d++) {
+          const mm = String(month + 1).padStart(2, '0');
+          const dd = String(d).padStart(2, '0');
+          const iso = `${year}-${mm}-${dd}`;
+          const cell = document.createElement('button');
+          cell.type = 'button';
+          cell.textContent = d;
+
+          const isBeforeStart = iso < startIso;
+          const conflict = isOccupiedByOther(iso);
+          const isStart = iso === startIso;
+          const isEnd = iso === extendSelectedEnd;
+          const inRange = iso >= startIso && iso <= extendSelectedEnd;
+
+          let style = 'padding:11px 0; border-radius:8px; border:none; font-size:14px; font-weight:600; cursor:pointer; transition:all 0.15s;';
+          if (isBeforeStart) {
+            style += 'background:transparent; color:var(--muted); opacity:0.35; cursor:not-allowed;';
+            cell.disabled = true;
+          } else if (conflict) {
+            style += 'background:rgba(239,68,68,0.12); color:#dc2626; text-decoration:line-through; cursor:not-allowed;';
+            cell.disabled = true;
+            cell.title = `Terpakai di ST ${conflict.st_number} (${fmtDmy(conflict.start_date)} - ${fmtDmy(conflict.end_date)})`;
+          } else if (isStart || isEnd) {
+            style += 'background:#ea580c; color:#fff; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
+          } else if (inRange) {
+            style += 'background:rgba(234,88,12,0.16); color:#ea580c;';
+          } else {
+            style += 'background:transparent; color:var(--text);';
+          }
+          cell.style.cssText = style;
+
+          if (!cell.disabled) {
+            cell.onclick = () => {
+              extendSelectedEnd = iso;
+              const errEl = document.getElementById('extend-st-error');
+              if (errEl) errEl.style.display = 'none';
+              renderExtendCalendar();
+            };
+          }
+          grid.appendChild(cell);
         }
-        grid.appendChild(cell);
-      }
+
+        card.appendChild(grid);
+        return card;
+      };
+
+      wrapper.appendChild(buildMonthCard(extendCalYear, extendCalMonth));
+      wrapper.appendChild(buildMonthCard(nextYear, nextMonth));
     };
 
     stDateBadgeEl.addEventListener('click', async () => {
