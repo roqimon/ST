@@ -5422,7 +5422,10 @@ function closeTopModal() {
   if (openModalStack.length > 0) {
     const topId = openModalStack.pop();
     const el = document.getElementById(topId);
-    if (el) el.classList.remove('open');
+    if (el) {
+      el.classList.remove('open');
+      if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
+    }
     return true;
   }
   return false;
@@ -5473,7 +5476,10 @@ window.addEventListener('popstate', () => {
     // Tutup modal paling atas yang sedang terbuka
     const topId = openModalStack.pop();
     const el = document.getElementById(topId);
-    if (el) el.classList.remove('open');
+    if (el) {
+      el.classList.remove('open');
+      if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
+    }
     return;
   }
 
