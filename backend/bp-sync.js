@@ -301,7 +301,7 @@ export function parsePengajuanDinasHtml(html) {
 /**
  * Lakukan login ke portal Bitrix Bina Pertiwi dan kembalikan Cookie sesi yang valid
  */
-async function authenticateBP(username, password) {
+export async function authenticateBP(username, password) {
   if (!username || !password) {
     throw new Error('Username atau Password akun Bina Pertiwi belum diisi.');
   }

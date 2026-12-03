@@ -6,7 +6,7 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { db, initDatabase } from './db.js';
 import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
-import { syncBitrixData, fetchWorkOrdersFromBP } from './bp-sync.js';
+import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP } from './bp-sync.js';
 import { enqueueDeclarationJob, getJobStatus } from './job-queue.js';
 import { getOccupiedRanges, checkDateOverlap, formatDateDMY } from './date-lock.js';
 
@@ -362,9 +362,9 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   const cleanUser = username.trim();
-  let bpResult;
+  let cookies;
   try {
-    bpResult = await syncBitrixData(cleanUser, password, null, { skipDetails: true });
+    cookies = await authenticateBP(cleanUser, password);
   } catch (err) {
     return res.status(401).json({ error: 'Login Apps Bina Pertiwi gagal: ' + (err.message || 'Kredensial tidak valid') });
   }
@@ -379,14 +379,14 @@ app.post('/api/auth/login', async (req, res) => {
         cleanUser,
         cleanUser,
         encryptedPass,
-        bpResult?.cookies || null
+        cookies || null
       );
       user = { id: info.lastInsertRowid, username: cleanUser, fullname: cleanUser, bp_login: cleanUser };
     } else {
       db.prepare('UPDATE users SET bp_login = ?, bp_password = ?, bp_cookies = ?, fullname = ? WHERE id = ?').run(
         cleanUser,
         encryptedPass,
-        bpResult?.cookies || null,
+        cookies || null,
         cleanUser,
         user.id
       );
@@ -397,6 +397,11 @@ app.post('/api/auth/login', async (req, res) => {
       success: true,
       token,
       user: { id: user.id, username: user.username, fullname: cleanUser, bp_login: cleanUser }
+    });
+
+    // Jalankan sync data ST & WO di latar belakang agar login langsung merespons cepat
+    syncBitrixData(cleanUser, password, cookies, { skipDetails: true }).catch((bgErr) => {
+      console.warn('[Auth Background Sync] Gagal sync latar belakang:', bgErr?.message || bgErr);
     });
   } catch (err) {
     console.error('[Auth Login DB Error]', err);
