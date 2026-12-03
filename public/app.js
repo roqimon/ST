@@ -1072,6 +1072,17 @@ function selectQuickDate(dateStr) {
   renderInteractiveWoPicker();
 }
 
+function compareWoSearchPriority(a, b, q) {
+  if (!q) return 0;
+  const numA = (a.wo_number || '').toLowerCase();
+  const numB = (b.wo_number || '').toLowerCase();
+  const idxA = numA.lastIndexOf(q);
+  const idxB = numB.lastIndexOf(q);
+  const distA = idxA === -1 ? Infinity : numA.length - (idxA + q.length);
+  const distB = idxB === -1 ? Infinity : numB.length - (idxB + q.length);
+  return distA - distB;
+}
+
 function renderInteractiveWoPicker(filterKeyword = '') {
   const container = document.getElementById('interactive-wo-list');
   const countEl = document.getElementById('wo-picker-count');
@@ -1161,6 +1172,8 @@ function renderInteractiveWoPicker(filterKeyword = '') {
       const aSel = effectiveSelectedWo && a.wo_number === effectiveSelectedWo ? 1 : 0;
       const bSel = effectiveSelectedWo && b.wo_number === effectiveSelectedWo ? 1 : 0;
       if (aSel !== bSel) return bSel - aSel;
+      const searchDiff = compareWoSearchPriority(a, b, kw);
+      if (searchDiff !== 0) return searchDiff;
       const aActive = a.status === 'ACTIVE' ? 1 : 0;
       const bActive = b.status === 'ACTIVE' ? 1 : 0;
       if (aActive !== bActive) return bActive - aActive;
@@ -2219,6 +2232,8 @@ function renderFullWoPickerList(filterKeyword = '') {
            (item.unit_model || '').toLowerCase().includes(q) ||
            (item.serial_number || '').toLowerCase().includes(q);
   }).sort((a, b) => {
+    const searchDiff = compareWoSearchPriority(a, b, q);
+    if (searchDiff !== 0) return searchDiff;
     const activeDiff = (b.status === 'ACTIVE' ? 1 : 0) - (a.status === 'ACTIVE' ? 1 : 0);
     if (activeDiff !== 0) return activeDiff;
     const dateA = new Date(a.updated_at || a.created_at || 0).getTime() || 0;
@@ -4188,11 +4203,7 @@ function setupEventListeners() {
             (w.job_description || '').toLowerCase().includes(q)
           );
           if (q) {
-            filtered.sort((a, b) => {
-              const aExact = (a.wo_number || '').toLowerCase().startsWith(q) ? 0 : 1;
-              const bExact = (b.wo_number || '').toLowerCase().startsWith(q) ? 0 : 1;
-              return aExact - bExact;
-            });
+            filtered.sort((a, b) => compareWoSearchPriority(a, b, q));
           }
           listEl.innerHTML = '';
           if (q && !filtered.some(w => w.wo_number.toLowerCase() === q)) {
