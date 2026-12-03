@@ -3372,19 +3372,25 @@ function setupEventListeners() {
     const reviewSec = document.getElementById('review-inline-section');
     const stSec = document.getElementById('st-inline-section');
     const woSec = document.getElementById('wo-inline-section');
+    const splitSec = document.getElementById('split-inline-section');
 
     if (mainContent) mainContent.style.display = 'none';
     if (reviewSec) reviewSec.style.display = 'none';
     if (stSec) stSec.style.display = 'none';
     if (woSec) woSec.style.display = 'none';
+    if (splitSec) splitSec.style.display = 'none';
 
     document.getElementById('nav-tab-home')?.classList.toggle('active', pageName === 'home');
+    document.getElementById('nav-tab-split')?.classList.toggle('active', pageName === 'split');
     document.getElementById('nav-tab-review')?.classList.toggle('active', pageName === 'review');
     setTopNavActive(pageName === 'st' ? 'btn-st-list' : pageName === 'wo' ? 'btn-wo-list' : null);
 
     if (pageName === 'home' && mainContent) {
       mainContent.style.display = 'block';
       mainContent.scrollTop = 0;
+    } else if (pageName === 'split' && splitSec) {
+      splitSec.style.display = 'block';
+      splitSec.scrollTop = 0;
     } else if (pageName === 'review' && reviewSec) {
       reviewSec.style.display = 'block';
       reviewSec.scrollTop = 0;
@@ -3634,10 +3640,10 @@ function setupEventListeners() {
     document.getElementById('split-file-camera').value = '';
     document.getElementById('split-file-gallery').value = '';
     handleSplitFileChange(null);
-    openModal('modal-split');
+    showInlinePage('split');
   };
 
-  document.getElementById('btn-cancel-split').onclick = () => closeModal('modal-split');
+  document.getElementById('btn-cancel-split').onclick = () => showInlinePage('home');
 
   document.getElementById('btn-save-split').onclick = async () => {
     const mode = document.getElementById('split-mode')?.value || 'split';
@@ -3691,7 +3697,7 @@ function setupEventListeners() {
     }
 
     await fetch('/api/expenses/split', { method: 'POST', body: formData });
-    closeModal('modal-split');
+    showInlinePage('home');
     await loadStDetail(currentSt.id);
   };
 
@@ -5219,7 +5225,7 @@ function renderSplitDaysList() {
 
       card.querySelector('.btn-change-split-wo').onclick = (e) => {
         e.stopPropagation();
-        openWoPickerFor(`split-day-${dayId}`, 'modal-split');
+        openWoPickerFor(`split-day-${dayId}`);
       };
 
       container.appendChild(card);
