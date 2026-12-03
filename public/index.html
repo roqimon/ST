@@ -310,28 +310,34 @@
 
 <!-- ==================== MODAL 2: CAMERA / UPLOAD NOTA ==================== -->
 <div class="modal-overlay" id="modal-camera">
-  <div class="modal-sheet">
+  <div class="modal-sheet" style="padding: 16px 20px 24px;">
     <div class="modal-handle"></div>
-    <h3 style="font-size: 16px; margin-bottom: 12px;">📷 Upload Nota</h3>
-    
-    <div class="form-group">
-      <label class="form-label">Tanggal</label>
-      <select id="camera-date-select" class="form-control">
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
+      <div style="width:38px; height:38px; border-radius:12px; background:var(--bp-orange-light); border:1px solid var(--bp-orange-border); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">📷</div>
+      <div>
+        <h3 style="font-size:16px; font-weight:800; color:var(--ink); margin:0; letter-spacing:-0.2px;">Upload Nota</h3>
+        <div style="font-size:11.5px; color:var(--muted); margin-top:1px;">Foto struk langsung atau ambil dari galeri</div>
+      </div>
+    </div>
+
+    <div class="form-group" style="margin-bottom:14px;">
+      <label class="form-label" style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; display:block;">📅 Tanggal</label>
+      <select id="camera-date-select" class="form-control" style="height:44px; border-radius:12px; border:1.5px solid var(--line); background:#fff; font-weight:600; font-size:13.5px; padding:0 12px;">
       </select>
     </div>
 
     <!-- 2 Pilihan Sumber File: Foto Kamera vs Ambil Galeri -->
-    <div class="form-group">
-      <label class="form-label">Sumber Bukti Nota</label>
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-        <button type="button" id="btn-source-camera" style="height: 44px; border-radius: 12px; border: 1.5px solid var(--bp-orange); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-weight: 800; font-size: 12.5px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
-          <span style="font-size: 16px;">📷</span>
-          <span>1. Foto Langsung</span>
+    <div class="form-group" style="margin-bottom:14px;">
+      <label class="form-label" style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; display:block;">📎 Sumber Bukti Nota</label>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <button type="button" id="btn-source-camera" style="padding:12px 10px; border-radius:14px; border:1.5px solid var(--bp-orange); background:linear-gradient(180deg, #fff7ed 0%, #ffedd5 100%); color:var(--bp-orange-dark); font-weight:800; font-size:12.5px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; cursor:pointer; box-shadow:0 2px 6px rgba(249,115,22,0.12); transition:transform 0.12s;">
+          <span style="font-size:20px; line-height:1;">📷</span>
+          <span>Foto Langsung</span>
         </button>
 
-        <button type="button" id="btn-source-gallery" style="height: 44px; border-radius: 12px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #334155; font-weight: 800; font-size: 12.5px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
-          <span style="font-size: 16px;">🖼️</span>
-          <span>2. Dari Galeri</span>
+        <button type="button" id="btn-source-gallery" style="padding:12px 10px; border-radius:14px; border:1.5px solid var(--line); background:#ffffff; color:#334155; font-weight:800; font-size:12.5px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.04); transition:transform 0.12s;">
+          <span style="font-size:20px; line-height:1;">🖼️</span>
+          <span>Dari Galeri</span>
         </button>
       </div>
 
@@ -341,17 +347,17 @@
     </div>
 
     <!-- Preview Box Nota -->
-    <div id="camera-preview-box" style="display:none; text-align:center; margin-bottom:12px; padding: 10px; background: #f8fafc; border-radius: 14px; border: 1px dashed var(--line);">
-      <img id="camera-img-preview" src="" style="max-height: 160px; max-width: 100%; object-fit: contain; border-radius: 10px;" />
-      <div id="camera-file-name" style="font-size: 11px; color: var(--muted); margin-top: 4px; font-weight: 600;"></div>
+    <div id="camera-preview-box" style="display:none; text-align:center; margin-bottom:14px; padding:12px; background:#f8fafc; border-radius:14px; border:1.5px dashed #cbd5e1;">
+      <img id="camera-img-preview" src="" style="max-height:160px; max-width:100%; object-fit:contain; border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,0.06);" />
+      <div id="camera-file-name" style="font-size:11px; color:var(--muted); margin-top:6px; font-weight:600;"></div>
     </div>
 
     <!-- Status Deteksi AI / Fallback Manual -->
-    <div id="camera-ai-status" style="display:none; margin-bottom:12px; padding: 9px 12px; border-radius: 10px; font-size: 12px; font-weight: 600; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412;"></div>
+    <div id="camera-ai-status" style="display:none; margin-bottom:14px; padding:10px 12px; border-radius:12px; font-size:12px; font-weight:600; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412;"></div>
 
-    <div class="form-group">
-      <label class="form-label">Kategori (Sesuai Kolom Form BP)</label>
-      <select id="camera-cat-select" class="form-control">
+    <div class="form-group" style="margin-bottom:12px;">
+      <label class="form-label" style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; display:block;">🏷️ Kategori (Form BP)</label>
+      <select id="camera-cat-select" class="form-control" style="height:44px; border-radius:12px; border:1.5px solid var(--line); background:#fff; font-weight:600; font-size:13.5px; padding:0 12px;">
         <option value="Fuel">Fuel (BBM / Solar / Bensin)</option>
         <option value="Hotel">Hotel (Penginapan / Laundry)</option>
         <option value="Taxi">Taxi (Grab / Sewa Transport / TOL / Parkir / Cuci Mobil)</option>
@@ -361,21 +367,25 @@
       </select>
     </div>
 
-    <div class="form-group">
-      <label class="form-label">Nominal (Rp)</label>
-      <input type="text" id="camera-amount-input" class="form-control" placeholder="Contoh: 100rb atau 100000" />
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+      <div class="form-group" style="margin-bottom:0;">
+        <label class="form-label" style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; display:block;">💰 Nominal (Rp)</label>
+        <input type="text" id="camera-amount-input" class="form-control" placeholder="Contoh: 100rb" style="height:44px; border-radius:12px; border:1.5px solid var(--line); padding:0 12px; font-weight:700;" />
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label class="form-label" style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; display:block;">🔧 No WO</label>
+        <input type="text" id="camera-wo-input" class="form-control" placeholder="Nomor WO" style="height:44px; border-radius:12px; border:1.5px solid var(--line); padding:0 12px;" />
+      </div>
     </div>
-    <div class="form-group">
-      <label class="form-label">No WO</label>
-      <input type="text" id="camera-wo-input" class="form-control" placeholder="Nomor WO" />
+
+    <div class="form-group" style="margin-bottom:18px;">
+      <label class="form-label" style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px; display:block;">📝 Keterangan</label>
+      <input type="text" id="camera-notes-input" list="expense-notes-suggestions" class="form-control" placeholder="Keterangan singkat" style="height:44px; border-radius:12px; border:1.5px solid var(--line); padding:0 12px;" />
     </div>
-    <div class="form-group">
-      <label class="form-label">Keterangan</label>
-      <input type="text" id="camera-notes-input" list="expense-notes-suggestions" class="form-control" placeholder="Keterangan singkat" />
-    </div>
-    <div class="btn-row">
-      <button class="btn-secondary" id="btn-cancel-camera">Batal</button>
-      <button class="btn-primary" id="btn-save-camera">Simpan</button>
+
+    <div class="btn-row" style="gap:10px;">
+      <button class="btn-secondary" id="btn-cancel-camera" style="height:46px; border-radius:12px; font-weight:700;">Batal</button>
+      <button class="btn-primary" id="btn-save-camera" style="height:46px; border-radius:12px; font-weight:800;">Simpan Nota</button>
     </div>
   </div>
 </div>
