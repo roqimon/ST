@@ -3766,10 +3766,8 @@ function setupEventListeners() {
     }
 
     const updateReviewBulkUI = () => {
-      const toggleBtn = document.getElementById('btn-review-bulk-toggle');
       const actionsEl = document.getElementById('review-bulk-actions');
       const delBtn = document.getElementById('btn-review-bulk-delete');
-      if (toggleBtn) toggleBtn.style.display = reviewBulkMode ? 'none' : 'inline-block';
       if (actionsEl) actionsEl.style.display = reviewBulkMode ? 'flex' : 'none';
       if (delBtn) delBtn.textContent = `🗑️ Hapus (${reviewSelectedIds.size})`;
     };
@@ -3805,19 +3803,33 @@ function setupEventListeners() {
       };
     });
 
-    const bulkToggleBtn = document.getElementById('btn-review-bulk-toggle');
+    // Long-press (>300ms) pada header grup (kategori / tanggal) untuk masuk mode bulk
+    container.querySelectorAll(':scope > div > div:first-child').forEach(headerEl => {
+      let pressTimer = null;
+      const startPress = () => {
+        if (reviewBulkMode) return;
+        pressTimer = setTimeout(() => {
+          reviewBulkMode = true;
+          reviewSelectedIds.clear();
+          updateReviewBulkUI();
+          renderReviewModal();
+        }, 350);
+      };
+      const cancelPress = () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+      };
+      headerEl.addEventListener('pointerdown', startPress);
+      headerEl.addEventListener('pointerup', cancelPress);
+      headerEl.addEventListener('pointerleave', cancelPress);
+      headerEl.addEventListener('pointercancel', cancelPress);
+    });
+
     const bulkCancelBtn = document.getElementById('btn-review-bulk-cancel');
     const bulkAllBtn = document.getElementById('btn-review-bulk-all');
     const bulkDeleteBtn = document.getElementById('btn-review-bulk-delete');
-
-    if (bulkToggleBtn) {
-      bulkToggleBtn.onclick = () => {
-        reviewBulkMode = true;
-        reviewSelectedIds.clear();
-        updateReviewBulkUI();
-        renderReviewModal();
-      };
-    }
     if (bulkCancelBtn) {
       bulkCancelBtn.onclick = () => {
         reviewBulkMode = false;
