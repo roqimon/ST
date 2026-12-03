@@ -605,7 +605,7 @@ async function loadStDetail(stId) {
         const isEnd = iso === extendSelectedEnd;
         const inRange = iso >= startIso && iso <= extendSelectedEnd;
 
-        let style = 'padding:9px 0; border-radius:8px; border:none; font-size:13px; font-weight:600; cursor:pointer; transition:all 0.15s;';
+        let style = 'padding:16px 0; border-radius:10px; border:none; font-size:16px; font-weight:600; cursor:pointer; transition:all 0.15s;';
         if (isBeforeStart) {
           style += 'background:transparent; color:var(--muted); opacity:0.35; cursor:not-allowed;';
           cell.disabled = true;
