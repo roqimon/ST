@@ -547,40 +547,133 @@ async function loadStDetail(stId) {
       const last = currentDays[currentDays.length - 1].date;
       document.getElementById('st-date-badge').textContent = `${formatShortDate(first)} – ${formatShortDate(last)}`;
 
-  // Klik tanggal di kanan atas kartu ST untuk Extend Tanggal
+  // Klik tanggal di kanan atas kartu ST untuk Extend Tanggal (Modern Calendar Picker)
   const stDateBadgeEl = document.getElementById('st-date-badge');
   if (stDateBadgeEl && !stDateBadgeEl.dataset.extendBound) {
     stDateBadgeEl.dataset.extendBound = '1';
-    stDateBadgeEl.addEventListener('click', () => {
+    let extendCalYear = new Date().getFullYear();
+    let extendCalMonth = new Date().getMonth();
+    let extendSelectedEnd = '';
+    let extendOccupied = [];
+
+    const fmtDmy = (iso) => {
+      if (!iso || typeof iso !== 'string') return '-';
+      const p = iso.split('-');
+      return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
+    };
+
+    const isOccupiedByOther = (iso) => {
+      for (const r of extendOccupied) {
+        if (r.start_date <= iso && r.end_date >= iso) return r;
+      }
+      return null;
+    };
+
+    const renderExtendCalendar = () => {
       if (!currentSt) return;
-      const infoEl = document.getElementById('extend-st-current-info');
-      const inputEl = document.getElementById('extend-st-date-input');
+      const startIso = currentSt.start_date;
+      const startEl = document.getElementById('extend-start-display');
+      const endEl = document.getElementById('extend-end-display');
+      const monthLabel = document.getElementById('extend-cal-month-label');
+      const grid = document.getElementById('extend-cal-grid');
+      if (startEl) startEl.textContent = fmtDmy(startIso);
+      if (endEl) endEl.textContent = fmtDmy(extendSelectedEnd);
+      if (!grid || !monthLabel) return;
+
+      const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+      monthLabel.textContent = `${monthNames[extendCalMonth]} ${extendCalYear}`;
+
+      const firstDay = new Date(extendCalYear, extendCalMonth, 1).getDay();
+      const daysInMonth = new Date(extendCalYear, extendCalMonth + 1, 0).getDate();
+      grid.innerHTML = '';
+
+      for (let i = 0; i < firstDay; i++) {
+        grid.appendChild(document.createElement('div'));
+      }
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const mm = String(extendCalMonth + 1).padStart(2, '0');
+        const dd = String(d).padStart(2, '0');
+        const iso = `${extendCalYear}-${mm}-${dd}`;
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.textContent = d;
+
+        const isBeforeStart = iso < startIso;
+        const conflict = isOccupiedByOther(iso);
+        const isStart = iso === startIso;
+        const isEnd = iso === extendSelectedEnd;
+        const inRange = iso >= startIso && iso <= extendSelectedEnd;
+
+        let style = 'padding:7px 0; border-radius:8px; border:none; font-size:12px; font-weight:600; cursor:pointer; transition:all 0.15s;';
+        if (isBeforeStart) {
+          style += 'background:transparent; color:var(--muted); opacity:0.35; cursor:not-allowed;';
+          cell.disabled = true;
+        } else if (conflict) {
+          style += 'background:rgba(239,68,68,0.12); color:#dc2626; text-decoration:line-through; cursor:not-allowed;';
+          cell.disabled = true;
+          cell.title = `Terpakai di ST ${conflict.st_number} (${fmtDmy(conflict.start_date)} - ${fmtDmy(conflict.end_date)})`;
+        } else if (isStart || isEnd) {
+          style += 'background:#ea580c; color:#fff; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
+        } else if (inRange) {
+          style += 'background:rgba(234,88,12,0.16); color:#ea580c;';
+        } else {
+          style += 'background:transparent; color:var(--text);';
+        }
+        cell.style.cssText = style;
+
+        if (!cell.disabled) {
+          cell.onclick = () => {
+            extendSelectedEnd = iso;
+            const errEl = document.getElementById('extend-st-error');
+            if (errEl) errEl.style.display = 'none';
+            renderExtendCalendar();
+          };
+        }
+        grid.appendChild(cell);
+      }
+    };
+
+    stDateBadgeEl.addEventListener('click', async () => {
+      if (!currentSt) return;
+      extendSelectedEnd = currentSt.end_date || currentSt.start_date;
+      const baseDate = new Date((extendSelectedEnd || currentSt.start_date) + 'T00:00:00');
+      extendCalYear = baseDate.getFullYear();
+      extendCalMonth = baseDate.getMonth();
+
       const errEl = document.getElementById('extend-st-error');
-      const fmtDmy = (iso) => {
-        if (!iso || typeof iso !== 'string') return '-';
-        const p = iso.split('-');
-        return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
-      };
-      if (infoEl) infoEl.textContent = `Periode saat ini: ${fmtDmy(currentSt.start_date)} s/d ${fmtDmy(currentSt.end_date)}`;
-      if (inputEl) {
-        inputEl.min = currentSt.start_date || '';
-        inputEl.value = currentSt.end_date || '';
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+      try {
+        const occRes = await fetch(`/api/st/occupied-dates?exclude_st_id=${currentSt.id}`);
+        const occData = occRes.ok ? await occRes.json() : {};
+        extendOccupied = occData.occupied || [];
+      } catch {
+        extendOccupied = [];
       }
-      if (errEl) {
-        errEl.style.display = 'none';
-        errEl.textContent = '';
-      }
+
+      renderExtendCalendar();
       openModal('modal-extend-st');
     });
+
+    const prevBtn = document.getElementById('extend-cal-prev');
+    const nextBtn = document.getElementById('extend-cal-next');
+    if (prevBtn) prevBtn.onclick = () => {
+      extendCalMonth--;
+      if (extendCalMonth < 0) { extendCalMonth = 11; extendCalYear--; }
+      renderExtendCalendar();
+    };
+    if (nextBtn) nextBtn.onclick = () => {
+      extendCalMonth++;
+      if (extendCalMonth > 11) { extendCalMonth = 0; extendCalYear++; }
+      renderExtendCalendar();
+    };
 
     const saveExtendBtn = document.getElementById('btn-save-extend-st');
     if (saveExtendBtn) {
       saveExtendBtn.addEventListener('click', async () => {
-        if (!currentSt) return;
-        const inputEl = document.getElementById('extend-st-date-input');
+        if (!currentSt || !extendSelectedEnd) return;
         const errEl = document.getElementById('extend-st-error');
-        const newEnd = inputEl ? inputEl.value : '';
-        if (!newEnd) return;
         saveExtendBtn.disabled = true;
         saveExtendBtn.textContent = 'Menyimpan...';
         if (errEl) errEl.style.display = 'none';
@@ -588,7 +681,7 @@ async function loadStDetail(stId) {
           const res = await fetch(`/api/st/${currentSt.id}/extend`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ new_end_date: newEnd })
+            body: JSON.stringify({ new_end_date: extendSelectedEnd })
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
