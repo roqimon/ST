@@ -3235,7 +3235,7 @@ function setupEventListeners() {
 
   // Menu Review (Kartu Kompak Per Tanggal / Per Kategori + Indikator Per Item)
   let reviewFilterIncomplete = false;
-  let reviewGroupBy = 'date'; // 'date' | 'category'
+  let reviewGroupBy = 'category'; // 'category' | 'date'
 
   const getExpenseCompleteness = (exp, plan, stNeedsWo = true) => {
     const catLower = (exp.category || '').trim().toLowerCase();
