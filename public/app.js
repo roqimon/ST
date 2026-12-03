@@ -296,6 +296,11 @@ function getNoteSuggestionsList() {
 }
 
 function attachFuzzyNoteSuggest(inputId) {
+  // Dinonaktifkan sesuai permintaan: tidak menampilkan chip rekomendasi
+  return;
+}
+
+function _disabledAttachFuzzyNoteSuggest(inputId) {
   const inp = document.getElementById(inputId);
   if (!inp || inp.dataset.fuzzyAttached) return;
   inp.dataset.fuzzyAttached = '1';
