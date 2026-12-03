@@ -1382,6 +1382,9 @@ window.executeBulkDelete = async function() {
     toggleBulkSelectMode(false);
     if (currentSt && currentSt.id) {
       await loadStDetail(currentSt.id);
+    } else if (typeof loadUnassignedExpenses === 'function') {
+      await loadUnassignedExpenses();
+      renderStHierarchy();
     }
   } catch (err) {
     alert(`Error: ${err.message}`);
@@ -1641,6 +1644,32 @@ function renderStHierarchy() {
       </button>
     `;
     stagingCollapseBody.appendChild(stagingInfoBar);
+
+    if (isBulkSelectMode) {
+      const visibleIds = getAllVisibleExpenseIds();
+      const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedExpenseIds.has(id));
+      const count = selectedExpenseIds.size;
+      const nonStBulkBar = document.createElement('div');
+      nonStBulkBar.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:#eff6ff; border-bottom:1px solid #bfdbfe; flex-wrap:wrap;';
+      nonStBulkBar.innerHTML = `
+        <span style="font-size:12px; font-weight:800; color:#1d4ed8;">${count} dipilih</span>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <button type="button" onclick="event.stopPropagation(); toggleSelectAllVisibleExpenses();"
+                  style="background:#ffffff; border:1px solid #93c5fd; color:#1d4ed8; font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:8px; cursor:pointer;">
+            ${allSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}
+          </button>
+          <button type="button" onclick="event.stopPropagation(); executeBulkDelete();" ${count === 0 ? 'disabled' : ''}
+                  style="background:#ef4444; border:none; color:#ffffff; font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:8px; cursor:pointer; opacity:${count === 0 ? '0.5' : '1'};">
+            ${count > 0 ? `🗑️ Hapus (${count})` : '🗑️ Hapus'}
+          </button>
+          <button type="button" onclick="event.stopPropagation(); toggleBulkSelectMode(false);"
+                  style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155; font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:8px; cursor:pointer;">
+            Batal
+          </button>
+        </div>
+      `;
+      stagingCollapseBody.appendChild(nonStBulkBar);
+    }
 
     const stagingTxList = document.createElement('div');
     stagingTxList.className = 'tx-list';
@@ -3715,6 +3744,9 @@ function setupEventListeners() {
         completeItems++;
       }
     });
+    plans.forEach(p => {
+      totalAllExp += Number(p.upd_amount) || 0;
+    });
 
     const summaryBadge = document.getElementById('review-summary-badge');
     const progressBar = document.getElementById('review-progress-bar');
@@ -3748,13 +3780,31 @@ function setupEventListeners() {
         if (reviewFilterIncomplete && dayExps.length > 0 && filteredExps.length === 0) return;
         renderedGroups++;
 
-        const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const updAmount = Number(plan?.upd_amount) || 0;
+        const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0) + updAmount;
         const woText = plan?.wo_number || dayExps.find(e => e.wo_number)?.wo_number || 'Tanpa WO';
         const woBg = woText === 'Tanpa WO' ? '#f1f5f9' : '#eff6ff';
         const woColor = woText === 'Tanpa WO' ? '#64748b' : '#1d4ed8';
 
-        const itemsHtml = filteredExps.length
-          ? filteredExps.map(e => renderReviewItemRow(e, plan, false, stNeedsWo)).join('')
+        const updKey = plan ? `upd-${plan.id}` : '';
+        const updChecked = updKey && reviewSelectedIds.has(updKey);
+        const updHtml = updAmount > 0 ? `
+          <div class="review-upd-row" data-upd-key="${updKey}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:#f0f9ff; border:1px solid #bae6fd; cursor:pointer;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              ${reviewBulkMode && updKey ? `<input type="checkbox" class="review-bulk-cb" ${updChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#ef4444; flex-shrink:0; cursor:pointer;" />` : ''}
+              <span style="font-size:16px;">💼</span>
+              <div>
+                <div style="font-size:12px; font-weight:700; color:#0369a1;">UPD (Uang Perjalanan Dinas)</div>
+                <div style="font-size:11px; color:#0284c7;">${escapeHtml(plan?.job_description || (updAmount === 132500 ? 'Menginap' : 'Lokal'))}</div>
+              </div>
+            </div>
+            <div style="font-size:12px; font-weight:800; color:#0369a1;">Rp ${updAmount.toLocaleString('id-ID')}</div>
+          </div>
+        ` : '';
+
+        const expItemsHtml = filteredExps.map(e => renderReviewItemRow(e, plan, false, stNeedsWo)).join('');
+        const itemsHtml = (updHtml || expItemsHtml)
+          ? `${updHtml}${expItemsHtml}`
           : '<div style="font-size:12px; color:#94a3b8; font-style:italic; padding:4px 0;">Belum ada pengeluaran tercatat.</div>';
 
         const card = document.createElement('div');
@@ -3776,6 +3826,7 @@ function setupEventListeners() {
       });
     } else {
       // Group by Category
+      const updPlans = plans.filter(p => (Number(p.upd_amount) || 0) > 0);
       const expByCat = new Map();
       expenses.forEach(e => {
         const cat = e.category || 'Lainnya';
@@ -3783,9 +3834,41 @@ function setupEventListeners() {
         expByCat.get(cat).push(e);
       });
       const allCats = Array.from(expByCat.keys()).sort();
-      if (allCats.length === 0) {
+      if (allCats.length === 0 && updPlans.length === 0) {
         container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Belum ada pengeluaran tercatat.</div>';
         return;
+      }
+
+      if (updPlans.length > 0 && !reviewFilterIncomplete) {
+        renderedGroups++;
+        const updTotal = updPlans.reduce((s, p) => s + (Number(p.upd_amount) || 0), 0);
+        const updCard = document.createElement('div');
+        updCard.style.cssText = 'border:1px solid #bae6fd; border-radius:14px; padding:12px 14px; background:#f0f9ff; box-shadow:0 2px 6px rgba(15,23,42,0.04);';
+        updCard.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
+            <strong style="font-size:13.5px; color:#0369a1;">💼 UPD (Uang Perjalanan Dinas)</strong>
+            <span style="font-size:12.5px; font-weight:800; color:#0369a1;">Rp ${updTotal.toLocaleString('id-ID')}</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${updPlans.map(p => {
+              const updKey = `upd-${p.id}`;
+              const updChecked = reviewSelectedIds.has(updKey);
+              return `
+              <div class="review-upd-row" data-upd-key="${updKey}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:#ffffff; border:1px solid #e0f2fe; cursor:pointer;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  ${reviewBulkMode ? `<input type="checkbox" class="review-bulk-cb" ${updChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#ef4444; flex-shrink:0; cursor:pointer;" />` : ''}
+                  <div>
+                    <div style="font-size:12px; font-weight:700; color:#0f172a;">${p.date}</div>
+                    <div style="font-size:11px; color:#0284c7;">${escapeHtml(p.job_description || (Number(p.upd_amount) === 132500 ? 'Menginap' : 'Lokal'))}</div>
+                  </div>
+                </div>
+                <div style="font-size:12px; font-weight:800; color:#0369a1;">Rp ${(Number(p.upd_amount) || 0).toLocaleString('id-ID')}</div>
+              </div>
+            `;
+            }).join('')}
+          </div>
+        `;
+        container.appendChild(updCard);
       }
 
       allCats.forEach(cat => {
@@ -3845,7 +3928,58 @@ function setupEventListeners() {
         };
         row.prepend(cb);
       }
+      if (!reviewBulkMode && expId) {
+        let pressTimer = null;
+        let startX = 0;
+        let startY = 0;
+        row.style.userSelect = 'none';
+        row.style.webkitUserSelect = 'none';
+
+        const startPress = (e) => {
+          if (reviewBulkMode) return;
+          if (e.type === 'mousedown' && e.button !== 0) return;
+          if (e.touches && e.touches[0]) {
+            startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
+          }
+          row._longPressTriggered = false;
+          pressTimer = setTimeout(() => {
+            row._longPressTriggered = true;
+            reviewBulkMode = true;
+            reviewSelectedIds.clear();
+            reviewSelectedIds.add(expId);
+            updateReviewBulkUI();
+            renderReviewModal();
+          }, 200);
+        };
+        const cancelPress = () => {
+          if (pressTimer) {
+            clearTimeout(pressTimer);
+            pressTimer = null;
+          }
+        };
+        const handleTouchMove = (e) => {
+          if (!pressTimer || !e.touches || !e.touches[0]) return;
+          if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) {
+            cancelPress();
+          }
+        };
+        row.addEventListener('mousedown', startPress);
+        row.addEventListener('mouseup', cancelPress);
+        row.addEventListener('mouseleave', cancelPress);
+        row.addEventListener('touchstart', startPress, { passive: true });
+        row.addEventListener('touchend', cancelPress);
+        row.addEventListener('touchcancel', cancelPress);
+        row.addEventListener('touchmove', handleTouchMove, { passive: true });
+        row.addEventListener('contextmenu', (e) => {
+          if (row._longPressTriggered || pressTimer) e.preventDefault();
+        });
+      }
       row.onclick = () => {
+        if (row._longPressTriggered) {
+          row._longPressTriggered = false;
+          return;
+        }
         if (reviewBulkMode && expId) {
           if (reviewSelectedIds.has(expId)) reviewSelectedIds.delete(expId);
           else reviewSelectedIds.add(expId);
@@ -3856,6 +3990,70 @@ function setupEventListeners() {
         }
         if (expId && typeof openEditExpenseModal === 'function') {
           openEditExpenseModal(expId);
+        }
+      };
+    });
+
+    container.querySelectorAll('.review-upd-row').forEach(row => {
+      const updKey = row.dataset.updKey;
+      if (!updKey) return;
+      const cb = row.querySelector('.review-bulk-cb');
+      if (cb) {
+        cb.onclick = (e) => {
+          e.stopPropagation();
+          if (cb.checked) reviewSelectedIds.add(updKey);
+          else reviewSelectedIds.delete(updKey);
+          updateReviewBulkUI();
+        };
+      }
+      if (!reviewBulkMode) {
+        let pressTimer = null;
+        let startX = 0;
+        let startY = 0;
+        row.style.userSelect = 'none';
+        row.style.webkitUserSelect = 'none';
+        const startPress = (e) => {
+          if (reviewBulkMode) return;
+          if (e.type === 'mousedown' && e.button !== 0) return;
+          if (e.touches && e.touches[0]) {
+            startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
+          }
+          row._longPressTriggered = false;
+          pressTimer = setTimeout(() => {
+            row._longPressTriggered = true;
+            reviewBulkMode = true;
+            reviewSelectedIds.clear();
+            reviewSelectedIds.add(updKey);
+            updateReviewBulkUI();
+            renderReviewModal();
+          }, 200);
+        };
+        const cancelPress = () => {
+          if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+        };
+        const handleTouchMove = (e) => {
+          if (!pressTimer || !e.touches || !e.touches[0]) return;
+          if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) cancelPress();
+        };
+        row.addEventListener('mousedown', startPress);
+        row.addEventListener('mouseup', cancelPress);
+        row.addEventListener('mouseleave', cancelPress);
+        row.addEventListener('touchstart', startPress, { passive: true });
+        row.addEventListener('touchend', cancelPress);
+        row.addEventListener('touchcancel', cancelPress);
+        row.addEventListener('touchmove', handleTouchMove, { passive: true });
+        row.addEventListener('contextmenu', (e) => {
+          if (row._longPressTriggered || pressTimer) e.preventDefault();
+        });
+      }
+      row.onclick = () => {
+        if (row._longPressTriggered) { row._longPressTriggered = false; return; }
+        if (reviewBulkMode) {
+          if (reviewSelectedIds.has(updKey)) reviewSelectedIds.delete(updKey);
+          else reviewSelectedIds.add(updKey);
+          if (cb) cb.checked = reviewSelectedIds.has(updKey);
+          updateReviewBulkUI();
         }
       };
     });
@@ -3903,6 +4101,12 @@ function setupEventListeners() {
           const cb = row.querySelector('.review-bulk-cb');
           if (cb) cb.checked = true;
         });
+        container.querySelectorAll('.review-upd-row').forEach(row => {
+          const updKey = row.dataset.updKey;
+          if (updKey) reviewSelectedIds.add(updKey);
+          const cb = row.querySelector('.review-bulk-cb');
+          if (cb) cb.checked = true;
+        });
         updateReviewBulkUI();
       };
     }
@@ -3917,7 +4121,17 @@ function setupEventListeners() {
         bulkDeleteBtn.textContent = 'Menghapus...';
         try {
           await Promise.all(
-            Array.from(reviewSelectedIds).map(id => fetch(`/api/expenses/${id}`, { method: 'DELETE' }))
+            Array.from(reviewSelectedIds).map(id => {
+              if (typeof id === 'string' && id.startsWith('upd-')) {
+                const planId = id.replace('upd-', '');
+                return fetch(`/api/daily-plan/${planId}`, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ upd_amount: 0 })
+                });
+              }
+              return fetch(`/api/expenses/${id}`, { method: 'DELETE' });
+            })
           );
           reviewBulkMode = false;
           reviewSelectedIds.clear();
@@ -5405,7 +5619,58 @@ function renderStagingItems() {
     if (!isMatchDate) {
       row.style.opacity = '0.6';
       row.style.cursor = 'not-allowed';
+      if (!reviewBulkMode && expId) {
+        let pressTimer = null;
+        let startX = 0;
+        let startY = 0;
+        row.style.userSelect = 'none';
+        row.style.webkitUserSelect = 'none';
+
+        const startPress = (e) => {
+          if (reviewBulkMode) return;
+          if (e.type === 'mousedown' && e.button !== 0) return;
+          if (e.touches && e.touches[0]) {
+            startX = e.touches[0].clientX;
+            startY = e.touches[0].clientY;
+          }
+          row._longPressTriggered = false;
+          pressTimer = setTimeout(() => {
+            row._longPressTriggered = true;
+            reviewBulkMode = true;
+            reviewSelectedIds.clear();
+            reviewSelectedIds.add(expId);
+            updateReviewBulkUI();
+            renderReviewModal();
+          }, 200);
+        };
+        const cancelPress = () => {
+          if (pressTimer) {
+            clearTimeout(pressTimer);
+            pressTimer = null;
+          }
+        };
+        const handleTouchMove = (e) => {
+          if (!pressTimer || !e.touches || !e.touches[0]) return;
+          if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) {
+            cancelPress();
+          }
+        };
+        row.addEventListener('mousedown', startPress);
+        row.addEventListener('mouseup', cancelPress);
+        row.addEventListener('mouseleave', cancelPress);
+        row.addEventListener('touchstart', startPress, { passive: true });
+        row.addEventListener('touchend', cancelPress);
+        row.addEventListener('touchcancel', cancelPress);
+        row.addEventListener('touchmove', handleTouchMove, { passive: true });
+        row.addEventListener('contextmenu', (e) => {
+          if (row._longPressTriggered || pressTimer) e.preventDefault();
+        });
+      }
       row.onclick = () => {
+        if (row._longPressTriggered) {
+          row._longPressTriggered = false;
+          return;
+        }
         alert('Tanggal nota di luar periode ST aktif. Silakan Extend Tanggal ST terlebih dahulu.');
       };
     }
