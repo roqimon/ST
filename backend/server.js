@@ -8,6 +8,7 @@ import { db, initDatabase } from './db.js';
 import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
 import { syncBitrixData, fetchWorkOrdersFromBP } from './bp-sync.js';
 import { enqueueDeclarationJob, getJobStatus } from './job-queue.js';
+import { getOccupiedRanges, checkDateOverlap, formatDateDMY } from './date-lock.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -102,25 +103,29 @@ app.get('/api/st', (req, res) => {
   res.json(stList);
 });
 
+app.get('/api/st/occupied-dates', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const excludeStId = req.query.exclude_st_id || null;
+  const ranges = getOccupiedRanges(userId, excludeStId);
+  res.json({ occupied: ranges });
+});
+
 app.post('/api/st', (req, res) => {
   const userId = req.authUserId || DEFAULT_USER_ID;
-  const { st_number, title, advance_money, start_date, end_date, allow_overlap } = req.body;
+  const { st_number, title, advance_money, start_date, end_date } = req.body;
   if (!st_number || !start_date || !end_date) {
     return res.status(400).json({ error: 'Data Surat Tugas tidak lengkap.' });
   }
+  if (end_date < start_date) {
+    return res.status(400).json({ error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
+  }
 
-  if (!allow_overlap) {
-    const overlap = db.prepare(`
-      SELECT id, st_number, start_date, end_date FROM surat_tugas
-      WHERE user_id = ? AND status = 'ACTIVE' AND start_date <= ? AND end_date >= ?
-      LIMIT 1
-    `).get(userId, end_date, start_date);
-    if (overlap) {
-      return res.status(409).json({
-        error: `Rentang tanggal bertabrakan dengan ST ${overlap.st_number} (${overlap.start_date} s/d ${overlap.end_date}).`,
-        overlap,
-      });
-    }
+  const overlap = checkDateOverlap(userId, start_date, end_date);
+  if (overlap) {
+    return res.status(409).json({
+      error: `Rentang tanggal bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
+      overlap,
+    });
   }
 
   const result = db.prepare(`
@@ -217,6 +222,19 @@ app.post('/api/daily-plan', (req, res) => {
     return res.status(400).json({ error: 'st_id dan date wajib diisi' });
   }
 
+  const st = db.prepare('SELECT user_id, start_date, end_date FROM surat_tugas WHERE id = ?').get(st_id);
+  if (!st) {
+    return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+  }
+
+  const overlap = checkDateOverlap(st.user_id, date, date, st_id);
+  if (overlap) {
+    return res.status(409).json({
+      error: `Tanggal ${formatDateDMY(date)} sudah terpakai di ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
+      overlap,
+    });
+  }
+
   // Insert or update
   db.prepare(`
     INSERT INTO daily_plans (st_id, date, wo_number, job_description, customer, upd_amount)
@@ -236,15 +254,12 @@ app.post('/api/daily-plan', (req, res) => {
   );
 
   // Perbarui rentang start_date dan end_date ST jika tanggal ini memperluas periode dinas
-  const st = db.prepare('SELECT start_date, end_date FROM surat_tugas WHERE id = ?').get(st_id);
-  if (st) {
-    let newStart = st.start_date;
-    let newEnd = st.end_date;
-    if (date < newStart) newStart = date;
-    if (date > newEnd) newEnd = date;
-    if (newStart !== st.start_date || newEnd !== st.end_date) {
-      db.prepare('UPDATE surat_tugas SET start_date = ?, end_date = ? WHERE id = ?').run(newStart, newEnd, st_id);
-    }
+  let newStart = st.start_date;
+  let newEnd = st.end_date;
+  if (date < newStart) newStart = date;
+  if (date > newEnd) newEnd = date;
+  if (newStart !== st.start_date || newEnd !== st.end_date) {
+    db.prepare('UPDATE surat_tugas SET start_date = ?, end_date = ? WHERE id = ?').run(newStart, newEnd, st_id);
   }
 
   const savedPlan = db.prepare('SELECT * FROM daily_plans WHERE st_id = ? AND date = ?').get(st_id, date);
@@ -703,6 +718,13 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
 
       let planId = planMap.get(exp.date);
       if (!planId) {
+        const overlap = checkDateOverlap(st.user_id, exp.date, exp.date, st_id);
+        if (overlap) {
+          return res.status(409).json({
+            error: `Tanggal pengeluaran ${formatDateDMY(exp.date)} sudah terpakai di ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}).`,
+            overlap,
+          });
+        }
         // Jika tanggal pengeluaran belum ada di daily_plan ST ini (misal di luar range awal), auto buat hari baru
         insertDailyPlan.run(st_id, exp.date);
         const newPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(st_id, exp.date);

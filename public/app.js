@@ -3247,11 +3247,16 @@ function setupEventListeners() {
         const wos = woRes.ok ? await woRes.json() : [];
 
         const saveWo = async (woNum) => {
-          await fetch('/api/daily-plan', {
+          const res = await fetch('/api/daily-plan', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ st_id: currentSt.id, date, wo_number: woNum })
           });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            alert(errData.error || 'Gagal menyimpan jadwal harian.');
+            return;
+          }
           closeModal('modal-review-wo-picker');
           renderReviewModal();
         };
