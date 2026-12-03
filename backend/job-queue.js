@@ -57,6 +57,7 @@ async function processQueue(uploadsDir = 'uploads') {
           dailyPlans,
           expenses,
           cookies: user?.bp_cookies,
+          userDept: user?.dept || '',
           uploadsDir,
           onProgress: (msg) => {
             db.prepare(`

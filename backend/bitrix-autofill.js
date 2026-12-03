@@ -106,7 +106,7 @@ function parseCookieHeader(cookieHeader) {
 /**
  * Menjalankan headless Playwright untuk mengisi form deklarasi Bitrix24.
  */
-export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, uploadsDir, onProgress }) {
+export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
   };
@@ -146,6 +146,14 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, upl
 
     // 1. Isi Detail Perjalanan (deduplikasi tanggal)
     log(`Mengisi ${mergedTrips.length} baris Detail Perjalanan...`);
+    const resolvedLokasi = await page.evaluate((dept) => {
+      const el = document.querySelector('#tripLokasi_0');
+      if (!el) return '';
+      const opts = Array.from(el.options).map(o => o.value).filter(Boolean);
+      const upperDept = (dept || '').toUpperCase();
+      return opts.find(v => upperDept.includes(v.toUpperCase())) || opts[0] || '';
+    }, userDept).catch(() => '');
+
     for (let i = 0; i < mergedTrips.length; i++) {
       const trip = mergedTrips[i];
       if (i > 0) {
@@ -153,7 +161,19 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, upl
       }
       await page.locator(`#tripStart_${i}`).fill(trip.startDmy).catch(() => {});
       await page.locator(`#tripEnd_${i}`).fill(trip.endDmy).catch(() => {});
-      await page.locator(`#tripLokasi_${i}`).selectOption('PALEMBANG').catch(() => {});
+      if (resolvedLokasi) {
+        await page.locator(`#tripLokasi_${i}`).selectOption(resolvedLokasi).catch(() => {});
+        await page.waitForTimeout(400);
+        const detailVal = await page.evaluate((idx) => {
+          const el = document.querySelector(`#tripDetail_${idx}`);
+          if (!el) return '';
+          const valid = Array.from(el.options).find(o => o.value && o.value.trim() !== '');
+          return valid ? valid.value : '';
+        }, i).catch(() => '');
+        if (detailVal) {
+          await page.locator(`#tripDetail_${i}`).selectOption(detailVal).catch(() => {});
+        }
+      }
     }
 
     // 2. Isi Rincian Pengeluaran
@@ -172,14 +192,21 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, upl
 
       const dmy = formatIsoToDmy(exp.date);
       await page.locator(`#${mapping.prefix}Tanggal_${idx}`).fill(dmy).catch(() => {});
-      await page.locator(`#${mapping.prefix}Nilai_${idx}`).fill(String(exp.amount || 0)).catch(() => {});
+      const nilaiLocator = page.locator(`#${mapping.prefix}Nilai_${idx}`);
+      await nilaiLocator.fill(String(exp.amount || 0)).catch(() => {});
+      await nilaiLocator.dispatchEvent('change').catch(() => {});
+      await nilaiLocator.dispatchEvent('blur').catch(() => {});
+
       const woDetail = [exp.wo_job_description, exp.wo_unit_model, exp.wo_serial_number].filter(Boolean).join(' ');
       const woContext = [woDetail, exp.wo_customer].filter(Boolean).join(' - ');
-      const finalKeterangan = [exp.keterangan, woContext ? `(${woContext})` : ''].filter(Boolean).join(' ');
+      const finalKeterangan = (exp.keterangan || '').trim() || woContext;
       if (finalKeterangan) {
         await page.locator(`#${mapping.prefix}Keterangan_${idx}`).fill(finalKeterangan).catch(() => {});
       }
-      if (exp.receipt_path) {
+      if (exp.wo_number && String(exp.wo_number).trim()) {
+        await page.locator(`#${mapping.prefix}Nomor_${idx}`).fill(String(exp.wo_number).trim()).catch(() => {});
+      }
+      if (mapping.prefix !== 'upd' && exp.receipt_path) {
         const absReceipt = path.join(uploadsDir, path.basename(exp.receipt_path));
         if (fs.existsSync(absReceipt)) {
           await page.locator(`#${mapping.prefix}File_${idx}`).setInputFiles(absReceipt).catch(() => {});

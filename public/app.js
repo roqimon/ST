@@ -3598,13 +3598,114 @@ function setupEventListeners() {
 
     if (warnings.length > 0) {
       showDeklarasiWarningModal({ missingWo, missingReceipt }, () => {
-        alert(`🚀 Siap Mengisi Deklarasi!\nSeluruh ${currentDays.length} hari dinas pada ST ${currentSt.st_number} beserta nota kuitansi dan pembebanan WO siap dikirim ke web Bitrix Bina Pertiwi.`);
+        startDeklarasiAutofill();
       });
       return;
     }
 
-    alert(`🚀 Siap Mengisi Deklarasi!\nSeluruh ${currentDays.length} hari dinas pada ST ${currentSt.st_number} beserta nota kuitansi dan pembebanan WO siap dikirim ke web Bitrix Bina Pertiwi.`);
+    startDeklarasiAutofill();
   };
+
+  async function startDeklarasiAutofill() {
+    if (!currentSt || !currentSt.id) return;
+
+    const existing = document.getElementById('modal-deklarasi-progress');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'modal-deklarasi-progress';
+    modal.className = 'modal-overlay active';
+    modal.style.zIndex = '9999';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:420px; width:92%; padding:20px; border-radius:16px; background:#fff; box-shadow:0 20px 50px rgba(0,0,0,0.2);">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+          <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">🚀 Autofill Deklarasi Bitrix</h3>
+          <button type="button" id="btn-close-deklarasi-progress" style="border:none; background:#f1f5f9; color:#475569; width:28px; height:28px; border-radius:999px; cursor:pointer; font-weight:700;">✕</button>
+        </div>
+        <p style="margin:0 0 12px 0; font-size:12.5px; color:#64748b;">
+          ST <strong>${currentSt.st_number}</strong> — Form akan diisi otomatis tanpa klik Submit.
+        </p>
+        <div id="deklarasi-progress-status" style="padding:12px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:13px; color:#1e293b; margin-bottom:12px;">
+          Mengirim permintaan ke antrean...
+        </div>
+        <div id="deklarasi-progress-screenshot" style="display:none; margin-bottom:12px;"></div>
+        <div style="display:flex; justify-content:flex-end;">
+          <button type="button" id="btn-ok-deklarasi-progress" style="display:none; padding:9px 16px; border:none; border-radius:10px; background:#0f172a; color:#fff; font-weight:700; font-size:13px; cursor:pointer;">Tutup</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    let pollTimer = null;
+    const closeModal = () => {
+      if (pollTimer) clearInterval(pollTimer);
+      modal.remove();
+    };
+    document.getElementById('btn-close-deklarasi-progress').onclick = closeModal;
+    document.getElementById('btn-ok-deklarasi-progress').onclick = closeModal;
+
+    const statusEl = document.getElementById('deklarasi-progress-status');
+    const screenshotEl = document.getElementById('deklarasi-progress-screenshot');
+    const okBtn = document.getElementById('btn-ok-deklarasi-progress');
+
+    try {
+      const res = await fetch(`/api/st/${currentSt.id}/declare`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        statusEl.style.background = '#fef2f2';
+        statusEl.style.borderColor = '#fecaca';
+        statusEl.style.color = '#991b1b';
+        statusEl.textContent = data.error || 'Gagal memulai deklarasi.';
+        okBtn.style.display = 'inline-block';
+        return;
+      }
+
+      const jobId = data.jobId;
+      statusEl.textContent = 'Job masuk antrean. Menunggu proses autofill...';
+
+      pollTimer = setInterval(async () => {
+        try {
+          const jobRes = await fetch(`/api/jobs/${jobId}`);
+          if (!jobRes.ok) return;
+          const job = await jobRes.json();
+
+          statusEl.textContent = job.progress || `Status: ${job.status}`;
+
+          if (job.status === 'completed') {
+            clearInterval(pollTimer);
+            statusEl.style.background = '#f0fdf4';
+            statusEl.style.borderColor = '#bbf7d0';
+            statusEl.style.color = '#166534';
+            statusEl.textContent = job.progress || 'Autofill selesai (belum disubmit).';
+            if (job.screenshot_path) {
+              const fileName = job.screenshot_path.split('/').pop();
+              screenshotEl.style.display = 'block';
+              screenshotEl.innerHTML = `<a href="/uploads/${fileName}" target="_blank" style="font-size:12.5px; font-weight:700; color:#2563eb; text-decoration:underline;">📸 Lihat Screenshot Bukti Pengisian</a>`;
+            }
+            okBtn.style.display = 'inline-block';
+          } else if (job.status === 'failed') {
+            clearInterval(pollTimer);
+            statusEl.style.background = '#fef2f2';
+            statusEl.style.borderColor = '#fecaca';
+            statusEl.style.color = '#991b1b';
+            statusEl.textContent = job.error_message || job.progress || 'Autofill gagal.';
+            okBtn.style.display = 'inline-block';
+          }
+        } catch (err) {
+          // Ignore transient polling error
+        }
+      }, 2000);
+    } catch (err) {
+      statusEl.style.background = '#fef2f2';
+      statusEl.style.borderColor = '#fecaca';
+      statusEl.style.color = '#991b1b';
+      statusEl.textContent = 'Terjadi kesalahan jaringan saat menghubungi server.';
+      okBtn.style.display = 'inline-block';
+    }
+  }
 
   function showDeklarasiWarningModal({ missingWo, missingReceipt }, onProceed) {
     const existing = document.getElementById('modal-deklarasi-warning');
