@@ -69,22 +69,36 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
     const u = window.getStUser();
     const token = localStorage.getItem('st_token');
     if (!u || !u.id || !token) {
+      document.body.style.overflow = 'hidden';
       const overlay = document.createElement('div');
       overlay.id = 'st-auth-overlay';
-      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.85);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';
+      overlay.style.cssText = 'position:fixed;inset:0;background:linear-gradient(135deg,#f8fafc 0%,#eef2ff 50%,#f1f5f9 100%);z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
       overlay.innerHTML = `
-        <div style="background:#fff;border-radius:16px;padding:24px;max-width:360px;width:100%;box-shadow:0 20px 40px rgba(0,0,0,0.3);font-family:sans-serif;">
-          <h3 style="margin:0 0 14px;font-size:18px;color:#0f172a;">Masuk Apps Bina Pertiwi</h3>
-          <input id="st-auth-user" placeholder="NRP" style="width:100%;box-sizing:border-box;padding:10px 12px;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;">
-          <div style="position:relative;margin-bottom:12px;">
-            <input id="st-auth-pass" type="password" placeholder="Password" style="width:100%;box-sizing:border-box;padding:10px 38px 10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;">
-            <button type="button" id="st-toggle-pass" aria-label="Lihat password" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#64748b;padding:0;display:flex;align-items:center;">
+        <div style="background:#ffffff;border:1px solid rgba(226,232,240,0.9);border-radius:20px;padding:32px 28px;max-width:380px;width:100%;box-shadow:0 20px 45px -15px rgba(15,23,42,0.12);box-sizing:border-box;">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:22px;">
+            <div style="width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#0f172a,#1e293b);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px;letter-spacing:0.5px;flex-shrink:0;">BP</div>
+            <div>
+              <h2 style="margin:0;font-size:18px;font-weight:700;color:#0f172a;line-height:1.25;">Masuk Apps Bina Pertiwi</h2>
+              <p style="margin:3px 0 0;font-size:12.5px;color:#64748b;">Gunakan NRP &amp; password akun BP Anda</p>
+            </div>
+          </div>
+
+          <label for="st-auth-user" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:6px;">NRP</label>
+          <input id="st-auth-user" autocomplete="username" placeholder="Masukkan NRP" style="width:100%;box-sizing:border-box;padding:11px 14px;margin-bottom:14px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;color:#0f172a;background:#f8fafc;outline:none;transition:border-color .15s,background .15s;" onfocus="this.style.borderColor='#0f172a';this.style.background='#fff';" onblur="this.style.borderColor='#cbd5e1';this.style.background='#f8fafc';">
+
+          <label for="st-auth-pass" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:6px;">Password</label>
+          <div style="position:relative;margin-bottom:14px;">
+            <input id="st-auth-pass" type="password" autocomplete="current-password" placeholder="Masukkan password" style="width:100%;box-sizing:border-box;padding:11px 42px 11px 14px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;color:#0f172a;background:#f8fafc;outline:none;transition:border-color .15s,background .15s;" onfocus="this.style.borderColor='#0f172a';this.style.background='#fff';" onblur="this.style.borderColor='#cbd5e1';this.style.background='#f8fafc';">
+            <button type="button" id="st-toggle-pass" aria-label="Lihat password" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#64748b;padding:4px;display:flex;align-items:center;">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
-          <div id="st-auth-err" style="color:#dc2626;font-size:12px;margin-bottom:10px;min-height:16px;"></div>
-          <button id="st-btn-login" style="width:100%;padding:10px;border:none;border-radius:8px;background:#0f172a;color:#fff;font-weight:600;cursor:pointer;">Masuk</button>
-        </div>`;
+
+          <div id="st-auth-err" style="color:#dc2626;font-size:12.5px;margin-bottom:12px;min-height:16px;line-height:1.4;"></div>
+
+          <button id="st-btn-login" style="width:100%;padding:12px;border:none;border-radius:10px;background:#0f172a;color:#fff;font-size:14px;font-weight:600;cursor:pointer;transition:opacity .15s,transform .1s;">Masuk</button>
+        </div>
+        <div style="margin-top:18px;font-size:11.5px;color:#94a3b8;letter-spacing:0.2px;">ST Deklarasi &bull; Bina Pertiwi</div>`;
       document.body.appendChild(overlay);
       document.getElementById('st-toggle-pass').onclick = () => {
         const p = document.getElementById('st-auth-pass');
