@@ -155,6 +155,61 @@ app.post('/api/st', (req, res) => {
   res.json({ success: true, st_id: stId, auto_linked_count: autoLinkedCount });
 });
 
+// Extend tanggal akhir ST & auto-generate daily_plans untuk planning deklarasi
+app.post('/api/st/:id/extend', (req, res) => {
+  const stId = Number(req.params.id);
+  const { new_end_date } = req.body;
+  if (!new_end_date) {
+    return res.status(400).json({ error: 'Tanggal akhir baru (new_end_date) wajib diisi.' });
+  }
+
+  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(stId);
+  if (!st) {
+    return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+  }
+
+  if (new_end_date < st.start_date) {
+    return res.status(400).json({
+      error: `Tanggal akhir baru (${formatDateDMY(new_end_date)}) tidak boleh lebih awal dari tanggal mulai (${formatDateDMY(st.start_date)}).`,
+    });
+  }
+
+  const overlap = checkDateOverlap(st.user_id, st.start_date, new_end_date, st.id);
+  if (overlap) {
+    return res.status(409).json({
+      error: `Tidak dapat extend ke ${formatDateDMY(new_end_date)} karena bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
+      overlap,
+    });
+  }
+
+  db.prepare('UPDATE surat_tugas SET end_date = ? WHERE id = ?').run(new_end_date, st.id);
+
+  // Auto-generate daily_plans untuk tanggal-tanggal baru
+  const curr = new Date(st.start_date + 'T00:00:00');
+  const end = new Date(new_end_date + 'T00:00:00');
+  const insertDaily = db.prepare(`
+    INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount)
+    VALUES (?, ?, 132500)
+  `);
+  let addedDays = 0;
+  while (curr <= end) {
+    const iso = curr.toISOString().slice(0, 10);
+    const info = insertDaily.run(st.id, iso);
+    if (info.changes > 0) addedDays++;
+    curr.setDate(curr.getDate() + 1);
+  }
+
+  const autoLinkedCount = autoLinkUnassignedExpensesToSt(st.id);
+  const updatedSt = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(st.id);
+
+  res.json({
+    success: true,
+    st: updatedSt,
+    added_days: addedDays,
+    auto_linked_count: autoLinkedCount,
+  });
+});
+
 app.get('/api/st/:id', (req, res) => {
   const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(req.params.id);
   if (!st) return res.status(400).json({ error: 'ST tidak ditemukan' });
