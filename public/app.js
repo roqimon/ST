@@ -831,6 +831,19 @@ function updateQuickWoTriggerLabel() {
   quickWoLabel.innerHTML = `<strong style="color:var(--ink); font-size:12.5px; font-weight:850; letter-spacing:0.2px;">${woNum}</strong>`;
 }
 
+function resetQuickDateToToday() {
+  const todayStr = getTodayDateStr();
+  const quickDateInput = document.getElementById('quick-input-date');
+  const quickDateLabel = document.getElementById('quick-date-label');
+  if (quickDateInput) quickDateInput.value = todayStr;
+  if (quickDateLabel) {
+    const d = new Date(todayStr);
+    quickDateLabel.textContent = `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+  }
+  updateQuickWoTriggerLabel();
+  updateQuickUpdShortcutsUI();
+}
+
 // State Kalender Picker
 let calendarViewYear = null;
 let calendarViewMonth = null;
@@ -2474,6 +2487,7 @@ function setupEventListeners() {
         await fetch('/api/expenses', { method: 'POST', body: formData });
         await checkUnassignedExpenses();
       }
+      resetQuickDateToToday();
     } catch (e) {
       console.error('Gagal update UPD:', e);
     }
@@ -2536,6 +2550,7 @@ function setupEventListeners() {
         }
         quickInput.value = '';
         quickPreviewBox.style.display = 'none';
+        resetQuickDateToToday();
       } catch (e) {
         console.error('Gagal update UPD:', e);
       }
@@ -2563,6 +2578,7 @@ function setupEventListeners() {
     await fetch('/api/expenses', { method: 'POST', body: formData });
     quickInput.value = '';
     quickPreviewBox.style.display = 'none';
+    resetQuickDateToToday();
     if (currentSt) {
       await loadStDetail(currentSt.id);
     }
