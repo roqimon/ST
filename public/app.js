@@ -546,8 +546,9 @@ async function loadStDetail(stId) {
     if (remain < 0) remainEl.style.color = 'var(--danger)';
 
     if (currentDays.length > 0) {
-      const first = currentDays[0].date;
-      const last = currentDays[currentDays.length - 1].date;
+      const sortedDates = currentDays.map(d => d.date).sort();
+      const first = sortedDates[0];
+      const last = sortedDates[sortedDates.length - 1];
       document.getElementById('st-date-badge').textContent = `${formatShortDate(first)} – ${formatShortDate(last)}`;
 
   // Klik tanggal di kanan atas kartu ST untuk Extend Tanggal (Modern Calendar Picker)
