@@ -449,16 +449,31 @@ export function extractBitrixUserId(html) {
   return m ? m[1] : null;
 }
 
+async function createSessionPool(username, password, primaryCookie, size = 5) {
+  const pool = primaryCookie ? [primaryCookie] : [];
+  if (!username || !password || size <= pool.length) return pool;
+  const needed = size - pool.length;
+  const results = await Promise.allSettled(
+    Array.from({ length: needed }, () => authenticateBP(username, password))
+  );
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value) pool.push(r.value);
+  }
+  return pool;
+}
+
 export async function syncBitrixData(username, password, existingCookies = null, options = {}) {
   let cookies = existingCookies;
   let newCookiesGenerated = false;
 
   const tryFetchData = async (activeCookie) => {
-    // 1. Ambil semua halaman WO dari lists.php agar tidak ada WO terbaru yang tertinggal karena pengelompokan customer
+    const poolSize = options.sessionPoolSize ?? 5;
+    const sessionPool = await createSessionPool(username, password, activeCookie, poolSize);
+
+    // 1. Ambil halaman dashboardwo.php menggunakan Multi-Session Pool agar bebas PHP session lock
     const woMap = new Map();
     let bitrixUserId = null;
-    const maxPages = options.maxWoPages ?? (options.skipDetails ? 1 : 50);
-    // Fetch dashboardwo.php secara paralel per batch 5 halaman untuk menangkap seluruh WO terbaru dengan cepat
+    const maxPages = options.maxWoPages ?? (options.skipDetails ? 5 : 50);
     const woDateMap = new Map();
     const extractWoDates = (html) => {
       const rowRegex = /<tr[^>]*class="[^"]*main-grid-row[^"]*"[^>]*>([\s\S]*?)<\/tr>/g;
@@ -474,20 +489,20 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
     };
 
-    const dashMaxPages = options.skipDetails ? 5 : maxPages;
-    const DASH_BATCH = 5;
-    for (let startPage = 1; startPage <= dashMaxPages; startPage += DASH_BATCH) {
+    const dashBatch = Math.max(1, sessionPool.length);
+    for (let startPage = 1; startPage <= maxPages; startPage += dashBatch) {
       const batchPages = [];
-      for (let p = startPage; p < startPage + DASH_BATCH && p <= dashMaxPages; p++) {
+      for (let p = startPage; p < startPage + dashBatch && p <= maxPages; p++) {
         batchPages.push(p);
       }
-      const htmlList = await Promise.all(batchPages.map(p => {
+      const htmlList = await Promise.all(batchPages.map((p, idx) => {
         const url = p === 1 ? DASHBOARD_WO_URL : `${DASHBOARD_WO_URL}?PAGEN_1=${p}`;
+        const cookie = sessionPool[idx % sessionPool.length];
         return fetch(url, {
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(25000),
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Cookie': activeCookie,
+            'Cookie': cookie,
             'Referer': LIST_WO_URL
           }
         }).then(r => r.text()).catch(() => '');
@@ -511,35 +526,35 @@ export async function syncBitrixData(username, password, existingCookies = null,
       if (totalAddedInBatch === 0 || lastPageCount < 100) break;
     }
 
-    // Urutkan berdasarkan tanggal pembuatan WO (terbaru di atas), fallback ke ID task
-    const sortedWos = Array.from(woMap.values()).sort((a, b) => {
+    // Pre-sort berdasarkan Task ID terbaru (urutan pembuatan task di Bitrix) agar top N tidak meleset
+    const sortedByTaskId = Array.from(woMap.values()).sort((a, b) => {
+      const idDiff = extractWoTaskId(b.detail_path) - extractWoTaskId(a.detail_path);
+      if (idDiff !== 0) return idDiff;
       const da = woDateMap.get(a.wo_number) || '';
       const db = woDateMap.get(b.wo_number) || '';
-      if (da !== db) return db.localeCompare(da);
-      return extractWoTaskId(b.detail_path) - extractWoTaskId(a.detail_path);
+      return db.localeCompare(da);
     });
     const recentLimit = options.maxWorkOrders ?? 50;
-    const recentSet = new Set(sortedWos.slice(0, recentLimit).map(w => w.wo_number));
-    const workOrders = sortedWos
+    const recentSet = new Set(sortedByTaskId.slice(0, recentLimit).map(w => w.wo_number));
+    const workOrders = sortedByTaskId
       .filter(w => w.status === 'ACTIVE' || recentSet.has(w.wo_number))
       .map(w => ({ ...w, bp_created_at: woDateMap.get(w.wo_number) || '' }));
 
-    // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name) secara batch
+    // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name, Task created) via worker per session
     if (!options.skipDetails) {
-      const maxDetails = options.maxDetailFetch ?? workOrders.length;
+      const maxDetails = options.maxDetailFetch ?? recentLimit;
       const wosToFetch = workOrders.slice(0, maxDetails);
-      const BATCH_SIZE = 15;
-      for (let i = 0; i < wosToFetch.length; i += BATCH_SIZE) {
-        const batch = wosToFetch.slice(i, i + BATCH_SIZE);
-        await Promise.all(batch.map(async (wo) => {
-          if (!wo.detail_path) return;
+      await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
+        for (let i = workerIdx; i < wosToFetch.length; i += sessionPool.length) {
+          const wo = wosToFetch[i];
+          if (!wo.detail_path) continue;
           try {
             const detailUrl = wo.detail_path.startsWith('http') ? wo.detail_path : `${BASE_URL}${wo.detail_path}`;
             const detailRes = await fetch(detailUrl, {
-              signal: AbortSignal.timeout(8000),
+              signal: AbortSignal.timeout(15000),
               headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Cookie': activeCookie,
+                'Cookie': cookie,
                 'Referer': LIST_WO_URL
               }
             });
@@ -552,17 +567,29 @@ export async function syncBitrixData(username, password, existingCookies = null,
           } catch {
             // Abaikan error per-item agar sinkronisasi WO lain tetap berjalan
           }
-        }));
-      }
+        }
+      }));
     }
 
-    // 2. Ambil ST ESS (Deklarasi Dinas + Pengajuan Dinas secara berurutan agar PHP session tidak bentrok)
+    // Re-sort final berdasarkan tanggal Task Create terbaru (DESC), fallback ke Task ID
+    workOrders.sort((a, b) => {
+      const da = a.bp_created_at || '';
+      const db = b.bp_created_at || '';
+      if (da !== db) return db.localeCompare(da);
+      return extractWoTaskId(b.detail_path) - extractWoTaskId(a.detail_path);
+    });
+
+    if (options.skipSt) {
+      return { workOrders, stList: [], employeeProfile: null };
+    }
+
+    // 2. Ambil ST ESS (Deklarasi Dinas) menggunakan activeCookie utama
     const fetchHeaders = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       'Cookie': activeCookie,
       'Referer': LIST_WO_URL
     };
-    const listStRes = await fetch(LIST_ST_URL, { signal: AbortSignal.timeout(15000), headers: fetchHeaders });
+    const listStRes = await fetch(LIST_ST_URL, { signal: AbortSignal.timeout(20000), headers: fetchHeaders });
     const stHtml = await listStRes.text();
     const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
     const pengajuanProfile = null;
@@ -572,20 +599,19 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const stList = deklarasiList.filter(st => Boolean(st.st_number));
     const finalEmployeeProfile = employeeProfile || pengajuanProfile;
 
-    // 2b. Tarik rincian pengeluaran untuk ST yang memiliki detail_path
+    // 2b. Tarik rincian pengeluaran untuk ST via worker per session agar bebas PHP session lock
     if (!options.skipDetails) {
       const declaredWithPath = stList.filter(s => s.detail_path);
-      const ST_BATCH = 5;
-      for (let i = 0; i < declaredWithPath.length; i += ST_BATCH) {
-        const batch = declaredWithPath.slice(i, i + ST_BATCH);
-        await Promise.all(batch.map(async (st) => {
+      await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
+        for (let i = workerIdx; i < declaredWithPath.length; i += sessionPool.length) {
+          const st = declaredWithPath[i];
           try {
             const detailUrl = st.detail_path.startsWith('http') ? st.detail_path : `${BASE_URL}${st.detail_path}`;
             const dRes = await fetch(detailUrl, {
-              signal: AbortSignal.timeout(8000),
+              signal: AbortSignal.timeout(12000),
               headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Cookie': activeCookie,
+                'Cookie': cookie,
                 'Referer': LIST_ST_URL
               }
             });
@@ -597,8 +623,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
           } catch {
             // Abaikan error per-ST agar sync tetap lancar
           }
-        }));
-      }
+        }
+      }));
     }
 
     return { workOrders, stList, employeeProfile: finalEmployeeProfile };
@@ -641,8 +667,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
 }
 
 // Backward compatibility helper
-export async function fetchWorkOrdersFromBP(username, password, existingCookies = null) {
-  const result = await syncBitrixData(username, password, existingCookies);
+export async function fetchWorkOrdersFromBP(username, password, existingCookies = null, options = {}) {
+  const result = await syncBitrixData(username, password, existingCookies, { skipSt: true, ...options });
   return {
     success: true,
     count: result.workOrders.length,

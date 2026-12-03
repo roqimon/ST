@@ -507,8 +507,8 @@ app.post('/api/wo/sync', async (req, res) => {
       woCount++;
     }
 
-    // 2b. Lengkapi WO lama milik user yang unit_model-nya masih kosong via FIND=<wo_number>
-    const missingWos = db.prepare("SELECT wo_number FROM work_orders WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime' AND (unit_model IS NULL OR LENGTH(unit_model) = 0)").all(userId);
+    // 2b. Lengkapi WO lama milik user yang unit_model-nya masih kosong via FIND=<wo_number> (dibatasi agar sync tetap cepat)
+    const missingWos = db.prepare("SELECT wo_number FROM work_orders WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime' AND (unit_model IS NULL OR LENGTH(unit_model) = 0) ORDER BY id DESC LIMIT 20").all(userId);
     if (missingWos.length > 0 && result.cookies) {
       const { parseWorkOrderHtml, parseWorkOrderDetailHtml } = await import('./bp-sync.js');
       for (const m of missingWos) {
@@ -641,8 +641,8 @@ app.post('/api/wo/sync', async (req, res) => {
       stCount++;
     }
 
-    // Ambil daftar WO & ST terbaru
-    const updatedWos = db.prepare("SELECT * FROM work_orders WHERE user_id = ? ORDER BY id DESC LIMIT 200").all(userId);
+    // Ambil daftar WO & ST terbaru (urut berdasarkan tanggal Task Create terbaru)
+    const updatedWos = db.prepare("SELECT * FROM work_orders WHERE user_id = ? ORDER BY COALESCE(NULLIF(bp_created_at, ''), created_at) DESC, id DESC LIMIT 200").all(userId);
     const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
     const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 
