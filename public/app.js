@@ -2544,17 +2544,22 @@ function setupEventListeners() {
 
   document.getElementById('btn-quick-upd-overnight')?.addEventListener('click', () => setQuickUpdType(132500));
   document.getElementById('btn-quick-upd-daily')?.addEventListener('click', () => setQuickUpdType(79500));
-  document.getElementById('btn-modal-upd-overnight')?.addEventListener('click', () => {
-    setQuickUpdType(132500);
+  const closeQuickUpdModal = () => {
     const m = document.getElementById('modal-quick-upd');
     if (m) m.style.display = 'none';
     closeModal('modal-quick-upd');
+  };
+  document.getElementById('btn-modal-upd-overnight')?.addEventListener('click', () => {
+    setQuickUpdType(132500);
+    closeQuickUpdModal();
   });
   document.getElementById('btn-modal-upd-daily')?.addEventListener('click', () => {
     setQuickUpdType(79500);
-    const m = document.getElementById('modal-quick-upd');
-    if (m) m.style.display = 'none';
-    closeModal('modal-quick-upd');
+    closeQuickUpdModal();
+  });
+  document.getElementById('btn-close-quick-upd')?.addEventListener('click', closeQuickUpdModal);
+  document.getElementById('modal-quick-upd')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeQuickUpdModal();
   });
 
   document.getElementById('btn-quick-receipt')?.addEventListener('click', () => {
