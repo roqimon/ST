@@ -546,6 +546,75 @@ async function loadStDetail(stId) {
       const first = currentDays[0].date;
       const last = currentDays[currentDays.length - 1].date;
       document.getElementById('st-date-badge').textContent = `${formatShortDate(first)} – ${formatShortDate(last)}`;
+
+  // Klik tanggal di kanan atas kartu ST untuk Extend Tanggal
+  const stDateBadgeEl = document.getElementById('st-date-badge');
+  if (stDateBadgeEl && !stDateBadgeEl.dataset.extendBound) {
+    stDateBadgeEl.dataset.extendBound = '1';
+    stDateBadgeEl.addEventListener('click', () => {
+      if (!currentSt) return;
+      const infoEl = document.getElementById('extend-st-current-info');
+      const inputEl = document.getElementById('extend-st-date-input');
+      const errEl = document.getElementById('extend-st-error');
+      const fmtDmy = (iso) => {
+        if (!iso || typeof iso !== 'string') return '-';
+        const p = iso.split('-');
+        return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
+      };
+      if (infoEl) infoEl.textContent = `Periode saat ini: ${fmtDmy(currentSt.start_date)} s/d ${fmtDmy(currentSt.end_date)}`;
+      if (inputEl) {
+        inputEl.min = currentSt.start_date || '';
+        inputEl.value = currentSt.end_date || '';
+      }
+      if (errEl) {
+        errEl.style.display = 'none';
+        errEl.textContent = '';
+      }
+      openModal('modal-extend-st');
+    });
+
+    const saveExtendBtn = document.getElementById('btn-save-extend-st');
+    if (saveExtendBtn) {
+      saveExtendBtn.addEventListener('click', async () => {
+        if (!currentSt) return;
+        const inputEl = document.getElementById('extend-st-date-input');
+        const errEl = document.getElementById('extend-st-error');
+        const newEnd = inputEl ? inputEl.value : '';
+        if (!newEnd) return;
+        saveExtendBtn.disabled = true;
+        saveExtendBtn.textContent = 'Menyimpan...';
+        if (errEl) errEl.style.display = 'none';
+        try {
+          const res = await fetch(`/api/st/${currentSt.id}/extend`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ new_end_date: newEnd })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if (errEl) {
+              errEl.style.display = 'block';
+              errEl.textContent = data.error || 'Gagal melakukan extend tanggal ST.';
+            }
+            saveExtendBtn.disabled = false;
+            saveExtendBtn.textContent = 'Simpan Extend';
+            return;
+          }
+          if (data.st) currentSt.end_date = data.st.end_date;
+          closeModal('modal-extend-st');
+          if (typeof selectSt === 'function') await selectSt(currentSt.id);
+        } catch (err) {
+          if (errEl) {
+            errEl.style.display = 'block';
+            errEl.textContent = 'Terjadi kesalahan jaringan.';
+          }
+        } finally {
+          saveExtendBtn.disabled = false;
+          saveExtendBtn.textContent = 'Simpan Extend';
+        }
+      });
+    }
+  }
     }
 
     const totalExpEl = document.getElementById('st-total-expense-val');
@@ -3123,69 +3192,6 @@ function setupEventListeners() {
     if (summaryBadge) summaryBadge.textContent = `${completeItems} / ${totalItems} Item Lengkap`;
     if (progressBar) progressBar.style.width = `${pct}%`;
     if (summarySub) summarySub.textContent = `Total pengeluaran tercatat: Rp ${totalAllExp.toLocaleString('id-ID')}`;
-
-    // Bar Extend Tanggal ST (Planning / Aktual)
-    const fmtDmy = (iso) => {
-      if (!iso || typeof iso !== 'string') return '-';
-      const p = iso.split('-');
-      return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
-    };
-    const extendBox = document.createElement('div');
-    extendBox.style.cssText = 'background:rgba(15,23,42,0.03); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; flex-direction:column; gap:8px;';
-    extendBox.innerHTML = `
-      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
-        <div style="font-size:12px; color:var(--text);">
-          <strong>Periode ST:</strong> ${fmtDmy(stData.start_date || currentSt.start_date)} s/d <strong>${fmtDmy(stData.end_date || currentSt.end_date)}</strong>
-        </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <input type="date" id="extend-st-end-date" value="${stData.end_date || currentSt.end_date || ''}" min="${stData.start_date || currentSt.start_date || ''}" style="padding:4px 8px; border:1px solid var(--border); border-radius:6px; font-size:12px; background:var(--card); color:var(--text);" />
-          <button type="button" id="btn-extend-st-date" class="btn-secondary" style="padding:5px 10px; font-size:12px; font-weight:600; cursor:pointer;">Extend Tanggal</button>
-        </div>
-      </div>
-      <div id="extend-st-msg" style="display:none; font-size:12px; padding:6px 8px; border-radius:6px;"></div>
-    `;
-    container.appendChild(extendBox);
-
-    const extendBtn = extendBox.querySelector('#btn-extend-st-date');
-    const extendInput = extendBox.querySelector('#extend-st-end-date');
-    const extendMsg = extendBox.querySelector('#extend-st-msg');
-    if (extendBtn && extendInput && extendMsg) {
-      extendBtn.onclick = async () => {
-        const newEnd = extendInput.value;
-        if (!newEnd) return;
-        extendBtn.disabled = true;
-        extendBtn.textContent = 'Menyimpan...';
-        extendMsg.style.display = 'none';
-        try {
-          const res = await fetch(`/api/st/${currentSt.id}/extend`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ new_end_date: newEnd })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            extendMsg.style.display = 'block';
-            extendMsg.style.background = 'rgba(239,68,68,0.1)';
-            extendMsg.style.color = '#dc2626';
-            extendMsg.textContent = data.error || 'Gagal melakukan extend tanggal ST.';
-            extendBtn.disabled = false;
-            extendBtn.textContent = 'Extend Tanggal';
-            return;
-          }
-          if (data.st) {
-            currentSt.end_date = data.st.end_date;
-          }
-          await renderReviewModal();
-        } catch (err) {
-          extendMsg.style.display = 'block';
-          extendMsg.style.background = 'rgba(239,68,68,0.1)';
-          extendMsg.style.color = '#dc2626';
-          extendMsg.textContent = 'Terjadi kesalahan jaringan saat extend tanggal.';
-          extendBtn.disabled = false;
-          extendBtn.textContent = 'Extend Tanggal';
-        }
-      };
-    }
 
     let renderedGroups = 0;
 

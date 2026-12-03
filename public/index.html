@@ -50,7 +50,7 @@
     <section class="balance">
       <div class="balance-header">
         <span class="st-pill" id="st-number-badge">Memuat ST...</span>
-        <span id="st-date-badge">23 Sep – 30 Sep</span>
+        <span id="st-date-badge" title="Klik untuk extend tanggal ST" style="cursor:pointer; text-decoration:underline dotted; text-underline-offset:4px;">23 Sep – 30 Sep</span>
       </div>
       <div class="st-title-text" id="st-title-display">Dinas Belitung &amp; Bangka</div>
       <div class="balance-split">
@@ -237,6 +237,27 @@
 </div>
 
 <!-- ==================== MODAL 7: MODERN WO PICKER ==================== -->
+<div class="modal-overlay" id="modal-extend-st">
+  <div class="modal-card" style="max-width:380px;">
+    <div class="modal-header">
+      <h3 style="margin:0; font-size:16px;">Extend Tanggal ST</h3>
+      <button type="button" class="modal-close" onclick="closeModal('modal-extend-st')">&times;</button>
+    </div>
+    <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+      <div id="extend-st-current-info" style="font-size:13px; color:var(--muted);"></div>
+      <div>
+        <label for="extend-st-date-input" style="display:block; font-size:12px; font-weight:600; margin-bottom:6px;">Tanggal Akhir Baru</label>
+        <input type="date" id="extend-st-date-input" style="width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; font-size:14px; background:var(--card); color:var(--text);" />
+      </div>
+      <div id="extend-st-error" style="display:none; font-size:12px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,0.1); color:#dc2626;"></div>
+    </div>
+    <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+      <button type="button" class="btn-secondary" onclick="closeModal('modal-extend-st')">Batal</button>
+      <button type="button" id="btn-save-extend-st" class="btn-primary">Simpan Extend</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-review-wo-picker">
   <div class="modal-sheet">
     <div class="modal-handle"></div>
