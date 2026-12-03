@@ -3619,9 +3619,9 @@ function setupEventListeners() {
         <h3 style="margin:0 0 8px 0; font-size:16px; font-weight:800; color:#0f172a;">⚠️ Konfirmasi Deklarasi ST</h3>
         <p style="margin:0 0 12px 0; font-size:13px; color:#475569; line-height:1.5;">
           Anda akan menjalankan autofill deklarasi untuk ST <strong>${currentSt?.st_number || '-'}</strong>.
-          Ketik <strong>yes</strong> di bawah ini untuk melanjutkan:
+          Ketik <strong>yes</strong> atau <strong>ya</strong> di bawah ini untuk melanjutkan:
         </p>
-        <input type="text" id="input-deklarasi-confirm" placeholder="Ketik yes..." autocomplete="off"
+        <input type="text" id="input-deklarasi-confirm" placeholder="Ketik yes atau ya..." autocomplete="off"
           style="width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font-size:14px; margin-bottom:14px; outline:none;" />
         <div style="display:flex; gap:8px; justify-content:flex-end;">
           <button type="button" id="btn-cancel-deklarasi-confirm" style="padding:9px 14px; border:1px solid #cbd5e1; border-radius:10px; background:#fff; color:#334155; font-weight:700; font-size:13px; cursor:pointer;">Batal</button>
@@ -3635,8 +3635,10 @@ function setupEventListeners() {
     const proceedBtn = document.getElementById('btn-proceed-deklarasi-confirm');
     const cancelBtn = document.getElementById('btn-cancel-deklarasi-confirm');
 
+    const isConfirmed = () => ['yes', 'ya'].includes(inputEl.value.trim().toLowerCase());
+
     inputEl.addEventListener('input', () => {
-      const valid = inputEl.value.trim().toLowerCase() === 'yes';
+      const valid = isConfirmed();
       proceedBtn.disabled = !valid;
       proceedBtn.style.background = valid ? '#0f172a' : '#94a3b8';
       proceedBtn.style.cursor = valid ? 'pointer' : 'not-allowed';
@@ -3644,7 +3646,7 @@ function setupEventListeners() {
 
     cancelBtn.onclick = () => modal.remove();
     proceedBtn.onclick = () => {
-      if (inputEl.value.trim().toLowerCase() !== 'yes') return;
+      if (!isConfirmed()) return;
       modal.remove();
       onConfirm();
     };
