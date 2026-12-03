@@ -11,7 +11,19 @@ const LIST_PENGAJUAN_URL = `${BASE_URL}/ess/list_pengajuandinas.php`;
 const LOGIN_ACTION_URL = `${BASE_URL}/workorder/lists.php?login=yes`;
 
 /**
- * Parsing HTML tabel Bitrix Work Order
+ * Bersihkan nama customer dari tag HTML, nilai placeholder '-', serta kode ID SAP di depan (mis. "48558 - PT ...")
+ */
+function cleanCustomerName(raw) {
+  if (!raw) return '';
+  let val = String(raw).replace(/&amp;/g, '&').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!val || val === '-' || val === '—') return '';
+  val = val.replace(/^\d+\s*-\s*/, '').trim();
+  if (!val || val === '-' || val === '—') return '';
+  return val;
+}
+
+/**
+ * Parsing HTML tabel Bitrix Work Order (dashboardwo.php & lists.php)
  */
 export function parseWorkOrderHtml(html) {
   const workOrders = [];
@@ -19,6 +31,19 @@ export function parseWorkOrderHtml(html) {
   if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD') && html.includes('form_auth')) {
     throw new Error('AUTH_EXPIRED');
   }
+
+  // Petakan indeks kolom berdasarkan header <th> (mis. data-name="custname" & "unitmodel" pada dashboardwo.php)
+  const headers = [...html.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/gi)].map(m => {
+    const nameMatch = m[0].match(/data-name="([^"]*)"/i);
+    const dataName = (nameMatch ? nameMatch[1] : '').toLowerCase().trim();
+    const text = m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    return { dataName, text };
+  });
+  const findColIdx = (dataNames, textKeywords) => headers.findIndex(
+    h => dataNames.includes(h.dataName) || textKeywords.some(k => h.text.includes(k))
+  );
+  const custColIdx = findColIdx(['custname', 'customer', 'customer_name'], ['customer', 'pelanggan']);
+  const unitColIdx = findColIdx(['unitmodel', 'unit_model', 'material'], ['unit model', 'material']);
 
   const rowMatches = html.match(/<tr[^>]*class="[^"]*main-grid-row[^"]*"[\s\S]*?<\/tr>/gi) || [];
 
@@ -42,16 +67,27 @@ export function parseWorkOrderHtml(html) {
       status = 'CLOSED';
     }
 
-    let customer = 'PT Bina Pertiwi';
+    const cells = (custColIdx >= 0 || unitColIdx >= 0)
+      ? [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map(m => m[1].replace(/&amp;/g, '&').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
+      : [];
+
+    let customer = '';
     const projectLinkMatch = row.match(/<a[^>]*target="_blank"[^>]*>([\s\S]*?)<\/a>/i);
     if (projectLinkMatch) {
-      customer = projectLinkMatch[1].replace(/&amp;/g, '&').replace(/<[^>]+>/g, '').trim();
+      customer = cleanCustomerName(projectLinkMatch[1]);
+    } else if (custColIdx >= 0 && cells[custColIdx]) {
+      customer = cleanCustomerName(cells[custColIdx]);
+    }
+
+    let unit_model = '';
+    if (unitColIdx >= 0 && cells[unitColIdx] && cells[unitColIdx] !== '-') {
+      unit_model = cells[unitColIdx].split('/')[0].trim();
     }
 
     workOrders.push({
       wo_number,
-      customer: customer || 'PT Bina Pertiwi Customer',
-      unit_model: '',
+      customer,
+      unit_model,
       serial_number: '',
       job_description: job_description || 'Pekerjaan Servis Lapangan',
       status,
@@ -88,8 +124,8 @@ export function parseWorkOrderDetailHtml(html) {
       result.unit_model = rawVal.split('/')[0].trim();
     } else if (label === 'serial number') {
       result.serial_number = rawVal;
-    } else if (label === 'customer name') {
-      result.customer = rawVal;
+    } else if (label === 'customer name' || label === 'customer' || label === 'nama customer') {
+      result.customer = cleanCustomerName(rawVal);
     }
   }
   const tcMatch = html.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})[\s\S]{0,200}?Task\s+created/i);

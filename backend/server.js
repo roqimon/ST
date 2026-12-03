@@ -493,7 +493,11 @@ app.post('/api/wo/sync', async (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(wo_number) DO UPDATE SET
         user_id = excluded.user_id,
-        customer = CASE WHEN excluded.customer != '' AND excluded.customer != '-' THEN excluded.customer ELSE work_orders.customer END,
+        customer = CASE
+          WHEN excluded.customer != '' AND excluded.customer != '-' THEN excluded.customer
+          WHEN work_orders.customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer') THEN ''
+          ELSE work_orders.customer
+        END,
         unit_model = CASE WHEN excluded.unit_model != '' THEN excluded.unit_model ELSE work_orders.unit_model END,
         serial_number = CASE WHEN excluded.serial_number != '' THEN excluded.serial_number ELSE work_orders.serial_number END,
         job_description = excluded.job_description,
@@ -507,8 +511,13 @@ app.post('/api/wo/sync', async (req, res) => {
       woCount++;
     }
 
-    // 2b. Lengkapi WO lama milik user yang unit_model-nya masih kosong via FIND=<wo_number> (dibatasi agar sync tetap cepat)
-    const missingWos = db.prepare("SELECT wo_number FROM work_orders WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime' AND (unit_model IS NULL OR LENGTH(unit_model) = 0) ORDER BY id DESC LIMIT 20").all(userId);
+    // 2b. Lengkapi WO lama milik user yang unit_model atau customer-nya masih kosong/placeholder via FIND=<wo_number> (dibatasi agar sync tetap cepat)
+    const missingWos = db.prepare(`
+      SELECT wo_number FROM work_orders
+      WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime'
+        AND (unit_model IS NULL OR LENGTH(unit_model) = 0 OR customer IS NULL OR customer = '' OR customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer'))
+      ORDER BY id DESC LIMIT 20
+    `).all(userId);
     if (missingWos.length > 0 && result.cookies) {
       const { parseWorkOrderHtml, parseWorkOrderDetailHtml } = await import('./bp-sync.js');
       for (const m of missingWos) {
