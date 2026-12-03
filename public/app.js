@@ -3258,10 +3258,66 @@ function setupEventListeners() {
   };
 
   // Split Modal
+  let splitSelectedFile = null;
+
+  const setSplitCat = (cat) => {
+    const inp = document.getElementById('split-cat');
+    if (inp) inp.value = cat;
+    document.querySelectorAll('.split-cat-chip').forEach(btn => {
+      const active = btn.dataset.cat === cat;
+      btn.style.borderColor = active ? 'var(--bp-orange)' : 'var(--line)';
+      btn.style.background = active ? 'var(--bp-orange-light)' : '#ffffff';
+      btn.style.color = active ? 'var(--bp-orange-dark)' : '#334155';
+    });
+  };
+
+  document.querySelectorAll('.split-cat-chip').forEach(btn => {
+    btn.onclick = () => setSplitCat(btn.dataset.cat);
+  });
+
+  const handleSplitFileChange = (file) => {
+    splitSelectedFile = file || null;
+    const label = document.getElementById('split-nota-label');
+    const preview = document.getElementById('split-img-preview');
+    if (!splitSelectedFile) {
+      if (label) label.textContent = 'Belum ada foto nota';
+      if (preview) { preview.src = ''; preview.style.display = 'none'; }
+      return;
+    }
+    if (label) label.textContent = splitSelectedFile.name;
+    if (preview && splitSelectedFile.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        preview.src = e.target.result;
+        preview.style.display = 'block';
+      };
+      reader.readAsDataURL(splitSelectedFile);
+    } else if (preview) {
+      preview.src = '';
+      preview.style.display = 'none';
+    }
+  };
+
+  document.getElementById('btn-split-nota-camera').onclick = () => {
+    document.getElementById('split-file-camera').click();
+  };
+  document.getElementById('btn-split-nota-gallery').onclick = () => {
+    document.getElementById('split-file-gallery').click();
+  };
+  document.getElementById('split-file-camera').onchange = (e) => {
+    handleSplitFileChange(e.target.files[0]);
+  };
+  document.getElementById('split-file-gallery').onchange = (e) => {
+    handleSplitFileChange(e.target.files[0]);
+  };
+
   document.getElementById('nav-tab-split').onclick = () => {
+    setSplitCat('Hotel');
     renderSplitDaysList();
     document.getElementById('split-total').value = '';
-    document.getElementById('split-file').value = '';
+    document.getElementById('split-file-camera').value = '';
+    document.getElementById('split-file-gallery').value = '';
+    handleSplitFileChange(null);
     openModal('modal-split');
   };
 
@@ -3305,9 +3361,8 @@ function setupEventListeners() {
     formData.append('splits_json', JSON.stringify(splits));
     formData.append('keterangan', `Split ${cat} total ${fmtRp(totalAmount)}`);
 
-    const splitFileInput = document.getElementById('split-file');
-    if (splitFileInput.files.length > 0) {
-      formData.append('receipt', splitFileInput.files[0]);
+    if (splitSelectedFile) {
+      formData.append('receipt', splitSelectedFile);
     }
 
     await fetch('/api/expenses/split', { method: 'POST', body: formData });
@@ -4449,8 +4504,9 @@ function applySelectedWoToSplitDay(dayId, woNum) {
 
 function renderSplitDaysList() {
   const container = document.getElementById('split-days-container');
-  if (!container) return;
-  container.innerHTML = '';
+  const grid = document.getElementById('split-cal-grid');
+  const monthLabel = document.getElementById('split-cal-month-label');
+  if (!container || !grid || !monthLabel) return;
 
   const totalInput = document.getElementById('split-total');
   const updateSplitCalc = () => {
@@ -4466,111 +4522,194 @@ function renderSplitDaysList() {
     }
   };
 
-  currentDays.forEach(day => {
-    const d = new Date(day.date);
-    const dayName = dayNamesShort[d.getDay()];
-    const dateNum = d.getDate();
-    const monthName = monthNamesShort[d.getMonth()];
-    const defaultWo = day.wo_number || '';
+  // Map tanggal ISO -> day object
+  const dayByIso = new Map();
+  currentDays.forEach(d => dayByIso.set(d.date, d));
 
-    const card = document.createElement('div');
-    card.className = 'split-day-card selected';
-    card.style.cssText = `
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding: 10px 12px;
-      border-radius: 14px;
-      border: 1.5px solid var(--bp-orange-border);
-      background: var(--bp-orange-light);
-      transition: all 0.15s ease;
-      user-select: none;
-    `;
+  // Default: kosong (standar semua), pilih manual Start -> End
+  const selectedIsos = new Set();
+  let rangeStart = null;
+  let rangeEnd = null;
 
-    card.innerHTML = `
-      <div style="display: flex; align-items: center; justify-content: space-between;">
-        <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; flex: 1;">
-          <input type="checkbox" class="split-day-box" data-day-id="${day.id}" data-date="${day.date}" checked 
-                 style="width: 18px; height: 18px; accent-color: var(--bp-orange); cursor: pointer;" />
-          <div>
-            <div style="font-size: 13px; font-weight: 850; color: #1e293b;">
-              ${dayName}, ${dateNum} ${monthName}
-            </div>
-            <div style="font-size: 10.5px; color: var(--muted); margin-top: 1px;">
-              Beban Hari Ini
-            </div>
-          </div>
-        </label>
-        <span class="split-check-badge" style="font-size: 11px; font-weight: 800; color: var(--bp-orange-dark); background: #fed7aa; padding: 2px 7px; border-radius: 6px;">
-          Terpilih
-        </span>
-      </div>
+  // Bulan awal kalender mengikuti tanggal pertama ST
+  const firstDate = currentDays.length > 0 ? new Date(currentDays[0].date) : new Date();
+  let splitCalYear = firstDate.getFullYear();
+  let splitCalMonth = firstDate.getMonth();
 
-      <!-- Quick WO Picker Button per Hari -->
-      <div style="display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: #ffffff; border-radius: 10px; border: 1px solid var(--line); margin-top: 2px;">
-        <div style="display: flex; align-items: center; gap: 6px; font-size: 11.5px; min-width: 0;">
-          <span style="color: var(--muted); font-weight: 700;">WO:</span>
-          <span data-split-wo-label-for="${day.id}" style="font-size: 12px; font-weight: 800; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+  const renderWoCards = () => {
+    // Simpan WO yang sudah diubah user sebelum re-render
+    const savedWo = new Map();
+    container.querySelectorAll('input.split-day-wo-input').forEach(inp => {
+      savedWo.set(String(inp.dataset.dayId), inp.value);
+    });
+
+    container.innerHTML = '';
+    currentDays.forEach(day => {
+      const isSelected = selectedIsos.has(day.date);
+      const d = new Date(day.date);
+      const dayName = dayNamesShort[d.getDay()];
+      const dateNum = d.getDate();
+      const monthName = monthNamesShort[d.getMonth()];
+      const defaultWo = savedWo.has(String(day.id)) ? savedWo.get(String(day.id)) : (day.wo_number || '');
+
+      const card = document.createElement('div');
+      card.className = 'split-day-card';
+      card.style.cssText = `
+        display: ${isSelected ? 'flex' : 'none'};
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        background: #ffffff;
+      `;
+
+      card.innerHTML = `
+        <input type="checkbox" class="split-day-box" data-day-id="${day.id}" data-date="${day.date}" ${isSelected ? 'checked' : ''} style="display:none;" />
+        <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+          <span style="font-size:12px; font-weight:850; color:#1e293b; white-space:nowrap;">${dayName}, ${dateNum} ${monthName}</span>
+          <span style="color:var(--muted); font-size:11px;">•</span>
+          <span data-split-wo-label-for="${day.id}" style="font-size:11.5px; font-weight:800; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
             ${defaultWo ? `<span style="color:var(--bp-orange-dark);">${defaultWo}</span>` : '<span style="color:var(--muted); font-style:italic;">Tanpa WO</span>'}
           </span>
         </div>
-        <button type="button" class="btn-change-split-wo" data-day-id="${day.id}" 
-                style="border: 0; background: #eff6ff; color: #2563eb; font-weight: 800; font-size: 11px; padding: 3px 8px; border-radius: 6px; cursor: pointer;">
+        <button type="button" class="btn-change-split-wo" data-day-id="${day.id}"
+                style="border:0; background:#eff6ff; color:#2563eb; font-weight:800; font-size:11px; padding:4px 8px; border-radius:8px; cursor:pointer; flex-shrink:0;">
           Ganti WO ▾
         </button>
         <input type="hidden" class="split-day-wo-input" data-day-id="${day.id}" data-split-wo-for="${day.id}" value="${defaultWo}" />
-      </div>
-    `;
+      `;
 
-    const cb = card.querySelector('.split-day-box');
-    const badge = card.querySelector('.split-check-badge');
-    const btnChangeWo = card.querySelector('.btn-change-split-wo');
+      card.querySelector('.btn-change-split-wo').onclick = (e) => {
+        e.stopPropagation();
+        openWoPickerFor(`split-day-${day.id}`, 'modal-split');
+      };
 
-    btnChangeWo.onclick = (e) => {
-      e.stopPropagation();
-      openWoPickerFor(`split-day-${day.id}`, 'modal-split');
-    };
+      container.appendChild(card);
+    });
+    updateSplitCalc();
+  };
 
-    const toggleCardState = () => {
-      if (cb.checked) {
-        card.style.border = '1.5px solid var(--bp-orange-border)';
-        card.style.background = 'var(--bp-orange-light)';
-        badge.textContent = 'Terpilih';
-        badge.style.color = 'var(--bp-orange-dark)';
-        badge.style.background = '#fed7aa';
+  const renderSplitCalendar = () => {
+    const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    monthLabel.textContent = `${monthNames[splitCalMonth]} ${splitCalYear}`;
+
+    const firstDay = new Date(splitCalYear, splitCalMonth, 1).getDay();
+    const daysInMonth = new Date(splitCalYear, splitCalMonth + 1, 0).getDate();
+    grid.innerHTML = '';
+
+    for (let i = 0; i < firstDay; i++) {
+      grid.appendChild(document.createElement('div'));
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const mm = String(splitCalMonth + 1).padStart(2, '0');
+      const dd = String(d).padStart(2, '0');
+      const iso = `${splitCalYear}-${mm}-${dd}`;
+      const dayObj = dayByIso.get(iso);
+      const isSelected = selectedIsos.has(iso);
+      const isEndpoint = iso === rangeStart || iso === rangeEnd;
+
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.textContent = d;
+
+      let style = 'padding:12px 0; border-radius:10px; border:1px solid transparent; font-size:14px; font-weight:700; cursor:pointer; transition:all 0.15s;';
+      if (!dayObj) {
+        style += 'background:transparent; color:var(--muted); opacity:0.3; cursor:not-allowed;';
+        cell.disabled = true;
+      } else if (isEndpoint) {
+        style += 'background:#ea580c; color:#fff; border-color:#ea580c; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
+      } else if (isSelected) {
+        style += 'background:rgba(234,88,12,0.16); color:#ea580c; border-color:rgba(234,88,12,0.25);';
       } else {
-        card.style.border = '1px solid var(--line)';
-        card.style.background = '#ffffff';
-        badge.textContent = 'Lewati';
-        badge.style.color = '#94a3b8';
-        badge.style.background = '#f1f5f9';
+        style += 'background:#f8fafc; color:#334155; border-color:var(--line);';
       }
-      updateSplitCalc();
-    };
+      cell.style.cssText = style;
 
-    cb.addEventListener('change', toggleCardState);
-    container.appendChild(card);
-  });
+      if (!cell.disabled) {
+        cell.onclick = () => {
+          if (!rangeStart || (rangeStart && rangeEnd)) {
+            rangeStart = iso;
+            rangeEnd = null;
+            selectedIsos.clear();
+            selectedIsos.add(iso);
+          } else {
+            rangeEnd = iso;
+            const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
+            const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
+            selectedIsos.clear();
+            currentDays.forEach(item => {
+              if (item.date >= minIso && item.date <= maxIso) {
+                selectedIsos.add(item.date);
+              }
+            });
+          }
+          renderSplitCalendar();
+          renderWoCards();
+        };
+      }
+      grid.appendChild(cell);
+    }
+  };
+
+  const prevBtn = document.getElementById('split-cal-prev');
+  const nextBtn = document.getElementById('split-cal-next');
+  if (prevBtn) {
+    prevBtn.onclick = () => {
+      splitCalMonth--;
+      if (splitCalMonth < 0) { splitCalMonth = 11; splitCalYear--; }
+      renderSplitCalendar();
+    };
+  }
+  if (nextBtn) {
+    nextBtn.onclick = () => {
+      splitCalMonth++;
+      if (splitCalMonth > 11) { splitCalMonth = 0; splitCalYear++; }
+      renderSplitCalendar();
+    };
+  }
+
+  const calContainer = document.getElementById('split-calendar-container');
+  if (calContainer && !calContainer.dataset.swipeBound) {
+    calContainer.dataset.swipeBound = '1';
+    let touchStartX = 0;
+    calContainer.addEventListener('touchstart', (e) => {
+      touchStartX = e.changedTouches[0].clientX;
+    }, { passive: true });
+    calContainer.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(dx) < 40) return;
+      if (dx < 0) {
+        splitCalMonth++;
+        if (splitCalMonth > 11) { splitCalMonth = 0; splitCalYear++; }
+      } else {
+        splitCalMonth--;
+        if (splitCalMonth < 0) { splitCalMonth = 11; splitCalYear--; }
+      }
+      renderSplitCalendar();
+    }, { passive: true });
+  }
 
   if (totalInput) {
     totalInput.oninput = updateSplitCalc;
   }
-  updateSplitCalc();
 
-  // Tombol Select All / Unselect All
   document.getElementById('btn-split-select-all').onclick = () => {
-    document.querySelectorAll('.split-day-box').forEach(cb => {
-      cb.checked = true;
-      cb.dispatchEvent(new Event('change'));
-    });
+    currentDays.forEach(d => selectedIsos.add(d.date));
+    renderSplitCalendar();
+    renderWoCards();
   };
 
   document.getElementById('btn-split-unselect-all').onclick = () => {
-    document.querySelectorAll('.split-day-box').forEach(cb => {
-      cb.checked = false;
-      cb.dispatchEvent(new Event('change'));
-    });
+    selectedIsos.clear();
+    renderSplitCalendar();
+    renderWoCards();
   };
+
+  renderSplitCalendar();
+  renderWoCards();
 }
 
 // ==========================================
@@ -4610,14 +4749,48 @@ function closeTopModal() {
   return false;
 }
 
+// Toast singkat untuk pelindung 2x Back di halaman utama
+let lastBackPressTime = 0;
+function showBackExitToast() {
+  let toast = document.getElementById('back-exit-toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'back-exit-toast';
+    toast.style.cssText = 'position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:rgba(15,23,42,0.9); color:#fff; padding:10px 18px; border-radius:999px; font-size:12.5px; font-weight:700; z-index:99999; pointer-events:none; box-shadow:0 4px 16px rgba(0,0,0,0.2); transition:opacity 0.2s;';
+    toast.textContent = 'Geser/tekan sekali lagi untuk keluar';
+    document.body.appendChild(toast);
+  }
+  toast.style.opacity = '1';
+  clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => {
+    toast.style.opacity = '0';
+  }, 2000);
+}
+
+// Inisialisasi history guard agar edge-swipe pertama tidak langsung menutup aplikasi
+if (!window.history.state || !window.history.state.rootGuard) {
+  window.history.replaceState({ rootGuard: true }, '');
+  window.history.pushState({ appReady: true }, '');
+}
+
 // Global Popstate Handler: Back button / Edge-swipe gesture di Android & iOS
-window.addEventListener('popstate', (e) => {
+window.addEventListener('popstate', () => {
   if (openModalStack.length > 0) {
     // Tutup modal paling atas yang sedang terbuka
     const topId = openModalStack.pop();
     const el = document.getElementById(topId);
     if (el) el.classList.remove('open');
+    return;
   }
+
+  const now = Date.now();
+  if (now - lastBackPressTime < 2000) {
+    // Biarkan keluar jika ditekan/digeser 2x dalam 2 detik
+    return;
+  }
+  lastBackPressTime = now;
+  window.history.pushState({ appReady: true }, '');
+  showBackExitToast();
 });
 
 // Setup Touch Swipe Dismissal untuk SEMUA Modal Sheet (Swipe Horizontal Kiri/Kanan & Swipe Vertikal ke Bawah)

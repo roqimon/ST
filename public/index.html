@@ -605,52 +605,91 @@
 
 <!-- ==================== MODAL 5: SMART SPLIT NOTA ==================== -->
 <div class="modal-overlay" id="modal-split">
-  <div class="modal-sheet">
+  <div class="modal-sheet" style="max-height: 90vh; display: flex; flex-direction: column;">
     <div class="modal-handle"></div>
-    <h3 style="font-size: 16px; margin-bottom: 4px;">✂️ Split Nota</h3>
-    <p style="font-size: 12px; color: var(--muted); margin-bottom: 12px;">
-      Bagi 1 nota gelondongan otomatis ke beberapa tanggal &amp; WO.
-    </p>
+    <h3 style="font-size: 16px; font-weight: 850; margin-bottom: 12px;">✂️ Split Nota</h3>
 
-    <div class="form-group">
-      <label class="form-label">Kategori (Sesuai Kolom Form BP)</label>
-      <select id="split-cat" class="form-control">
-        <option value="Hotel">Hotel (Penginapan / Laundry)</option>
-        <option value="Taxi">Taxi (Grab / Sewa Transport / TOL / Parkir)</option>
-        <option value="Fuel">Fuel (BBM / Solar / Bensin)</option>
-        <option value="Ticket">Ticket (Pesawat / Kapal)</option>
-        <option value="Airport Tax">Airport Tax (Wrapping / Airport Tax)</option>
-      </select>
-    </div>
+    <div style="overflow-y: auto; flex: 1; padding-right: 2px; display: flex; flex-direction: column; gap: 12px;">
+      <div class="form-group" style="margin: 0;">
+        <label class="form-label">Kategori (Form BP)</label>
+        <div id="split-cat-chips-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;">
+          <button type="button" class="split-cat-chip" data-cat="Hotel" style="padding: 8px 4px; border-radius: 12px; border: 1.5px solid var(--bp-orange); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-size: 11px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;">
+            <span style="font-size: 15px;">🏨</span><span>Hotel</span>
+          </button>
+          <button type="button" class="split-cat-chip" data-cat="Taxi" style="padding: 8px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: #ffffff; color: #334155; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;">
+            <span style="font-size: 15px;">🚕</span><span>Taxi</span>
+          </button>
+          <button type="button" class="split-cat-chip" data-cat="Fuel" style="padding: 8px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: #ffffff; color: #334155; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;">
+            <span style="font-size: 15px;">⛽</span><span>Fuel</span>
+          </button>
+          <button type="button" class="split-cat-chip" data-cat="Ticket" style="padding: 8px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: #ffffff; color: #334155; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;">
+            <span style="font-size: 15px;">🎫</span><span>Ticket</span>
+          </button>
+          <button type="button" class="split-cat-chip" data-cat="Airport Tax" style="padding: 8px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: #ffffff; color: #334155; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;">
+            <span style="font-size: 15px;">📦</span><span>Airport Tax</span>
+          </button>
+        </div>
+        <input type="hidden" id="split-cat" value="Hotel" />
+      </div>
 
-    <div class="form-group">
-      <label class="form-label">Total Nota Asli (Rp)</label>
-      <input type="number" id="split-total" class="form-control" placeholder="0" />
-    </div>
+      <div class="form-group" style="margin: 0;">
+        <label class="form-label">Total Nota Asli (Rp)</label>
+        <input type="number" id="split-total" class="form-control" placeholder="0" />
+      </div>
 
-    <div class="form-group">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 6px;">
-        <label class="form-label" style="margin:0;">Pilih Tanggal Pembagian</label>
-        <div style="display:flex; gap:6px;">
-          <button type="button" id="btn-split-select-all" style="border:0; background:#eff6ff; color:#2563eb; font-size:11px; font-weight:800; padding:3px 8px; border-radius:8px; cursor:pointer;">Semua</button>
-          <button type="button" id="btn-split-unselect-all" style="border:0; background:#f1f5f9; color:#64748b; font-size:11px; font-weight:800; padding:3px 8px; border-radius:8px; cursor:pointer;">Batal</button>
+      <div class="form-group" style="margin: 0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 6px;">
+          <label class="form-label" style="margin:0;">Pilih Tanggal Pembagian</label>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btn-split-select-all" style="border:0; background:#eff6ff; color:#2563eb; font-size:11px; font-weight:800; padding:3px 8px; border-radius:8px; cursor:pointer;">Semua</button>
+            <button type="button" id="btn-split-unselect-all" style="border:0; background:#f1f5f9; color:#64748b; font-size:11px; font-weight:800; padding:3px 8px; border-radius:8px; cursor:pointer;">Batal</button>
+          </div>
+        </div>
+        <div id="split-calendar-container" style="border:1px solid var(--line); border-radius:16px; padding:12px; background:#ffffff; user-select:none; touch-action:pan-y; box-shadow:0 2px 8px rgba(15,23,42,0.03);">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+            <button type="button" id="split-cal-prev" style="flex:0 0 32px; width:32px; min-width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid var(--line); background:#fff; color:var(--ink); font-size:15px; font-weight:700; line-height:1; cursor:pointer;">&lsaquo;</button>
+            <div id="split-cal-month-label" style="flex:1; text-align:center; font-size:14px; font-weight:850; color:var(--ink);"></div>
+            <button type="button" id="split-cal-next" style="flex:0 0 32px; width:32px; min-width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid var(--line); background:#fff; color:var(--ink); font-size:15px; font-weight:700; line-height:1; cursor:pointer;">&rsaquo;</button>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(7,1fr); text-align:center; font-size:11px; font-weight:750; color:var(--muted); margin-bottom:6px;">
+            <span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>
+          </div>
+          <div id="split-cal-grid" style="display:grid; grid-template-columns:repeat(7,1fr); gap:5px; align-content:start;"></div>
+        </div>
+
+        <!-- Live Calculation Box -->
+        <div id="split-calc-preview" style="margin-top: 8px; padding: 10px 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; font-size: 12px; display: flex; justify-content: space-between; align-items: center;">
+          <span style="color:#166534; font-weight:700;" id="split-summary-days">0 hari dipilih</span>
+          <span style="color:#15803d; font-weight:850; font-size: 13px;" id="split-summary-perday">Rp 0 / hari</span>
+        </div>
+
+        <!-- WO per Tanggal Terpilih -->
+        <div id="split-days-container" style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;"></div>
+      </div>
+
+      <!-- Foto / Bukti Nota dengan 2 Opsi (Kamera & Galeri) -->
+      <div class="form-group" style="margin: 0;">
+        <label class="form-label">📷 Foto Nota</label>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <button type="button" id="btn-split-nota-camera" style="height: 42px; border-radius: 12px; border: 1.5px solid var(--bp-orange-border); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
+            <span style="font-size: 15px;">📷</span>
+            <span>Foto Kamera</span>
+          </button>
+          <button type="button" id="btn-split-nota-gallery" style="height: 42px; border-radius: 12px; border: 1.5px solid var(--line); background: #ffffff; color: #334155; font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
+            <span style="font-size: 15px;">🖼️</span>
+            <span>Dari Galeri</span>
+          </button>
+        </div>
+        <input type="file" id="split-file-camera" accept="image/*" capture="environment" style="display:none;" />
+        <input type="file" id="split-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+        <div id="split-nota-box" style="margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: #f8fafc; border: 1px dashed var(--line); display: flex; align-items: center; justify-content: space-between;">
+          <div id="split-nota-label" style="font-size: 11.5px; font-weight: 700; color: #475569;">Belum ada foto nota</div>
+          <img id="split-img-preview" src="" style="display:none; max-height: 44px; width: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line);" />
         </div>
       </div>
-      <div id="split-days-container" style="max-height: 200px; overflow-y: auto; background: #ffffff; border: 1px solid var(--line); padding: 8px; border-radius: 14px; display: flex; flex-direction: column; gap: 6px;">
-      </div>
-      <!-- Live Calculation Box -->
-      <div id="split-calc-preview" style="margin-top: 8px; padding: 10px 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; font-size: 12px; display: flex; justify-content: space-between; align-items: center;">
-        <span style="color:#166534; font-weight:700;" id="split-summary-days">0 hari dipilih</span>
-        <span style="color:#15803d; font-weight:850; font-size: 13px;" id="split-summary-perday">Rp 0 / hari</span>
-      </div>
     </div>
 
-    <div class="form-group">
-      <label class="form-label">Foto Nota</label>
-      <input type="file" id="split-file" accept="image/*" class="form-control" />
-    </div>
-
-    <div class="btn-row">
+    <div class="btn-row" style="margin-top: 12px;">
       <button class="btn-secondary" id="btn-cancel-split">Batal</button>
       <button class="btn-primary" id="btn-save-split">Bagi Rata &amp; Simpan</button>
     </div>
@@ -999,6 +1038,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261203_1649"></script>
+<script src="app.js?v=20261203_1658"></script>
 </body>
 </html>
