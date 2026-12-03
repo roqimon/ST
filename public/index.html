@@ -238,36 +238,36 @@
 
 <!-- ==================== MODAL 7: MODERN WO PICKER ==================== -->
 <div class="modal-overlay" id="modal-extend-st">
-  <div class="modal-card" style="max-width:400px;">
+  <div class="modal-card" style="width:96vw; max-width:960px; height:92vh; max-height:92vh; display:flex; flex-direction:column;">
     <div class="modal-header">
-      <h3 style="margin:0; font-size:16px;">Extend Tanggal ST</h3>
+      <h3 style="margin:0; font-size:18px;">Extend Tanggal ST</h3>
       <button type="button" class="modal-close" onclick="closeModal('modal-extend-st')">&times;</button>
     </div>
-    <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; background:rgba(15,23,42,0.03); padding:10px; border-radius:10px; border:1px solid var(--border);">
+    <div class="modal-body" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:16px;">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; background:rgba(15,23,42,0.03); padding:14px 16px; border-radius:12px; border:1px solid var(--border);">
         <div>
-          <div style="font-size:11px; color:var(--muted);">Mulai (Fix)</div>
-          <div id="extend-start-display" style="font-size:13px; font-weight:700;">-</div>
+          <div style="font-size:12px; color:var(--muted);">Mulai (Fix)</div>
+          <div id="extend-start-display" style="font-size:16px; font-weight:700;">-</div>
         </div>
         <div>
-          <div style="font-size:11px; color:var(--muted);">Selesai (Pilih)</div>
-          <div id="extend-end-display" style="font-size:13px; font-weight:700; color:#ea580c;">-</div>
+          <div style="font-size:12px; color:var(--muted);">Selesai (Pilih)</div>
+          <div id="extend-end-display" style="font-size:16px; font-weight:700; color:#ea580c;">-</div>
         </div>
       </div>
-      <div id="extend-calendar-container" style="border:1px solid var(--border); border-radius:12px; padding:12px; background:var(--card);">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-          <button type="button" id="extend-cal-prev" class="btn-secondary" style="padding:4px 10px; font-size:13px;">&lsaquo;</button>
-          <div id="extend-cal-month-label" style="font-size:14px; font-weight:700;"></div>
-          <button type="button" id="extend-cal-next" class="btn-secondary" style="padding:4px 10px; font-size:13px;">&rsaquo;</button>
+      <div id="extend-calendar-container" style="flex:1; display:flex; flex-direction:column; border:1px solid var(--border); border-radius:14px; padding:18px; background:var(--card);">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+          <button type="button" id="extend-cal-prev" class="btn-secondary" style="padding:8px 16px; font-size:16px;">&lsaquo;</button>
+          <div id="extend-cal-month-label" style="font-size:18px; font-weight:700;"></div>
+          <button type="button" id="extend-cal-next" class="btn-secondary" style="padding:8px 16px; font-size:16px;">&rsaquo;</button>
         </div>
-        <div style="display:grid; grid-template-columns:repeat(7,1fr); text-align:center; font-size:11px; font-weight:600; color:var(--muted); margin-bottom:6px;">
+        <div style="display:grid; grid-template-columns:repeat(7,1fr); text-align:center; font-size:13px; font-weight:700; color:var(--muted); margin-bottom:10px;">
           <span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>
         </div>
-        <div id="extend-cal-grid" style="display:grid; grid-template-columns:repeat(7,1fr); gap:4px;"></div>
+        <div id="extend-cal-grid" style="flex:1; display:grid; grid-template-columns:repeat(7,1fr); gap:8px; align-content:start;"></div>
       </div>
-      <div id="extend-st-error" style="display:none; font-size:12px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,0.1); color:#dc2626;"></div>
+      <div id="extend-st-error" style="display:none; font-size:13px; padding:10px 12px; border-radius:8px; background:rgba(239,68,68,0.1); color:#dc2626;"></div>
     </div>
-    <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+    <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:10px; margin-top:12px;">
       <button type="button" class="btn-secondary" onclick="closeModal('modal-extend-st')">Batal</button>
       <button type="button" id="btn-save-extend-st" class="btn-primary">Simpan Extend</button>
     </div>
