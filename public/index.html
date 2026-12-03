@@ -222,8 +222,8 @@
       <span>Rincian ST</span>
     </button>
     <button class="nav-btn" id="nav-tab-split">
-      <span class="nav-ico">✂️</span>
-      <span>Split Nota</span>
+      <span class="nav-ico">⚡</span>
+      <span>Bulk Input</span>
     </button>
     <button class="nav-btn" id="nav-tab-review">
       <span class="nav-ico">📋</span>
@@ -603,11 +603,22 @@
   </div>
 </div>
 
-<!-- ==================== MODAL 5: SMART SPLIT NOTA ==================== -->
+<!-- ==================== MODAL 5: SMART SPLIT NOTA & BULK INPUT ==================== -->
 <div class="modal-overlay" id="modal-split">
   <div class="modal-sheet" style="max-height: 90vh; display: flex; flex-direction: column;">
     <div class="modal-handle"></div>
-    <h3 style="font-size: 16px; font-weight: 850; margin-bottom: 12px;">✂️ Split Nota</h3>
+    <h3 style="font-size: 16px; font-weight: 850; margin-bottom: 10px;">⚡ Bulk Input / Split Nota</h3>
+
+    <!-- Modern Segmented Mode Switcher -->
+    <div id="split-mode-switcher" style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #f1f5f9; padding: 4px; border-radius: 12px; margin-bottom: 12px;">
+      <button type="button" class="split-mode-btn" data-mode="bulk" style="padding: 8px 6px; border-radius: 9px; border: 0; background: #ffffff; color: var(--bp-orange-dark); font-size: 12px; font-weight: 850; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.08); transition: all 0.15s;">
+        ⚡ Sama Per Hari
+      </button>
+      <button type="button" class="split-mode-btn" data-mode="split" style="padding: 8px 6px; border-radius: 9px; border: 0; background: transparent; color: #64748b; font-size: 12px; font-weight: 800; cursor: pointer; transition: all 0.15s;">
+        ✂️ Bagi Rata
+      </button>
+    </div>
+    <input type="hidden" id="split-mode" value="bulk" />
 
     <div style="overflow-y: auto; flex: 1; padding-right: 2px; display: flex; flex-direction: column; gap: 12px;">
       <div class="form-group" style="margin: 0;">
@@ -628,12 +639,15 @@
           <button type="button" class="split-cat-chip" data-cat="Airport Tax" style="padding: 8px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: #ffffff; color: #334155; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;">
             <span style="font-size: 15px;">📦</span><span>Airport Tax</span>
           </button>
+          <button type="button" class="split-cat-chip" data-cat="Upah Perjalanan Dinas" style="padding: 8px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: #ffffff; color: #334155; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;">
+            <span style="font-size: 15px;">💼</span><span>UPD</span>
+          </button>
         </div>
         <input type="hidden" id="split-cat" value="Hotel" />
       </div>
 
       <div class="form-group" style="margin: 0;">
-        <label class="form-label">Total Nota Asli (Rp)</label>
+        <label class="form-label" id="split-amount-label">Total Nota Asli (Rp)</label>
         <input type="number" id="split-total" class="form-control" placeholder="0" />
       </div>
 
@@ -668,7 +682,7 @@
       </div>
 
       <!-- Foto / Bukti Nota dengan 2 Opsi (Kamera & Galeri) -->
-      <div class="form-group" style="margin: 0;">
+      <div class="form-group" id="split-nota-section" style="margin: 0;">
         <label class="form-label">📷 Foto Nota</label>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
           <button type="button" id="btn-split-nota-camera" style="height: 42px; border-radius: 12px; border: 1.5px solid var(--bp-orange-border); background: var(--bp-orange-light); color: var(--bp-orange-dark); font-weight: 800; font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;">
@@ -1038,6 +1052,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261203_1658"></script>
+<script src="app.js?v=20261203_1720"></script>
 </body>
 </html>

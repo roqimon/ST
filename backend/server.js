@@ -719,9 +719,10 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
     `);
 
     for (const item of splits) {
+      const itemStId = (item.st_id === null || item.is_non_st) ? null : parsedStId;
       stmt.run(
-        parsedStId,
-        item.daily_plan_id || null,
+        itemStId,
+        itemStId ? (item.daily_plan_id || null) : null,
         item.date,
         category,
         parseInt(item.amount) || 0,
@@ -771,25 +772,14 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
       const exp = getExp.get(expId);
       if (!exp) continue;
 
-      let planId = planMap.get(exp.date);
+      const planId = planMap.get(exp.date);
       if (!planId) {
-        const overlap = checkDateOverlap(st.user_id, exp.date, exp.date, st_id);
-        if (overlap) {
-          return res.status(409).json({
-            error: `Tanggal pengeluaran ${formatDateDMY(exp.date)} sudah terpakai di ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}).`,
-            overlap,
-          });
-        }
-        // Jika tanggal pengeluaran belum ada di daily_plan ST ini (misal di luar range awal), auto buat hari baru
-        insertDailyPlan.run(st_id, exp.date);
-        const newPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(st_id, exp.date);
-        if (newPlan) {
-          planId = newPlan.id;
-          planMap.set(exp.date, planId);
-        }
+        return res.status(400).json({
+          error: `Tanggal pengeluaran ${formatDateDMY(exp.date)} di luar periode ST ${st.st_number} (${formatDateDMY(st.start_date)} s/d ${formatDateDMY(st.end_date)}). Silakan Extend Tanggal ST terlebih dahulu.`,
+        });
       }
 
-      updateExp.run(st_id, planId || null, expId);
+      updateExp.run(st_id, planId, expId);
       updatedCount++;
     }
 

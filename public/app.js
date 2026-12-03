@@ -3257,8 +3257,30 @@ function setupEventListeners() {
     }
   };
 
-  // Split Modal
+  // Split & Bulk Input Modal
   let splitSelectedFile = null;
+
+  const setSplitMode = (mode) => {
+    const inp = document.getElementById('split-mode');
+    if (inp) inp.value = mode;
+    document.querySelectorAll('.split-mode-btn').forEach(btn => {
+      const active = btn.dataset.mode === mode;
+      btn.style.background = active ? '#ffffff' : 'transparent';
+      btn.style.color = active ? 'var(--bp-orange-dark)' : '#64748b';
+      btn.style.fontWeight = active ? '850' : '800';
+      btn.style.boxShadow = active ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+    });
+    const amtLabel = document.getElementById('split-amount-label');
+    if (amtLabel) amtLabel.textContent = mode === 'bulk' ? 'Nominal Per Hari (Rp)' : 'Total Nota Asli (Rp)';
+    const saveBtn = document.getElementById('btn-save-split');
+    if (saveBtn) saveBtn.textContent = mode === 'bulk' ? 'Simpan Semua' : 'Bagi Rata & Simpan';
+    const totalInp = document.getElementById('split-total');
+    if (totalInp) totalInp.dispatchEvent(new Event('input'));
+  };
+
+  document.querySelectorAll('.split-mode-btn').forEach(btn => {
+    btn.onclick = () => setSplitMode(btn.dataset.mode);
+  });
 
   const setSplitCat = (cat) => {
     const inp = document.getElementById('split-cat');
@@ -3269,6 +3291,10 @@ function setupEventListeners() {
       btn.style.background = active ? 'var(--bp-orange-light)' : '#ffffff';
       btn.style.color = active ? 'var(--bp-orange-dark)' : '#334155';
     });
+    const notaSection = document.getElementById('split-nota-section');
+    if (notaSection) {
+      notaSection.style.display = cat === 'Upah Perjalanan Dinas' ? 'none' : '';
+    }
   };
 
   document.querySelectorAll('.split-cat-chip').forEach(btn => {
@@ -3312,6 +3338,7 @@ function setupEventListeners() {
   };
 
   document.getElementById('nav-tab-split').onclick = () => {
+    setSplitMode('bulk');
     setSplitCat('Hotel');
     renderSplitDaysList();
     document.getElementById('split-total').value = '';
@@ -3324,12 +3351,13 @@ function setupEventListeners() {
   document.getElementById('btn-cancel-split').onclick = () => closeModal('modal-split');
 
   document.getElementById('btn-save-split').onclick = async () => {
+    const mode = document.getElementById('split-mode')?.value || 'split';
     const cat = document.getElementById('split-cat').value;
     const totalAmount = parseInt(document.getElementById('split-total').value) || 0;
     const checkedBoxes = document.querySelectorAll('.split-day-box:checked');
 
     if (totalAmount <= 0) {
-      alert('Masukkan nominal total kuitansi asli');
+      alert(mode === 'bulk' ? 'Masukkan nominal per hari' : 'Masukkan nominal total kuitansi asli');
       return;
     }
     if (checkedBoxes.length === 0) {
@@ -3337,21 +3365,27 @@ function setupEventListeners() {
       return;
     }
 
-    const perDay = Math.round(totalAmount / checkedBoxes.length);
+    const perDay = mode === 'bulk' ? totalAmount : Math.round(totalAmount / checkedBoxes.length);
     const splits = [];
 
     checkedBoxes.forEach(cb => {
-      const dayId = parseInt(cb.dataset.dayId);
-      const day = currentDays.find(d => d.id === dayId);
-      const customWoInp = document.querySelector(`input[data-split-wo-for="${dayId}"]`);
+      const isNonSt = cb.dataset.nonSt === '1';
+      const rawDayId = cb.dataset.dayId;
+      const dayId = isNonSt ? null : parseInt(rawDayId);
+      const day = isNonSt ? null : currentDays.find(d => d.id === dayId);
+      const customWoInp = document.querySelector(`input[data-split-wo-for="${rawDayId}"]`);
       const assignedWo = customWoInp ? customWoInp.value.trim() : (day ? (day.wo_number || '') : '');
 
       splits.push({
+        st_id: isNonSt ? null : currentSt.id,
+        is_non_st: isNonSt,
         daily_plan_id: day ? day.id : null,
         date: cb.dataset.date,
         amount: perDay,
         wo_number: assignedWo,
-        keterangan: `Split ${cat} (${checkedBoxes.length} hari)`
+        keterangan: mode === 'bulk'
+          ? `Bulk ${cat} (${checkedBoxes.length} hari)`
+          : `Split ${cat} (${checkedBoxes.length} hari)`
       });
     });
 
@@ -3359,9 +3393,11 @@ function setupEventListeners() {
     formData.append('st_id', currentSt.id);
     formData.append('category', cat);
     formData.append('splits_json', JSON.stringify(splits));
-    formData.append('keterangan', `Split ${cat} total ${fmtRp(totalAmount)}`);
+    formData.append('keterangan', mode === 'bulk'
+      ? `Bulk ${cat} ${fmtRp(totalAmount)} x ${checkedBoxes.length} hari`
+      : `Split ${cat} total ${fmtRp(totalAmount)}`);
 
-    if (splitSelectedFile) {
+    if (splitSelectedFile && cat !== 'Upah Perjalanan Dinas') {
       formData.append('receipt', splitSelectedFile);
     }
 
@@ -4515,10 +4551,29 @@ function renderSplitDaysList() {
     const daysCountEl = document.getElementById('split-summary-days');
     const perDayEl = document.getElementById('split-summary-perday');
 
-    if (daysCountEl) daysCountEl.textContent = `${checkedBoxes.length} hari dipilih`;
+    if (daysCountEl) {
+      let stCount = 0;
+      let nonStCount = 0;
+      checkedBoxes.forEach(cb => {
+        if (cb.dataset.nonSt === '1') nonStCount++;
+        else stCount++;
+      });
+      if (nonStCount > 0 && stCount > 0) {
+        daysCountEl.textContent = `${stCount} ST • ${nonStCount} Non-ST`;
+      } else if (nonStCount > 0) {
+        daysCountEl.textContent = `${nonStCount} hari Non-ST`;
+      } else {
+        daysCountEl.textContent = `${stCount} hari dipilih`;
+      }
+    }
     if (perDayEl) {
-      const perDay = checkedBoxes.length > 0 ? Math.round(totalAmount / checkedBoxes.length) : 0;
-      perDayEl.textContent = `${fmtRp(perDay)} / hari`;
+      const mode = document.getElementById('split-mode')?.value || 'split';
+      if (mode === 'bulk') {
+        perDayEl.textContent = `Total: ${fmtRp(totalAmount * checkedBoxes.length)}`;
+      } else {
+        const perDay = checkedBoxes.length > 0 ? Math.round(totalAmount / checkedBoxes.length) : 0;
+        perDayEl.textContent = `${fmtRp(perDay)} / hari`;
+      }
     }
   };
 
@@ -4544,46 +4599,50 @@ function renderSplitDaysList() {
     });
 
     container.innerHTML = '';
-    currentDays.forEach(day => {
-      const isSelected = selectedIsos.has(day.date);
-      const d = new Date(day.date);
+    const sortedIsos = Array.from(selectedIsos).sort();
+    sortedIsos.forEach(iso => {
+      const day = dayByIso.get(iso);
+      const isNonSt = !day;
+      const dayId = isNonSt ? `nonst-${iso}` : day.id;
+      const d = new Date(iso);
       const dayName = dayNamesShort[d.getDay()];
       const dateNum = d.getDate();
       const monthName = monthNamesShort[d.getMonth()];
-      const defaultWo = savedWo.has(String(day.id)) ? savedWo.get(String(day.id)) : (day.wo_number || '');
+      const defaultWo = savedWo.has(String(dayId)) ? savedWo.get(String(dayId)) : (day ? (day.wo_number || '') : '');
 
       const card = document.createElement('div');
       card.className = 'split-day-card';
       card.style.cssText = `
-        display: ${isSelected ? 'flex' : 'none'};
+        display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
         padding: 8px 10px;
         border-radius: 12px;
-        border: 1px solid var(--line);
-        background: #ffffff;
+        border: 1px solid ${isNonSt ? '#e2e8f0' : 'var(--line)'};
+        background: ${isNonSt ? '#f8fafc' : '#ffffff'};
       `;
 
       card.innerHTML = `
-        <input type="checkbox" class="split-day-box" data-day-id="${day.id}" data-date="${day.date}" ${isSelected ? 'checked' : ''} style="display:none;" />
-        <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+        <input type="checkbox" class="split-day-box" data-day-id="${dayId}" data-date="${iso}" data-non-st="${isNonSt ? '1' : '0'}" checked style="display:none;" />
+        <div style="display:flex; align-items:center; gap:6px; min-width:0; flex:1;">
           <span style="font-size:12px; font-weight:850; color:#1e293b; white-space:nowrap;">${dayName}, ${dateNum} ${monthName}</span>
+          ${isNonSt ? '<span style="font-size:10px; font-weight:800; background:#e2e8f0; color:#475569; padding:1px 6px; border-radius:6px; flex-shrink:0;">Non-ST</span>' : ''}
           <span style="color:var(--muted); font-size:11px;">•</span>
-          <span data-split-wo-label-for="${day.id}" style="font-size:11.5px; font-weight:800; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+          <span data-split-wo-label-for="${dayId}" style="font-size:11.5px; font-weight:800; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
             ${defaultWo ? `<span style="color:var(--bp-orange-dark);">${defaultWo}</span>` : '<span style="color:var(--muted); font-style:italic;">Tanpa WO</span>'}
           </span>
         </div>
-        <button type="button" class="btn-change-split-wo" data-day-id="${day.id}"
+        <button type="button" class="btn-change-split-wo" data-day-id="${dayId}"
                 style="border:0; background:#eff6ff; color:#2563eb; font-weight:800; font-size:11px; padding:4px 8px; border-radius:8px; cursor:pointer; flex-shrink:0;">
           Ganti WO ▾
         </button>
-        <input type="hidden" class="split-day-wo-input" data-day-id="${day.id}" data-split-wo-for="${day.id}" value="${defaultWo}" />
+        <input type="hidden" class="split-day-wo-input" data-day-id="${dayId}" data-split-wo-for="${dayId}" value="${defaultWo}" />
       `;
 
       card.querySelector('.btn-change-split-wo').onclick = (e) => {
         e.stopPropagation();
-        openWoPickerFor(`split-day-${day.id}`, 'modal-split');
+        openWoPickerFor(`split-day-${dayId}`, 'modal-split');
       };
 
       container.appendChild(card);
@@ -4607,7 +4666,7 @@ function renderSplitDaysList() {
       const mm = String(splitCalMonth + 1).padStart(2, '0');
       const dd = String(d).padStart(2, '0');
       const iso = `${splitCalYear}-${mm}-${dd}`;
-      const dayObj = dayByIso.get(iso);
+      const isStDay = dayByIso.has(iso);
       const isSelected = selectedIsos.has(iso);
       const isEndpoint = iso === rangeStart || iso === rangeEnd;
 
@@ -4616,40 +4675,41 @@ function renderSplitDaysList() {
       cell.textContent = d;
 
       let style = 'padding:12px 0; border-radius:10px; border:1px solid transparent; font-size:14px; font-weight:700; cursor:pointer; transition:all 0.15s;';
-      if (!dayObj) {
-        style += 'background:transparent; color:var(--muted); opacity:0.3; cursor:not-allowed;';
-        cell.disabled = true;
-      } else if (isEndpoint) {
+      if (isEndpoint) {
         style += 'background:#ea580c; color:#fff; border-color:#ea580c; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
       } else if (isSelected) {
         style += 'background:rgba(234,88,12,0.16); color:#ea580c; border-color:rgba(234,88,12,0.25);';
+      } else if (isStDay) {
+        style += 'background:#eff6ff; color:#1e40af; border-color:#bfdbfe;';
       } else {
-        style += 'background:#f8fafc; color:#334155; border-color:var(--line);';
+        style += 'background:#ffffff; color:#64748b; border-color:var(--line);';
       }
       cell.style.cssText = style;
 
-      if (!cell.disabled) {
-        cell.onclick = () => {
-          if (!rangeStart || (rangeStart && rangeEnd)) {
-            rangeStart = iso;
-            rangeEnd = null;
-            selectedIsos.clear();
-            selectedIsos.add(iso);
-          } else {
-            rangeEnd = iso;
-            const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
-            const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
-            selectedIsos.clear();
-            currentDays.forEach(item => {
-              if (item.date >= minIso && item.date <= maxIso) {
-                selectedIsos.add(item.date);
-              }
-            });
+      cell.onclick = () => {
+        if (!rangeStart || (rangeStart && rangeEnd)) {
+          rangeStart = iso;
+          rangeEnd = null;
+          selectedIsos.clear();
+          selectedIsos.add(iso);
+        } else {
+          rangeEnd = iso;
+          const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
+          const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
+          selectedIsos.clear();
+          const cur = new Date(minIso + 'T00:00:00');
+          const end = new Date(maxIso + 'T00:00:00');
+          while (cur <= end) {
+            const y = cur.getFullYear();
+            const m = String(cur.getMonth() + 1).padStart(2, '0');
+            const dayNum = String(cur.getDate()).padStart(2, '0');
+            selectedIsos.add(`${y}-${m}-${dayNum}`);
+            cur.setDate(cur.getDate() + 1);
           }
-          renderSplitCalendar();
-          renderWoCards();
-        };
-      }
+        }
+        renderSplitCalendar();
+        renderWoCards();
+      };
       grid.appendChild(cell);
     }
   };
@@ -5002,8 +5062,16 @@ function renderStagingItems() {
       }
     };
 
+    if (!isMatchDate) {
+      row.style.opacity = '0.6';
+      row.style.cursor = 'not-allowed';
+      row.onclick = () => {
+        alert('Tanggal nota di luar periode ST aktif. Silakan Extend Tanggal ST terlebih dahulu.');
+      };
+    }
+
     row.innerHTML = `
-      <input type="checkbox" ${isChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#f59e0b; cursor:pointer;" />
+      <input type="checkbox" ${isChecked ? 'checked' : ''} ${!isMatchDate ? 'disabled' : ''} style="width:18px; height:18px; accent-color:#f59e0b; cursor:${isMatchDate ? 'pointer' : 'not-allowed'};" />
       <div style="width:34px; height:34px; border-radius:10px; background:#fef3c7; color:#b45309; display:flex; align-items:center; justify-content:center; font-size:16px;">
         ${catIcons[item.category] || '💸'}
       </div>
@@ -5018,7 +5086,7 @@ function renderStagingItems() {
           <span>📅 ${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]}</span>
           ${isMatchDate 
             ? '<span style="color:#15803d; font-weight:800; background:#dcfce7; padding:1px 6px; border-radius:6px;">✓ Cocok Periode</span>' 
-            : '<span style="color:#b45309; font-weight:700; background:#fef3c7; padding:1px 6px; border-radius:6px;">Luar Periode</span>'}
+            : '<span style="color:#b45309; font-weight:700; background:#fef3c7; padding:1px 6px; border-radius:6px;">Luar Periode (Extend ST dulu)</span>'}
         </div>
       </div>
     `;
