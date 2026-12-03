@@ -448,10 +448,11 @@ export async function syncBitrixData(username, password, existingCookies = null,
   let newCookiesGenerated = false;
 
   const tryFetchData = async (activeCookie) => {
-    // 1. Ambil WO
+    // 1. Ambil semua halaman WO dari lists.php agar tidak ada WO terbaru yang tertinggal karena pengelompokan customer
     const woMap = new Map();
     let bitrixUserId = null;
-    for (let page = 1; page <= 5; page++) {
+    const maxPages = options.maxWoPages ?? (options.skipDetails ? 1 : 50);
+    for (let page = 1; page <= maxPages; page++) {
       const pageUrl = page === 1
         ? `${LIST_WO_URL}?apply_filter=Y&clear_filter=Y`
         : `${LIST_WO_URL}?PAGEN_1=${page}&apply_filter=Y&clear_filter=Y`;
@@ -475,11 +476,18 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
       if (added === 0) break;
     }
-    const workOrders = Array.from(woMap.values());
 
-    // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name) secara batch (dibatasi agar sync cepat)
+    // Urutkan berdasarkan ID task dari detail_path (terbaru di atas), lalu ambil semua WO ACTIVE + 50 WO terbaru
+    const sortedWos = Array.from(woMap.values()).sort(
+      (a, b) => extractWoTaskId(b.detail_path) - extractWoTaskId(a.detail_path)
+    );
+    const recentLimit = options.maxWorkOrders ?? 50;
+    const recentSet = new Set(sortedWos.slice(0, recentLimit).map(w => w.wo_number));
+    const workOrders = sortedWos.filter(w => w.status === 'ACTIVE' || recentSet.has(w.wo_number));
+
+    // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name) secara batch
     if (!options.skipDetails) {
-      const maxDetails = options.maxDetailFetch ?? 30;
+      const maxDetails = options.maxDetailFetch ?? workOrders.length;
       const wosToFetch = workOrders.slice(0, maxDetails);
       const BATCH_SIZE = 15;
       for (let i = 0; i < wosToFetch.length; i += BATCH_SIZE) {
@@ -601,6 +609,11 @@ export async function fetchWorkOrdersFromBP(username, password, existingCookies 
     workOrders: result.workOrders,
     cookies: result.cookies
   };
+}
+
+function extractWoTaskId(detailPath) {
+  const match = String(detailPath || '').match(/(\d+)/);
+  return match ? Number(match[1]) : 0;
 }
 
 function extractCookies(headers) {
