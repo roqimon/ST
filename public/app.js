@@ -775,25 +775,7 @@ function populateDateDropdowns() {
   const quickDateInput = document.getElementById('quick-input-date');
   const quickDateLabel = document.getElementById('quick-date-label');
 
-  if (camSelect) camSelect.innerHTML = '';
-
   const todayStr = getTodayDateStr();
-
-  // Jika tanggal hari ini ada di luar periode ST, tambahkan opsi Hari Ini (Non-ST / Staging) di dropdown
-  const hasTodayInSt = currentDays.some(d => d.date === todayStr);
-  if (!hasTodayInSt) {
-    const todayD = new Date(todayStr);
-    const todayLabel = `Hari Ini (${dayNamesShort[todayD.getDay()]}, ${todayD.getDate()} ${monthNamesShort[todayD.getMonth()]}) - Luar ST`;
-    if (camSelect) camSelect.add(new Option(todayLabel, todayStr));
-  }
-
-  currentDays.forEach((day) => {
-    const d = new Date(day.date);
-    const label = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]}`;
-    const fullLabel = `${label} (WO: ${day.wo_number || '-'})`;
-    
-    if (camSelect) camSelect.add(new Option(fullLabel, day.date));
-  });
 
   // Set default selected date di Quick Bar ke HARI INI
   const currentVal = quickDateInput ? quickDateInput.value : '';
@@ -807,6 +789,7 @@ function populateDateDropdowns() {
   // Sinkronkan juga pilihan awal dropdown modal kamera & manual jika belum dipilih
   if (camSelect && (!camSelect.value || !currentVal)) camSelect.value = chosenDate;
   if (manSelect && (!manSelect.value || !currentVal)) updateManualDateLabel(chosenDate);
+  if (camSelect && (!camSelect.value || !currentVal)) updateCameraDateLabel(chosenDate);
 
   // Update Label Quick WO Trigger
   updateQuickWoTriggerLabel();
@@ -863,6 +846,8 @@ function renderInteractiveDatePicker() {
     activeDate = document.getElementById('edit-exp-date')?.value || activeDate;
   } else if (datePickerTarget === 'manual') {
     activeDate = document.getElementById('manual-date-select')?.value || activeDate;
+  } else if (datePickerTarget === 'camera') {
+    activeDate = document.getElementById('camera-date-select')?.value || activeDate;
   }
   const sortedAsc = [...currentDays].sort((a, b) => new Date(a.date) - new Date(b.date));
 
@@ -966,6 +951,9 @@ function renderInteractiveDatePicker() {
         } else if (datePickerTarget === 'manual') {
           updateManualDateLabel(dStr);
           syncManualWoForDate(dStr);
+        } else if (datePickerTarget === 'camera') {
+          updateCameraDateLabel(dStr);
+          syncCameraWoForDate(dStr);
         } else {
           selectQuickDate(dStr);
         }
@@ -1001,6 +989,9 @@ function renderInteractiveDatePicker() {
         } else if (datePickerTarget === 'manual') {
           updateManualDateLabel(dStr);
           syncManualWoForDate(dStr);
+        } else if (datePickerTarget === 'camera') {
+          updateCameraDateLabel(dStr);
+          syncCameraWoForDate(dStr);
         } else {
           selectQuickDate(dStr);
         }
@@ -1061,13 +1052,7 @@ function selectQuickDate(dateStr) {
   }
 
   // Sinkronkan juga pilihan di modal kamera dan manual jika ada
-  const camSelect = document.getElementById('camera-date-select');
-  if (camSelect) {
-    if (![...camSelect.options].some(o => o.value === dateStr)) {
-      camSelect.add(new Option(`${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} (Luar ST)`, dateStr));
-    }
-    camSelect.value = dateStr;
-  }
+  updateCameraDateLabel(dateStr);
   updateManualDateLabel(dateStr);
 
   updateQuickWoTriggerLabel();
@@ -1666,6 +1651,68 @@ function renderStHierarchy() {
 
 let manualSelectedFile = null;
 
+function updateCameraDateLabel(dateStr) {
+  const inp = document.getElementById('camera-date-select');
+  const label = document.getElementById('camera-date-label');
+  const badge = document.getElementById('camera-date-badge');
+  const target = dateStr || getTodayDateStr();
+  if (inp) inp.value = target;
+
+  if (label) {
+    const d = new Date(target + 'T00:00:00');
+    label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  if (badge) {
+    const isStDay = currentDays.some(d => d.date === target);
+    const todayStr = getTodayDateStr();
+    if (isStDay) {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#dbeafe';
+      badge.style.color = '#1d4ed8';
+      badge.textContent = 'ST Aktif';
+    } else if (target < todayStr) {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#fef3c7';
+      badge.style.color = '#b45309';
+      badge.textContent = 'Tanggal Lewat';
+    } else {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#f1f5f9';
+      badge.style.color = '#475569';
+      badge.textContent = 'Luar ST';
+    }
+  }
+}
+
+function applySelectedWoToCamera(woNumber, woLabel) {
+  const inp = document.getElementById('camera-wo-input');
+  const lbl = document.getElementById('camera-wo-label');
+  if (inp) inp.value = woNumber || '';
+  if (lbl) lbl.textContent = woLabel || (woNumber ? `WO: ${woNumber}` : 'Tanpa WO (Overhead / Perjalanan)');
+}
+
+function syncCameraWoForDate(dateStr) {
+  const day = currentDays.find(d => d.date === dateStr);
+  if (day && day.wo_number) {
+    const matchingWo = (availableWoList || []).find(w => w.wo_number === day.wo_number);
+    const label = matchingWo
+      ? `${matchingWo.wo_number} - ${matchingWo.job_description || matchingWo.customer || ''}`
+      : `WO: ${day.wo_number}${day.job_description ? ' - ' + day.job_description : ''}`;
+    applySelectedWoToCamera(day.wo_number, label);
+  } else {
+    applySelectedWoToCamera('', 'Tanpa WO (Overhead / Perjalanan)');
+  }
+}
+
+function setCameraCategory(cat) {
+  const hidden = document.getElementById('camera-cat-select');
+  if (hidden) hidden.value = cat;
+  document.querySelectorAll('#camera-cat-grid .cat-btn').forEach(b => {
+    b.classList.toggle('selected', b.dataset.cat === cat);
+  });
+}
+
 function updateManualDateLabel(dateStr) {
   const inp = document.getElementById('manual-date-select');
   const label = document.getElementById('manual-date-label');
@@ -2006,11 +2053,13 @@ function renderFullWoPickerList(filterKeyword = '') {
 
   const currentSelectedNum = activeWoPickerTarget === 'manual'
     ? document.getElementById('manual-wo')?.value?.trim()
-    : (activeWoPickerTarget === 'edit-expense'
-        ? document.getElementById('edit-exp-wo')?.value?.trim()
-        : (activeWoPickerTarget.startsWith('split-day-')
-            ? document.querySelector(`input[data-split-wo-for="${activeWoPickerTarget.replace('split-day-', '')}"]`)?.value?.trim()
-            : document.getElementById('input-wo-number')?.value?.trim()));
+    : (activeWoPickerTarget === 'camera'
+        ? document.getElementById('camera-wo-input')?.value?.trim()
+        : (activeWoPickerTarget === 'edit-expense'
+            ? document.getElementById('edit-exp-wo')?.value?.trim()
+            : (activeWoPickerTarget.startsWith('split-day-')
+                ? document.querySelector(`input[data-split-wo-for="${activeWoPickerTarget.replace('split-day-', '')}"]`)?.value?.trim()
+                : document.getElementById('input-wo-number')?.value?.trim())));
 
   // Opsi 1: Kosongkan / Tanpa WO
   const emptyCard = document.createElement('div');
@@ -2040,6 +2089,8 @@ function renderFullWoPickerList(filterKeyword = '') {
   emptyCard.onclick = () => {
     if (activeWoPickerTarget === 'manual') {
       applySelectedWoToManual('', '');
+    } else if (activeWoPickerTarget === 'camera') {
+      applySelectedWoToCamera('', '');
     } else if (activeWoPickerTarget === 'edit-expense') {
       updateEditExpWoCard('', true);
     } else if (activeWoPickerTarget.startsWith('split-day-')) {
@@ -2127,6 +2178,8 @@ function renderFullWoPickerList(filterKeyword = '') {
     card.onclick = () => {
       if (activeWoPickerTarget === 'manual') {
         applySelectedWoToManual(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`);
+      } else if (activeWoPickerTarget === 'camera') {
+        applySelectedWoToCamera(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`);
       } else if (activeWoPickerTarget === 'edit-expense') {
         updateEditExpWoCard(wo.wo_number, true);
       } else if (activeWoPickerTarget.startsWith('split-day-')) {
@@ -2441,6 +2494,10 @@ function setupEventListeners() {
     if (aiStatusEl) { aiStatusEl.style.display = 'none'; aiStatusEl.textContent = ''; }
     document.getElementById('camera-file-capture').value = '';
     document.getElementById('camera-file-gallery').value = '';
+    const activeDate = document.getElementById('quick-input-date')?.value || getTodayDateStr();
+    updateCameraDateLabel(activeDate);
+    syncCameraWoForDate(activeDate);
+    setCameraCategory('Fuel');
     openModal('modal-camera');
   };
 
@@ -2741,11 +2798,12 @@ function setupEventListeners() {
         return;
       }
 
-      if (amountInput) amountInput.value = Math.round(total);
+      if (amountInput) amountInput.value = Math.round(total).toLocaleString('id-ID');
       if (notesInput && parsed.merchant) notesInput.value = String(parsed.merchant).trim().slice(0, 100);
-      if (catSelect && validCats.includes(parsed.category)) catSelect.value = parsed.category;
-      if (dateSelect && parsed.receiptDate && [...dateSelect.options].some(o => o.value === parsed.receiptDate)) {
-        dateSelect.value = parsed.receiptDate;
+      if (validCats.includes(parsed.category)) setCameraCategory(parsed.category);
+      if (parsed.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate)) {
+        updateCameraDateLabel(parsed.receiptDate);
+        syncCameraWoForDate(parsed.receiptDate);
       }
 
       if (statusEl) {
@@ -2798,6 +2856,30 @@ function setupEventListeners() {
 
   const btnInpCamera = document.getElementById('btn-input-camera');
   if (btnInpCamera) btnInpCamera.onclick = handleOpenCamera;
+
+  attachSmartAmountInput(document.getElementById('camera-amount-input'));
+
+  document.getElementById('btn-camera-open-date')?.addEventListener('click', () => {
+    const curDate = document.getElementById('camera-date-select')?.value || getTodayDateStr();
+    if (curDate) {
+      const d = new Date(curDate + 'T00:00:00');
+      calendarViewYear = d.getFullYear();
+      calendarViewMonth = d.getMonth();
+    }
+    datePickerTarget = 'camera';
+    renderInteractiveDatePicker();
+    openModal('modal-date-picker');
+  });
+
+  document.querySelectorAll('#camera-cat-grid .cat-btn').forEach(btn => {
+    btn.onclick = () => {
+      setCameraCategory(btn.dataset.cat);
+    };
+  });
+
+  document.getElementById('btn-trigger-camera-wo')?.addEventListener('click', () => {
+    openWoPickerFor('camera', 'modal-camera');
+  });
 
   document.getElementById('btn-cancel-camera').onclick = () => closeModal('modal-camera');
 
