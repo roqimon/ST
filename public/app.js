@@ -1,4 +1,37 @@
 // ST Deklarasi Mobile PWA - CashFlow Style Logic with ST-Level Hierarchy
+// Kompresi foto nota sebelum upload agar simpan cepat namun tanggal/nominal tetap tajam terbaca
+async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
+  if (!file || !file.type || !file.type.startsWith('image/')) return file;
+  if (file.size <= 300 * 1024) return file; // Sudah cukup kecil, tidak perlu kompres ulang
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let w = img.width, h = img.height;
+      if (w > maxDimension || h > maxDimension) {
+        if (w > h) { h = Math.round((h * maxDimension) / w); w = maxDimension; }
+        else { w = Math.round((w * maxDimension) / h); h = maxDimension; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      canvas.toBlob((blob) => {
+        if (!blob || blob.size >= file.size) return resolve(file);
+        const baseName = (file.name || 'receipt').replace(/\.[^.]+$/, '');
+        resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() }));
+      }, 'image/jpeg', quality);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+    img.src = url;
+  });
+}
+
 // Multi-User Session Interceptor
 (function initMultiUserAuth() {
   const origFetch = window.fetch.bind(window);
@@ -2234,10 +2267,8 @@ function renderFullWoPickerList(filterKeyword = '') {
   }).sort((a, b) => {
     const searchDiff = compareWoSearchPriority(a, b, q);
     if (searchDiff !== 0) return searchDiff;
-    const activeDiff = (b.status === 'ACTIVE' ? 1 : 0) - (a.status === 'ACTIVE' ? 1 : 0);
-    if (activeDiff !== 0) return activeDiff;
-    const dateA = new Date(a.updated_at || a.created_at || 0).getTime() || 0;
-    const dateB = new Date(b.updated_at || b.created_at || 0).getTime() || 0;
+    const dateA = new Date(a.bp_created_at || a.created_at || a.updated_at || 0).getTime() || 0;
+    const dateB = new Date(b.bp_created_at || b.created_at || b.updated_at || 0).getTime() || 0;
     if (dateB !== dateA) return dateB - dateA;
     return (b.id || 0) - (a.id || 0);
   });
@@ -2542,8 +2573,8 @@ function setupEventListeners() {
     }
   };
 
-  document.getElementById('btn-quick-upd-overnight')?.addEventListener('click', () => setQuickUpdType(132500));
-  document.getElementById('btn-quick-upd-daily')?.addEventListener('click', () => setQuickUpdType(79500));
+  document.getElementById('btn-quick-upd-overnight')?.addEventListener('click', () => setQuickUpdType(getUpdOvernightRate()));
+  document.getElementById('btn-quick-upd-daily')?.addEventListener('click', () => setQuickUpdType(getUpdDailyRate()));
   const closeQuickUpdModal = () => {
     const m = document.getElementById('modal-quick-upd');
     if (m) m.style.display = 'none';
@@ -2812,11 +2843,13 @@ function setupEventListeners() {
   };
 
   document.getElementById('btn-quick-upd-half')?.addEventListener('click', () => {
-    applyQuickUpd(79500, 'UPD 79.500');
+    const rate = getUpdDailyRate();
+    applyQuickUpd(rate, `UPD ${rate.toLocaleString('id-ID')}`);
   });
 
   document.getElementById('btn-quick-upd-full')?.addEventListener('click', () => {
-    applyQuickUpd(132500, 'UPD Menginap 132.500');
+    const rate = getUpdOvernightRate();
+    applyQuickUpd(rate, `UPD Menginap ${rate.toLocaleString('id-ID')}`);
   });
 
   document.getElementById('btn-quick-save')?.addEventListener('click', async () => {
@@ -2903,7 +2936,7 @@ function setupEventListeners() {
     formData.append('category', selectedQuickCategory);
     formData.append('amount', quickAmount);
     if (quickSelectedFile) {
-      formData.append('receipt', quickSelectedFile);
+      formData.append('receipt', await compressReceiptImage(quickSelectedFile));
     }
     formData.append('keterangan', parsed.keterangan || selectedQuickCategory);
     formData.append('wo_number', assignedWo);
@@ -3189,7 +3222,7 @@ function setupEventListeners() {
     formData.append('wo_number', document.getElementById('camera-wo-input').value.trim() || (day ? day.wo_number : ''));
 
     if (selectedCameraFile) {
-      formData.append('receipt', selectedCameraFile);
+      formData.append('receipt', await compressReceiptImage(selectedCameraFile));
     }
 
     await fetch('/api/expenses', { method: 'POST', body: formData });
@@ -3289,13 +3322,15 @@ function setupEventListeners() {
 
   // Toggle UPD Menginap vs Tidak Menginap di Modal Atur WO
   document.getElementById('btn-upd-overnight')?.addEventListener('click', () => {
-    document.getElementById('input-wo-upd').value = '132500';
-    updateUpdSegButtons(132500);
+    const rate = getUpdOvernightRate();
+    document.getElementById('input-wo-upd').value = String(rate);
+    updateUpdSegButtons(rate);
   });
 
   document.getElementById('btn-upd-daily')?.addEventListener('click', () => {
-    document.getElementById('input-wo-upd').value = '79500';
-    updateUpdSegButtons(79500);
+    const rate = getUpdDailyRate();
+    document.getElementById('input-wo-upd').value = String(rate);
+    updateUpdSegButtons(rate);
   });
 
   document.getElementById('input-wo-upd')?.addEventListener('change', (e) => {
@@ -3336,7 +3371,7 @@ function setupEventListeners() {
     formData.append('keterangan', notesVal);
 
     if (manualSelectedFile) {
-      formData.append('receipt', manualSelectedFile);
+      formData.append('receipt', await compressReceiptImage(manualSelectedFile));
     }
 
     const saveBtn = document.getElementById('btn-save-manual');
@@ -3359,6 +3394,47 @@ function setupEventListeners() {
     }
   };
 
+  const getUpdDailyRate = () => {
+    try {
+      const val = parseInt(localStorage.getItem('st_upd_daily') || '', 10);
+      return Number.isFinite(val) && val > 0 ? val : 79500;
+    } catch { return 79500; }
+  };
+  const getUpdOvernightRate = () => {
+    try {
+      const val = parseInt(localStorage.getItem('st_upd_overnight') || '', 10);
+      return Number.isFinite(val) && val > 0 ? val : 132500;
+    } catch { return 132500; }
+  };
+  const saveUpdRates = (daily, overnight) => {
+    const d = Number.isFinite(daily) && daily > 0 ? daily : 79500;
+    const o = Number.isFinite(overnight) && overnight > 0 ? overnight : 132500;
+    try {
+      localStorage.setItem('st_upd_daily', String(d));
+      localStorage.setItem('st_upd_overnight', String(o));
+    } catch {}
+    return { daily: d, overnight: o };
+  };
+  const renderSettingsPage = () => {
+    const dailyInput = document.getElementById('setting-upd-daily');
+    const overnightInput = document.getElementById('setting-upd-overnight');
+    if (dailyInput) dailyInput.value = getUpdDailyRate().toLocaleString('id-ID');
+    if (overnightInput) overnightInput.value = getUpdOvernightRate().toLocaleString('id-ID');
+
+    const stInfoEl = document.getElementById('settings-current-st-info');
+    const dlBtn = document.getElementById('btn-settings-download-st');
+    if (stInfoEl) {
+      if (currentSt && currentSt.id) {
+        const stNum = currentSt.st_number || `ST #${currentSt.id}`;
+        const stStatus = currentSt.status === 'closed' ? 'Closed' : 'Aktif';
+        stInfoEl.textContent = `ST Terbuka: ${stNum} (${stStatus})`;
+      } else {
+        stInfoEl.textContent = 'Belum ada ST yang terbuka di Rincian ST.';
+      }
+    }
+    if (dlBtn) dlBtn.disabled = !(currentSt && currentSt.id);
+  };
+
   const setTopNavActive = (activeId) => {
     ['btn-st-list', 'btn-wo-list'].forEach((id) => {
       const el = document.getElementById(id);
@@ -3373,16 +3449,19 @@ function setupEventListeners() {
     const stSec = document.getElementById('st-inline-section');
     const woSec = document.getElementById('wo-inline-section');
     const splitSec = document.getElementById('split-inline-section');
+    const settingsSec = document.getElementById('settings-inline-section');
 
     if (mainContent) mainContent.style.display = 'none';
     if (reviewSec) reviewSec.style.display = 'none';
     if (stSec) stSec.style.display = 'none';
     if (woSec) woSec.style.display = 'none';
     if (splitSec) splitSec.style.display = 'none';
+    if (settingsSec) settingsSec.style.display = 'none';
 
     document.getElementById('nav-tab-home')?.classList.toggle('active', pageName === 'home');
     document.getElementById('nav-tab-split')?.classList.toggle('active', pageName === 'split');
     document.getElementById('nav-tab-review')?.classList.toggle('active', pageName === 'review');
+    document.getElementById('nav-tab-settings')?.classList.toggle('active', pageName === 'settings');
     setTopNavActive(pageName === 'st' ? 'btn-st-list' : pageName === 'wo' ? 'btn-wo-list' : null);
 
     if (pageName === 'home' && mainContent) {
@@ -3400,9 +3479,56 @@ function setupEventListeners() {
     } else if (pageName === 'wo' && woSec) {
       woSec.style.display = 'flex';
       woSec.scrollTop = 0;
+    } else if (pageName === 'settings' && settingsSec) {
+      renderSettingsPage();
+      settingsSec.style.display = 'block';
+      settingsSec.scrollTop = 0;
     }
   };
   window.showInlinePage = showInlinePage;
+
+  document.getElementById('nav-tab-settings')?.addEventListener('click', () => {
+    showInlinePage('settings');
+  });
+
+  ['setting-upd-daily', 'setting-upd-overnight'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('input', () => {
+        const raw = el.value.replace(/\D/g, '');
+        el.value = raw ? parseInt(raw, 10).toLocaleString('id-ID') : '';
+      });
+    }
+  });
+
+  document.getElementById('btn-save-upd-settings')?.addEventListener('click', () => {
+    const dailyVal = parseInt((document.getElementById('setting-upd-daily')?.value || '').replace(/\D/g, ''), 10);
+    const overnightVal = parseInt((document.getElementById('setting-upd-overnight')?.value || '').replace(/\D/g, ''), 10);
+    const saved = saveUpdRates(dailyVal, overnightVal);
+    renderSettingsPage();
+    const fb = document.getElementById('settings-upd-feedback');
+    if (fb) {
+      fb.textContent = `✅ Tersimpan: Lokal Rp ${saved.daily.toLocaleString('id-ID')} | Menginap Rp ${saved.overnight.toLocaleString('id-ID')}`;
+      fb.style.display = 'block';
+      setTimeout(() => { fb.style.display = 'none'; }, 3000);
+    }
+  });
+
+  document.getElementById('btn-reset-upd-settings')?.addEventListener('click', () => {
+    const saved = saveUpdRates(79500, 132500);
+    renderSettingsPage();
+    const fb = document.getElementById('settings-upd-feedback');
+    if (fb) {
+      fb.textContent = `↺ Direset ke default: Rp ${saved.daily.toLocaleString('id-ID')} & Rp ${saved.overnight.toLocaleString('id-ID')}`;
+      fb.style.display = 'block';
+      setTimeout(() => { fb.style.display = 'none'; }, 3000);
+    }
+  });
+
+  document.getElementById('btn-settings-download-st')?.addEventListener('click', () => {
+    if (!currentSt || !currentSt.id) return alert('Belum ada ST yang terbuka');
+    window.location.href = `/api/st/${currentSt.id}/export-csv`;
+  });
 
   document.querySelector('.brand-wrap')?.addEventListener('click', () => {
     showInlinePage('home');
@@ -3693,7 +3819,7 @@ function setupEventListeners() {
       : `Split ${cat} total ${fmtRp(totalAmount)}`);
 
     if (splitSelectedFile && cat !== 'Upah Perjalanan Dinas') {
-      formData.append('receipt', splitSelectedFile);
+      formData.append('receipt', await compressReceiptImage(splitSelectedFile));
     }
 
     await fetch('/api/expenses/split', { method: 'POST', body: formData });
@@ -4478,7 +4604,7 @@ function setupEventListeners() {
       formData.append('st_id', document.getElementById('edit-exp-st-select')?.value || '');
 
       if (editExpSelectedFile) {
-        formData.append('receipt', editExpSelectedFile);
+        formData.append('receipt', await compressReceiptImage(editExpSelectedFile));
       }
 
       const res = await fetch(`/api/expenses/${activeEditingExpenseId}`, {

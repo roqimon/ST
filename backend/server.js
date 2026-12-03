@@ -322,16 +322,18 @@ app.post('/api/daily-plan', (req, res) => {
 });
 
 // ==================== WORK ORDERS API ====================
+try { db.exec("ALTER TABLE work_orders ADD COLUMN bp_created_at TEXT DEFAULT ''"); } catch {}
+
 app.get('/api/wo', (req, res) => {
   const userId = Number(req.query.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
   const includeClosed = req.query.include_closed === 'true';
   const query = includeClosed
     ? `SELECT * FROM work_orders 
        WHERE wo_number != 'Worktime' AND user_id = ?
-       ORDER BY created_at DESC, id DESC`
+       ORDER BY COALESCE(NULLIF(bp_created_at, ''), created_at) DESC, id DESC`
     : `SELECT * FROM work_orders 
        WHERE wo_number != 'Worktime' AND user_id = ?
-       ORDER BY created_at DESC, id DESC
+       ORDER BY COALESCE(NULLIF(bp_created_at, ''), created_at) DESC, id DESC
        LIMIT 200`;
   const wos = db.prepare(query).all(userId);
   res.json(wos);
@@ -482,20 +484,21 @@ app.post('/api/wo/sync', async (req, res) => {
 
     // 2. Upsert data WO ke SQLite
     const upsertWoStmt = db.prepare(`
-      INSERT INTO work_orders (user_id, wo_number, customer, unit_model, serial_number, job_description, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO work_orders (user_id, wo_number, customer, unit_model, serial_number, job_description, status, bp_created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(wo_number) DO UPDATE SET
         user_id = excluded.user_id,
         customer = CASE WHEN excluded.customer != '' AND excluded.customer != '-' THEN excluded.customer ELSE work_orders.customer END,
         unit_model = CASE WHEN excluded.unit_model != '' THEN excluded.unit_model ELSE work_orders.unit_model END,
         serial_number = CASE WHEN excluded.serial_number != '' THEN excluded.serial_number ELSE work_orders.serial_number END,
         job_description = excluded.job_description,
-        status = excluded.status
+        status = excluded.status,
+        bp_created_at = CASE WHEN excluded.bp_created_at != '' THEN excluded.bp_created_at ELSE work_orders.bp_created_at END
     `);
 
     let woCount = 0;
     for (const wo of result.workOrders) {
-      upsertWoStmt.run(userId, wo.wo_number, wo.customer, wo.unit_model, wo.serial_number || '', wo.job_description, wo.status);
+      upsertWoStmt.run(userId, wo.wo_number, wo.customer, wo.unit_model, wo.serial_number || '', wo.job_description, wo.status, wo.bp_created_at || '');
       woCount++;
     }
 
@@ -675,9 +678,6 @@ app.get('/api/expenses', (req, res) => {
 // Single Expense Add (Bisa tanpa st_id / unassigned staging)
 app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   const { st_id, daily_plan_id, date, category, amount, keterangan, wo_number } = req.body;
-  if (!(keterangan || '').trim()) {
-    return res.status(400).json({ error: 'Keterangan wajib diisi untuk setiap pengeluaran.' });
-  }
   const receipt_path = req.file ? `/uploads/${req.file.filename}` : '';
 
   let parsedStId = null;
@@ -946,11 +946,22 @@ app.post('/api/st/:id/declare', (req, res) => {
   const st = db.prepare('SELECT id FROM surat_tugas WHERE id = ?').get(stId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
 
-  const exps = db.prepare('SELECT date, category, wo_number, keterangan, receipt_path FROM expenses WHERE st_id = ?').all(stId);
-  const missingKet = exps.filter(e => !(e.keterangan || '').trim());
+  const exps = db.prepare(`
+    SELECT e.date, e.category, e.wo_number, e.keterangan, e.receipt_path,
+           w.job_description AS wo_job_description, w.unit_model AS wo_unit_model,
+           w.serial_number AS wo_serial_number, w.customer AS wo_customer
+    FROM expenses e
+    LEFT JOIN work_orders w ON e.wo_number = w.wo_number
+    WHERE e.st_id = ?
+  `).all(stId);
+  const missingKet = exps.filter(e => {
+    const woDetail = [e.wo_job_description, e.wo_unit_model, e.wo_serial_number].filter(Boolean).join(' ');
+    const woContext = [woDetail, e.wo_customer].filter(Boolean).join(' - ');
+    return !((e.keterangan || '').trim() || woContext);
+  });
   if (missingKet.length > 0) {
     return res.status(400).json({
-      error: `Deklarasi ditolak: ${missingKet.length} pengeluaran belum memiliki keterangan.`,
+      error: `Deklarasi ditolak: ${missingKet.length} pengeluaran belum memiliki keterangan maupun data WO untuk fallback.`,
     });
   }
 
