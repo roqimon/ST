@@ -5,6 +5,7 @@
 
 const BASE_URL = 'https://apps.binapertiwi.co.id';
 const LIST_WO_URL = `${BASE_URL}/workorder/lists.php`;
+const DASHBOARD_WO_URL = `${BASE_URL}/workorder/dashboardwo.php`;
 const LIST_ST_URL = `${BASE_URL}/ess/list_deklarasidinas.php`;
 const LIST_PENGAJUAN_URL = `${BASE_URL}/ess/list_pengajuandinas.php`;
 const LOGIN_ACTION_URL = `${BASE_URL}/workorder/lists.php?login=yes`;
@@ -452,35 +453,66 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const woMap = new Map();
     let bitrixUserId = null;
     const maxPages = options.maxWoPages ?? (options.skipDetails ? 1 : 50);
-    for (let page = 1; page <= maxPages; page++) {
-      const pageUrl = page === 1
-        ? `${LIST_WO_URL}?apply_filter=Y&clear_filter=Y`
-        : `${LIST_WO_URL}?PAGEN_1=${page}&apply_filter=Y&clear_filter=Y`;
-      const listWoRes = await fetch(pageUrl, {
-        signal: AbortSignal.timeout(15000),
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Cookie': activeCookie,
-          'Referer': LIST_WO_URL
-        }
-      });
-      const woHtml = await listWoRes.text();
-      if (!bitrixUserId) bitrixUserId = extractBitrixUserId(woHtml);
-      const pageWos = parseWorkOrderHtml(woHtml);
-      let added = 0;
-      for (const w of pageWos) {
-        if (!woMap.has(w.wo_number)) {
-          woMap.set(w.wo_number, w);
-          added++;
+    // Fetch dashboardwo.php secara paralel per batch 5 halaman untuk menangkap seluruh WO terbaru dengan cepat
+    const woDateMap = new Map();
+    const extractWoDates = (html) => {
+      const rowRegex = /<tr[^>]*class="[^"]*main-grid-row[^"]*"[^>]*>([\s\S]*?)<\/tr>/g;
+      let m;
+      while ((m = rowRegex.exec(html)) !== null) {
+        const rowHtml = m[1];
+        const woMatch = rowHtml.match(/(\d{10})\s*-/);
+        const dateMatch = rowHtml.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})/);
+        if (woMatch && dateMatch && !woDateMap.has(woMatch[1])) {
+          const [, dd, mm, yyyy, hhmmss] = dateMatch;
+          woDateMap.set(woMatch[1], `${yyyy}-${mm}-${dd} ${hhmmss}`);
         }
       }
-      if (added === 0) break;
+    };
+
+    const dashMaxPages = options.skipDetails ? 5 : maxPages;
+    const DASH_BATCH = 5;
+    for (let startPage = 1; startPage <= dashMaxPages; startPage += DASH_BATCH) {
+      const batchPages = [];
+      for (let p = startPage; p < startPage + DASH_BATCH && p <= dashMaxPages; p++) {
+        batchPages.push(p);
+      }
+      const htmlList = await Promise.all(batchPages.map(p => {
+        const url = p === 1 ? DASHBOARD_WO_URL : `${DASHBOARD_WO_URL}?PAGEN_1=${p}`;
+        return fetch(url, {
+          signal: AbortSignal.timeout(20000),
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Cookie': activeCookie,
+            'Referer': LIST_WO_URL
+          }
+        }).then(r => r.text()).catch(() => '');
+      }));
+
+      let totalAddedInBatch = 0;
+      let lastPageCount = 0;
+      for (const html of htmlList) {
+        if (!html) continue;
+        if (!bitrixUserId) bitrixUserId = extractBitrixUserId(html);
+        extractWoDates(html);
+        const pageWos = parseWorkOrderHtml(html);
+        lastPageCount = pageWos.length;
+        for (const w of pageWos) {
+          if (!woMap.has(w.wo_number)) {
+            woMap.set(w.wo_number, w);
+            totalAddedInBatch++;
+          }
+        }
+      }
+      if (totalAddedInBatch === 0 || lastPageCount < 100) break;
     }
 
-    // Urutkan berdasarkan ID task dari detail_path (terbaru di atas), lalu ambil semua WO ACTIVE + 50 WO terbaru
-    const sortedWos = Array.from(woMap.values()).sort(
-      (a, b) => extractWoTaskId(b.detail_path) - extractWoTaskId(a.detail_path)
-    );
+    // Urutkan berdasarkan tanggal pembuatan WO (terbaru di atas), fallback ke ID task
+    const sortedWos = Array.from(woMap.values()).sort((a, b) => {
+      const da = woDateMap.get(a.wo_number) || '';
+      const db = woDateMap.get(b.wo_number) || '';
+      if (da !== db) return db.localeCompare(da);
+      return extractWoTaskId(b.detail_path) - extractWoTaskId(a.detail_path);
+    });
     const recentLimit = options.maxWorkOrders ?? 50;
     const recentSet = new Set(sortedWos.slice(0, recentLimit).map(w => w.wo_number));
     const workOrders = sortedWos.filter(w => w.status === 'ACTIVE' || recentSet.has(w.wo_number));
