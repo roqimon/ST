@@ -5411,6 +5411,7 @@ function closeModal(id) {
   if (!el) return;
 
   el.classList.remove('open');
+  if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
   const idx = openModalStack.indexOf(id);
   if (idx !== -1) {
     openModalStack.splice(idx, 1);
