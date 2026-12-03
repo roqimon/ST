@@ -2561,15 +2561,15 @@ function setupEventListeners() {
   document.getElementById('modal-quick-upd')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeQuickUpdModal();
   });
-  const quickUpdSheet = document.querySelector('#modal-quick-upd .modal-sheet');
-  if (quickUpdSheet) {
+  const quickUpdModalEl = document.getElementById('modal-quick-upd');
+  if (quickUpdModalEl) {
     let startX = 0;
     let startY = 0;
-    quickUpdSheet.addEventListener('touchstart', (e) => {
+    quickUpdModalEl.addEventListener('touchstart', (e) => {
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
     }, { passive: true });
-    quickUpdSheet.addEventListener('touchend', (e) => {
+    quickUpdModalEl.addEventListener('touchend', (e) => {
       const dx = Math.abs(e.changedTouches[0].clientX - startX);
       const dy = e.changedTouches[0].clientY - startY;
       if (dy > 50 || dx > 60) closeQuickUpdModal();
