@@ -2700,7 +2700,7 @@ function setupEventListeners() {
   document.getElementById('btn-quick-save')?.addEventListener('click', async () => {
     const text = quickInput.value.trim();
     if (!text) {
-      alert('Tulis nama pengeluaran dan nominalnya (contoh: makan siang 35 ribu atau ketik upd)');
+      alert('Masukkan nominal pengeluaran.');
       quickInput.focus();
       return;
     }
