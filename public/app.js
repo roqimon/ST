@@ -5123,10 +5123,13 @@ function renderSplitDaysList() {
   const dayByIso = new Map();
   currentDays.forEach(d => dayByIso.set(d.date, d));
 
-  // Default: kosong (standar semua), pilih manual Start -> End
+  // Default: kosong, bisa pilih rentang (klik 1x awal -> klik 1x akhir) atau acak (klik 2x cepat)
   const selectedIsos = new Set();
   let rangeStart = null;
   let rangeEnd = null;
+  let lastClickIso = null;
+  let lastClickTime = 0;
+  let singleClickTimer = null;
 
   // Bulan awal kalender mengikuti tanggal pertama ST
   const firstDate = currentDays.length > 0 ? new Date(currentDays[0].date) : new Date();
@@ -5192,6 +5195,31 @@ function renderSplitDaysList() {
     updateSplitCalc();
   };
 
+  const updateSplitCalendarStyles = () => {
+    grid.querySelectorAll('button[data-iso]').forEach(cell => {
+      const iso = cell.dataset.iso;
+      const d = cell.dataset.dayNum;
+      const isStDay = dayByIso.has(iso);
+      const isSelected = selectedIsos.has(iso);
+      const isEndpoint = iso === rangeStart || iso === rangeEnd;
+
+      let style = 'position:relative; padding:12px 0; border-radius:10px; border:1px solid transparent; font-size:14px; font-weight:700; cursor:pointer; transition:all 0.15s;';
+      if (isEndpoint) {
+        style += 'background:#ea580c; color:#fff; border-color:#ea580c; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
+      } else if (isSelected) {
+        style += 'background:rgba(234,88,12,0.16); color:#ea580c; border-color:rgba(234,88,12,0.25);';
+      } else if (isStDay) {
+        style += 'background:#eff6ff; color:#1e40af; border-color:#bfdbfe;';
+      } else {
+        style += 'background:#ffffff; color:#64748b; border-color:var(--line);';
+      }
+      cell.style.cssText = style;
+      cell.innerHTML = isSelected
+        ? `${d}<span style="position:absolute; top:2px; right:4px; font-size:9px; font-weight:900; line-height:1;">✓</span>`
+        : `${d}`;
+    });
+  };
+
   const renderSplitCalendar = () => {
     const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
     monthLabel.textContent = `${monthNames[splitCalMonth]} ${splitCalYear}`;
@@ -5208,60 +5236,60 @@ function renderSplitDaysList() {
       const mm = String(splitCalMonth + 1).padStart(2, '0');
       const dd = String(d).padStart(2, '0');
       const iso = `${splitCalYear}-${mm}-${dd}`;
-      const isStDay = dayByIso.has(iso);
-      const isSelected = selectedIsos.has(iso);
-      const isEndpoint = iso === rangeStart || iso === rangeEnd;
 
       const cell = document.createElement('button');
       cell.type = 'button';
-      cell.textContent = d;
-
-      let style = 'padding:12px 0; border-radius:10px; border:1px solid transparent; font-size:14px; font-weight:700; cursor:pointer; transition:all 0.15s;';
-      if (isEndpoint) {
-        style += 'background:#ea580c; color:#fff; border-color:#ea580c; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
-      } else if (isSelected) {
-        style += 'background:rgba(234,88,12,0.16); color:#ea580c; border-color:rgba(234,88,12,0.25);';
-      } else if (isStDay) {
-        style += 'background:#eff6ff; color:#1e40af; border-color:#bfdbfe;';
-      } else {
-        style += 'background:#ffffff; color:#64748b; border-color:var(--line);';
-      }
-      cell.style.cssText = style;
+      cell.dataset.iso = iso;
+      cell.dataset.dayNum = String(d);
 
       cell.onclick = () => {
-        if (!rangeStart || (rangeStart && rangeEnd)) {
-          rangeStart = iso;
-          rangeEnd = null;
-        } else if (rangeStart === iso) {
-          // Klik 2 kali pada tanggal yang sama: toggle centang tanggal tersebut (untuk pilih banyak tanggal tidak urut)
+        const now = Date.now();
+        if (lastClickIso === iso && (now - lastClickTime) < 300) {
+          // Klik 2x cepat: toggle tanggal acak tanpa mengganggu pilihan lain
+          clearTimeout(singleClickTimer);
+          singleClickTimer = null;
+          lastClickIso = null;
+          lastClickTime = 0;
           if (selectedIsos.has(iso)) {
             selectedIsos.delete(iso);
           } else {
             selectedIsos.add(iso);
           }
-          rangeStart = null;
-          rangeEnd = null;
-        } else {
-          // Klik tanggal berbeda: pilih rentang rangeStart -> iso
-          rangeEnd = iso;
-          const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
-          const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
-          selectedIsos.clear();
-          const cur = new Date(minIso + 'T00:00:00');
-          const end = new Date(maxIso + 'T00:00:00');
-          while (cur <= end) {
-            const y = cur.getFullYear();
-            const m = String(cur.getMonth() + 1).padStart(2, '0');
-            const dayNum = String(cur.getDate()).padStart(2, '0');
-            selectedIsos.add(`${y}-${m}-${dayNum}`);
-            cur.setDate(cur.getDate() + 1);
-          }
+          updateSplitCalendarStyles();
+          renderWoCards();
+          return;
         }
-        renderSplitCalendar();
-        renderWoCards();
+
+        lastClickIso = iso;
+        lastClickTime = now;
+        clearTimeout(singleClickTimer);
+        singleClickTimer = setTimeout(() => {
+          singleClickTimer = null;
+          if (!rangeStart || (rangeStart && rangeEnd)) {
+            rangeStart = iso;
+            rangeEnd = null;
+          } else {
+            rangeEnd = iso;
+            selectedIsos.clear();
+            const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
+            const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
+            const cur = new Date(minIso + 'T00:00:00');
+            const end = new Date(maxIso + 'T00:00:00');
+            while (cur <= end) {
+              const y = cur.getFullYear();
+              const m = String(cur.getMonth() + 1).padStart(2, '0');
+              const dayNum = String(cur.getDate()).padStart(2, '0');
+              selectedIsos.add(`${y}-${m}-${dayNum}`);
+              cur.setDate(cur.getDate() + 1);
+            }
+          }
+          updateSplitCalendarStyles();
+          renderWoCards();
+        }, 260);
       };
       grid.appendChild(cell);
     }
+    updateSplitCalendarStyles();
   };
 
   const prevBtn = document.getElementById('split-cal-prev');
@@ -5311,12 +5339,16 @@ function renderSplitDaysList() {
   }
 
   document.getElementById('btn-split-select-all').onclick = () => {
+    rangeStart = null;
+    rangeEnd = null;
     currentDays.forEach(d => selectedIsos.add(d.date));
     renderSplitCalendar();
     renderWoCards();
   };
 
   document.getElementById('btn-split-unselect-all').onclick = () => {
+    rangeStart = null;
+    rangeEnd = null;
     selectedIsos.clear();
     renderSplitCalendar();
     renderWoCards();
