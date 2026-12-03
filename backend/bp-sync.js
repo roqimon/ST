@@ -92,6 +92,11 @@ export function parseWorkOrderDetailHtml(html) {
       result.customer = rawVal;
     }
   }
+  const tcMatch = html.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})[\s\S]{0,200}?Task\s+created/i);
+  if (tcMatch) {
+    const [, dd, mm, yyyy, hhmmss] = tcMatch;
+    result.task_created_at = `${yyyy}-${mm}-${dd} ${hhmmss}`;
+  }
   return result;
 }
 
@@ -515,7 +520,9 @@ export async function syncBitrixData(username, password, existingCookies = null,
     });
     const recentLimit = options.maxWorkOrders ?? 50;
     const recentSet = new Set(sortedWos.slice(0, recentLimit).map(w => w.wo_number));
-    const workOrders = sortedWos.filter(w => w.status === 'ACTIVE' || recentSet.has(w.wo_number));
+    const workOrders = sortedWos
+      .filter(w => w.status === 'ACTIVE' || recentSet.has(w.wo_number))
+      .map(w => ({ ...w, bp_created_at: woDateMap.get(w.wo_number) || '' }));
 
     // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name) secara batch
     if (!options.skipDetails) {
@@ -541,6 +548,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
             if (detail.unit_model) wo.unit_model = detail.unit_model;
             if (detail.serial_number) wo.serial_number = detail.serial_number;
             if (detail.customer) wo.customer = detail.customer;
+            if (detail.task_created_at) wo.bp_created_at = detail.task_created_at;
           } catch {
             // Abaikan error per-item agar sinkronisasi WO lain tetap berjalan
           }
