@@ -165,6 +165,16 @@
       <button type="button" id="review-view-date" style="flex:1; padding:7px 10px; font-size:12px; font-weight:700; border:none; border-radius:9px; cursor:pointer; background:transparent; color:#475569; transition:all 0.15s;">📅 Per Tanggal</button>
     </div>
 
+    <!-- Bulk Action Bar -->
+    <div id="review-bulk-bar" style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+      <button type="button" id="btn-review-bulk-toggle" style="padding:6px 12px; border-radius:10px; border:1px solid #cbd5e1; background:#fff; color:#334155; font-size:12px; font-weight:700; cursor:pointer;">☑️ Pilih Banyak</button>
+      <div id="review-bulk-actions" style="display:none; align-items:center; gap:6px; flex:1; justify-content:flex-end;">
+        <button type="button" id="btn-review-bulk-all" style="padding:6px 10px; border-radius:10px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:11.5px; font-weight:700; cursor:pointer;">Pilih Semua</button>
+        <button type="button" id="btn-review-bulk-delete" style="padding:6px 12px; border-radius:10px; border:0; background:#ef4444; color:#fff; font-size:11.5px; font-weight:800; cursor:pointer;">🗑️ Hapus (0)</button>
+        <button type="button" id="btn-review-bulk-cancel" style="padding:6px 10px; border-radius:10px; border:1px solid #cbd5e1; background:#fff; color:#64748b; font-size:11.5px; font-weight:700; cursor:pointer;">Batal</button>
+      </div>
+    </div>
+
     <div id="review-daily-list" style="display:flex; flex-direction:column; gap:10px;"></div>
   </section>
 

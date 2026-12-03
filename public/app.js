@@ -3628,6 +3628,9 @@ function setupEventListeners() {
     `;
   };
 
+  let reviewBulkMode = false;
+  const reviewSelectedIds = new Set();
+
   const renderReviewModal = async () => {
     const container = document.getElementById('review-daily-list');
     if (!currentSt) {
@@ -3762,14 +3765,103 @@ function setupEventListeners() {
       container.innerHTML = '<div style="padding:20px; color:#166534; background:#dcfce7; border-radius:12px; text-align:center; font-size:12.5px; font-weight:700;">🎉 Semua item pengeluaran sudah lengkap!</div>';
     }
 
+    const updateReviewBulkUI = () => {
+      const toggleBtn = document.getElementById('btn-review-bulk-toggle');
+      const actionsEl = document.getElementById('review-bulk-actions');
+      const delBtn = document.getElementById('btn-review-bulk-delete');
+      if (toggleBtn) toggleBtn.style.display = reviewBulkMode ? 'none' : 'inline-block';
+      if (actionsEl) actionsEl.style.display = reviewBulkMode ? 'flex' : 'none';
+      if (delBtn) delBtn.textContent = `🗑️ Hapus (${reviewSelectedIds.size})`;
+    };
+
     container.querySelectorAll('.review-item-row').forEach(row => {
+      const expId = Number(row.dataset.expId);
+      if (reviewBulkMode && expId) {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'review-bulk-cb';
+        cb.checked = reviewSelectedIds.has(expId);
+        cb.style.cssText = 'width:18px; height:18px; accent-color:#ef4444; margin-right:8px; flex-shrink:0; cursor:pointer;';
+        cb.onclick = (e) => {
+          e.stopPropagation();
+          if (cb.checked) reviewSelectedIds.add(expId);
+          else reviewSelectedIds.delete(expId);
+          updateReviewBulkUI();
+        };
+        row.prepend(cb);
+      }
       row.onclick = () => {
-        const expId = Number(row.dataset.expId);
+        if (reviewBulkMode && expId) {
+          if (reviewSelectedIds.has(expId)) reviewSelectedIds.delete(expId);
+          else reviewSelectedIds.add(expId);
+          const cb = row.querySelector('.review-bulk-cb');
+          if (cb) cb.checked = reviewSelectedIds.has(expId);
+          updateReviewBulkUI();
+          return;
+        }
         if (expId && typeof openEditExpenseModal === 'function') {
           openEditExpenseModal(expId);
         }
       };
     });
+
+    const bulkToggleBtn = document.getElementById('btn-review-bulk-toggle');
+    const bulkCancelBtn = document.getElementById('btn-review-bulk-cancel');
+    const bulkAllBtn = document.getElementById('btn-review-bulk-all');
+    const bulkDeleteBtn = document.getElementById('btn-review-bulk-delete');
+
+    if (bulkToggleBtn) {
+      bulkToggleBtn.onclick = () => {
+        reviewBulkMode = true;
+        reviewSelectedIds.clear();
+        updateReviewBulkUI();
+        renderReviewModal();
+      };
+    }
+    if (bulkCancelBtn) {
+      bulkCancelBtn.onclick = () => {
+        reviewBulkMode = false;
+        reviewSelectedIds.clear();
+        updateReviewBulkUI();
+        renderReviewModal();
+      };
+    }
+    if (bulkAllBtn) {
+      bulkAllBtn.onclick = () => {
+        container.querySelectorAll('.review-item-row').forEach(row => {
+          const id = Number(row.dataset.expId);
+          if (id) reviewSelectedIds.add(id);
+          const cb = row.querySelector('.review-bulk-cb');
+          if (cb) cb.checked = true;
+        });
+        updateReviewBulkUI();
+      };
+    }
+    if (bulkDeleteBtn) {
+      bulkDeleteBtn.onclick = async () => {
+        if (reviewSelectedIds.size === 0) {
+          alert('Pilih minimal 1 item untuk dihapus.');
+          return;
+        }
+        if (!confirm(`Hapus ${reviewSelectedIds.size} item pengeluaran terpilih?`)) return;
+        bulkDeleteBtn.disabled = true;
+        bulkDeleteBtn.textContent = 'Menghapus...';
+        try {
+          await Promise.all(
+            Array.from(reviewSelectedIds).map(id => fetch(`/api/expenses/${id}`, { method: 'DELETE' }))
+          );
+          reviewBulkMode = false;
+          reviewSelectedIds.clear();
+          updateReviewBulkUI();
+          await renderReviewModal();
+          if (currentSt) await loadStDetail(currentSt.id);
+        } catch (err) {
+          alert('Gagal menghapus beberapa item.');
+        } finally {
+          bulkDeleteBtn.disabled = false;
+        }
+      };
+    }
 
     container.querySelectorAll('.review-edit-wo').forEach(btn => {
       btn.onclick = async () => {
