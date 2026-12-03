@@ -3598,13 +3598,58 @@ function setupEventListeners() {
 
     if (warnings.length > 0) {
       showDeklarasiWarningModal({ missingWo, missingReceipt }, () => {
-        startDeklarasiAutofill();
+        showDeklarasiConfirmModal(() => startDeklarasiAutofill());
       });
       return;
     }
 
-    startDeklarasiAutofill();
+    showDeklarasiConfirmModal(() => startDeklarasiAutofill());
   };
+
+  function showDeklarasiConfirmModal(onConfirm) {
+    const existing = document.getElementById('modal-deklarasi-confirm');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'modal-deklarasi-confirm';
+    modal.className = 'modal-overlay active';
+    modal.style.zIndex = '9999';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:400px; width:92%; padding:20px; border-radius:16px; background:#fff; box-shadow:0 20px 50px rgba(0,0,0,0.2);">
+        <h3 style="margin:0 0 8px 0; font-size:16px; font-weight:800; color:#0f172a;">⚠️ Konfirmasi Deklarasi ST</h3>
+        <p style="margin:0 0 12px 0; font-size:13px; color:#475569; line-height:1.5;">
+          Anda akan menjalankan autofill deklarasi untuk ST <strong>${currentSt?.st_number || '-'}</strong>.
+          Ketik <strong>yes</strong> di bawah ini untuk melanjutkan:
+        </p>
+        <input type="text" id="input-deklarasi-confirm" placeholder="Ketik yes..." autocomplete="off"
+          style="width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font-size:14px; margin-bottom:14px; outline:none;" />
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+          <button type="button" id="btn-cancel-deklarasi-confirm" style="padding:9px 14px; border:1px solid #cbd5e1; border-radius:10px; background:#fff; color:#334155; font-weight:700; font-size:13px; cursor:pointer;">Batal</button>
+          <button type="button" id="btn-proceed-deklarasi-confirm" disabled style="padding:9px 16px; border:none; border-radius:10px; background:#94a3b8; color:#fff; font-weight:700; font-size:13px; cursor:not-allowed;">Lanjutkan</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const inputEl = document.getElementById('input-deklarasi-confirm');
+    const proceedBtn = document.getElementById('btn-proceed-deklarasi-confirm');
+    const cancelBtn = document.getElementById('btn-cancel-deklarasi-confirm');
+
+    inputEl.addEventListener('input', () => {
+      const valid = inputEl.value.trim().toLowerCase() === 'yes';
+      proceedBtn.disabled = !valid;
+      proceedBtn.style.background = valid ? '#0f172a' : '#94a3b8';
+      proceedBtn.style.cursor = valid ? 'pointer' : 'not-allowed';
+    });
+
+    cancelBtn.onclick = () => modal.remove();
+    proceedBtn.onclick = () => {
+      if (inputEl.value.trim().toLowerCase() !== 'yes') return;
+      modal.remove();
+      onConfirm();
+    };
+    setTimeout(() => inputEl.focus(), 50);
+  }
 
   async function startDeklarasiAutofill() {
     if (!currentSt || !currentSt.id) return;
