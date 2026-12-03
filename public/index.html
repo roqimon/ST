@@ -141,6 +141,25 @@
       </div>
     </section>
 
+    <!-- Bulk Action Bar (muncul saat mode bulk select aktif) -->
+    <div id="bulk-action-bar" style="display:none; position:sticky; top:0; z-index:50; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; margin-bottom:10px; background:#eff6ff; border:1px solid #93c5fd; border-radius:12px; flex-wrap:wrap; box-shadow:0 4px 12px rgba(37,99,235,0.15);">
+      <span id="bulk-selected-count" style="font-size:12px; font-weight:800; color:#1d4ed8;">0 dipilih</span>
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <button type="button" id="btn-bulk-select-all" onclick="toggleSelectAllVisibleExpenses()"
+                style="background:#ffffff; border:1px solid #93c5fd; color:#1d4ed8; font-size:11.5px; font-weight:700; padding:6px 10px; border-radius:8px; cursor:pointer;">
+          Pilih Semua
+        </button>
+        <button type="button" id="btn-bulk-delete" onclick="executeBulkDelete()"
+                style="background:#ef4444; border:none; color:#ffffff; font-size:11.5px; font-weight:700; padding:6px 10px; border-radius:8px; cursor:pointer;">
+          🗑️ Hapus
+        </button>
+        <button type="button" id="btn-bulk-cancel" onclick="toggleBulkSelectMode(false)"
+                style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155; font-size:11.5px; font-weight:700; padding:6px 10px; border-radius:8px; cursor:pointer;">
+          Batal
+        </button>
+      </div>
+    </div>
+
     <!-- Container Grup Tanggal & List Pengeluaran -->
     <div id="st-hierarchy-container">
       <!-- Generated via app.js -->
@@ -672,7 +691,7 @@
 
       <div class="form-group" style="margin: 0;">
         <label class="form-label" id="split-amount-label">Total Nota Asli (Rp)</label>
-        <input type="number" id="split-total" class="form-control" placeholder="0" />
+        <input type="text" inputmode="numeric" id="split-total" class="form-control" placeholder="0" />
       </div>
 
       <div class="form-group" style="margin: 0;">

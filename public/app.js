@@ -1317,6 +1317,53 @@ function updateBulkActionBar() {
   }
 }
 
+function attachLongPressBulkSelect(row, expId) {
+  let timer = null;
+  let startX = 0;
+  let startY = 0;
+  row.style.userSelect = 'none';
+  row.style.webkitUserSelect = 'none';
+
+  const start = (e) => {
+    if (isBulkSelectMode) return;
+    if (e.type === 'mousedown' && e.button !== 0) return;
+    if (e.touches && e.touches[0]) {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    }
+    row._longPressTriggered = false;
+    timer = setTimeout(() => {
+      row._longPressTriggered = true;
+      selectedExpenseIds.add(expId);
+      toggleBulkSelectMode(true);
+    }, 200);
+  };
+  const cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const handleTouchMove = (e) => {
+    if (!timer || !e.touches || !e.touches[0]) return;
+    const dx = Math.abs(e.touches[0].clientX - startX);
+    const dy = Math.abs(e.touches[0].clientY - startY);
+    if (dx > 10 || dy > 10) {
+      cancel();
+    }
+  };
+  row.addEventListener('mousedown', start);
+  row.addEventListener('mouseup', cancel);
+  row.addEventListener('mouseleave', cancel);
+  row.addEventListener('touchstart', start, { passive: true });
+  row.addEventListener('touchend', cancel);
+  row.addEventListener('touchcancel', cancel);
+  row.addEventListener('touchmove', handleTouchMove, { passive: true });
+  row.addEventListener('contextmenu', (e) => {
+    if (row._longPressTriggered || timer) e.preventDefault();
+  });
+}
+
 window.executeBulkDelete = async function() {
   const ids = Array.from(selectedExpenseIds);
   if (ids.length === 0) return;
@@ -1479,8 +1526,13 @@ function renderStHierarchy() {
         row.style.borderColor = '#93c5fd';
       }
       row.title = isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau menghapus pengeluaran ini';
+      attachLongPressBulkSelect(row, exp.id);
       row.onclick = (e) => {
         e.stopPropagation();
+        if (row._longPressTriggered) {
+          row._longPressTriggered = false;
+          return;
+        }
         if (isBulkSelectMode) {
           if (selectedExpenseIds.has(exp.id)) selectedExpenseIds.delete(exp.id);
           else selectedExpenseIds.add(exp.id);
@@ -1581,7 +1633,7 @@ function renderStHierarchy() {
     stagingInfoBar.style.cssText = 'padding: 10px 14px; background: #fffdf5; border-bottom: 1px dashed #fef08a; display: flex; justify-content: space-between; align-items: center;';
     stagingInfoBar.innerHTML = `
       <div style="font-size: 11.5px; color: #78350f; font-weight: 600;">
-        Pengeluaran mandiri sebelum / di luar ST aktif. Klik nota untuk mengedit atau pindah ST.
+        Pengeluaran mandiri sebelum / di luar ST aktif
       </div>
       <button onclick="event.stopPropagation(); openStagingModal();" 
               style="background:#f59e0b; border:none; color:#ffffff; font-size:11px; font-weight:800; padding:5px 10px; border-radius:8px; cursor:pointer; white-space:nowrap; margin-left:8px;">
@@ -1602,8 +1654,13 @@ function renderStHierarchy() {
         row.style.borderColor = '#93c5fd';
       }
       row.title = isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau memindahkan ke ST';
+      attachLongPressBulkSelect(row, exp.id);
       row.onclick = (e) => {
         e.stopPropagation();
+        if (row._longPressTriggered) {
+          row._longPressTriggered = false;
+          return;
+        }
         if (isBulkSelectMode) {
           if (selectedExpenseIds.has(exp.id)) selectedExpenseIds.delete(exp.id);
           else selectedExpenseIds.add(exp.id);
@@ -3520,7 +3577,7 @@ function setupEventListeners() {
   document.getElementById('btn-save-split').onclick = async () => {
     const mode = document.getElementById('split-mode')?.value || 'split';
     const cat = document.getElementById('split-cat').value;
-    const totalAmount = parseInt(document.getElementById('split-total').value) || 0;
+    const totalAmount = parseInt((document.getElementById('split-total').value || '').replace(/\D/g, ''), 10) || 0;
     const checkedBoxes = document.querySelectorAll('.split-day-box:checked');
 
     if (totalAmount <= 0) {
@@ -4817,7 +4874,7 @@ function renderSplitDaysList() {
 
   const totalInput = document.getElementById('split-total');
   const updateSplitCalc = () => {
-    const totalAmount = parseInt(totalInput?.value) || 0;
+    const totalAmount = parseInt((totalInput?.value || '').replace(/\D/g, ''), 10) || 0;
     const checkedBoxes = document.querySelectorAll('.split-day-box:checked');
     const daysCountEl = document.getElementById('split-summary-days');
     const perDayEl = document.getElementById('split-summary-perday');
@@ -4961,9 +5018,17 @@ function renderSplitDaysList() {
         if (!rangeStart || (rangeStart && rangeEnd)) {
           rangeStart = iso;
           rangeEnd = null;
-          selectedIsos.clear();
-          selectedIsos.add(iso);
+        } else if (rangeStart === iso) {
+          // Klik 2 kali pada tanggal yang sama: toggle centang tanggal tersebut (untuk pilih banyak tanggal tidak urut)
+          if (selectedIsos.has(iso)) {
+            selectedIsos.delete(iso);
+          } else {
+            selectedIsos.add(iso);
+          }
+          rangeStart = null;
+          rangeEnd = null;
         } else {
+          // Klik tanggal berbeda: pilih rentang rangeStart -> iso
           rangeEnd = iso;
           const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
           const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
@@ -5006,25 +5071,29 @@ function renderSplitDaysList() {
   if (calContainer && !calContainer.dataset.swipeBound) {
     calContainer.dataset.swipeBound = '1';
     let touchStartX = 0;
+    let touchStartY = 0;
     calContainer.addEventListener('touchstart', (e) => {
       touchStartX = e.changedTouches[0].clientX;
+      touchStartY = e.changedTouches[0].clientY;
     }, { passive: true });
     calContainer.addEventListener('touchend', (e) => {
       const dx = e.changedTouches[0].clientX - touchStartX;
-      if (Math.abs(dx) < 40) return;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy)) return;
+      e.stopPropagation();
       if (dx < 0) {
-        splitCalMonth++;
-        if (splitCalMonth > 11) { splitCalMonth = 0; splitCalYear++; }
+        document.getElementById('split-cal-next')?.click();
       } else {
-        splitCalMonth--;
-        if (splitCalMonth < 0) { splitCalMonth = 11; splitCalYear--; }
+        document.getElementById('split-cal-prev')?.click();
       }
-      renderSplitCalendar();
     }, { passive: true });
   }
 
   if (totalInput) {
-    totalInput.oninput = updateSplitCalc;
+    totalInput.oninput = (e) => {
+      e.target.value = formatNumberInputWithDots(e.target.value);
+      updateSplitCalc();
+    };
   }
 
   document.getElementById('btn-split-select-all').onclick = () => {
