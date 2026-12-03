@@ -2561,6 +2561,20 @@ function setupEventListeners() {
   document.getElementById('modal-quick-upd')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeQuickUpdModal();
   });
+  const quickUpdSheet = document.querySelector('#modal-quick-upd .modal-sheet');
+  if (quickUpdSheet) {
+    let startX = 0;
+    let startY = 0;
+    quickUpdSheet.addEventListener('touchstart', (e) => {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    }, { passive: true });
+    quickUpdSheet.addEventListener('touchend', (e) => {
+      const dx = Math.abs(e.changedTouches[0].clientX - startX);
+      const dy = e.changedTouches[0].clientY - startY;
+      if (dy > 50 || dx > 60) closeQuickUpdModal();
+    }, { passive: true });
+  }
 
   document.getElementById('btn-quick-receipt')?.addEventListener('click', () => {
     const m = document.getElementById('modal-quick-receipt-source');
