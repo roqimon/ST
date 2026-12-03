@@ -559,17 +559,6 @@ async function loadStDetail(stId) {
       quickCard.style.display = locked ? 'none' : '';
     }
 
-    // Sembunyikan daftar duplikat di bawah jika ST sudah close atau terkunci
-    const homeExpListEl = document.getElementById('home-expense-list');
-    if (homeExpListEl) {
-      if (locked) {
-        homeExpListEl.style.display = 'none';
-        homeExpListEl.innerHTML = '';
-      } else {
-        homeExpListEl.style.display = '';
-        renderHomeExpenseList();
-      }
-    }
     updateExpenseNotesSuggestions();
 
     // Populate dropdowns in modals
