@@ -2137,6 +2137,7 @@ async function openWoPickerFor(target, returnModalId = null) {
   }
   renderFullWoPickerList('');
   showInlinePage('wo');
+  window.history.pushState({ woPickerOpen: true }, '');
 }
 
 function closeWoPickerAndReturn() {
@@ -5421,6 +5422,21 @@ if (!window.history.state || !window.history.state.rootGuard) {
 
 // Global Popstate Handler: Back button / Edge-swipe gesture di Android & iOS
 window.addEventListener('popstate', () => {
+  const woSec = document.getElementById('wo-inline-section');
+  if (woSec && woSec.style.display !== 'none') {
+    closeWoPickerAndReturn();
+    window.history.pushState({ appReady: true }, '');
+    return;
+  }
+
+  const reviewSec = document.getElementById('review-inline-section');
+  const stSec = document.getElementById('st-inline-section');
+  if ((reviewSec && reviewSec.style.display !== 'none') || (stSec && stSec.style.display !== 'none')) {
+    showInlinePage('home');
+    window.history.pushState({ appReady: true }, '');
+    return;
+  }
+
   if (openModalStack.length > 0) {
     // Tutup modal paling atas yang sedang terbuka
     const topId = openModalStack.pop();
