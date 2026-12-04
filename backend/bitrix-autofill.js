@@ -351,7 +351,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
 
     // 3. Simpan screenshot bukti sebelum/sesudah submit (full dari atas sampai bawah)
     await page.setViewportSize({ width: 1600, height: 900 });
-    await page.evaluate(() => {
+    const contentWidth = await page.evaluate(() => {
       const sidebarSelectors = [
         '#left-panel',
         '.bx-layout-inner-left',
@@ -364,6 +364,9 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
           el.style.display = 'none';
         });
       });
+      document.querySelectorAll('td').forEach((td) => {
+        if (td.style.whiteSpace === 'nowrap') td.style.whiteSpace = 'normal';
+      });
       document.querySelectorAll('div, main, form, section').forEach((el) => {
         const style = window.getComputedStyle(el);
         if (style.overflowY === 'auto' || style.overflowY === 'scroll' || el.scrollHeight > el.clientHeight + 20) {
@@ -375,7 +378,11 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
         if (el.scrollLeft) el.scrollLeft = 0;
       });
       window.scrollTo(0, 0);
+      return Math.max(1600, document.documentElement.scrollWidth + 40);
     });
+    if (contentWidth > 1600) {
+      await page.setViewportSize({ width: Math.min(contentWidth, 2400), height: 900 });
+    }
     await page.waitForTimeout(300);
 
     const shotName = `deklarasi_st_${st.id}_${Date.now()}.png`;
