@@ -4804,31 +4804,50 @@ function setupEventListeners() {
     setTimeout(() => inputEl.focus(), 50);
   }
 
-  async function startDeklarasiAutofill() {
+  async function startDeklarasiAutofill(autoSubmit = false) {
     if (!currentSt || !currentSt.id) return;
 
     const existing = document.getElementById('modal-deklarasi-progress');
     if (existing) existing.remove();
+
+    const allExpenses = [];
+    (currentDays || []).forEach(d => {
+      (d.expenses || []).forEach(exp => allExpenses.push({ ...exp, dayDate: d.date }));
+    });
+    const stNeedsWo = currentSt && currentSt.wo_required !== 0 && currentSt.wo_required !== false;
+    const missingWo = stNeedsWo ? allExpenses.filter(e => !e.wo_number || !String(e.wo_number).trim()) : [];
+    const missingReceipt = allExpenses.filter(e => {
+      const cat = (e.category || '').trim();
+      const desc = (e.description || '').trim();
+      const isUpd = /\bupd\b|upah\s*perjalanan\s*dinas/i.test(cat) || /\bupd\b|upah\s*perjalanan\s*dinas/i.test(desc);
+      return !isUpd && !e.receipt_path && !e.receipt_url;
+    });
+    const emptyKet = allExpenses.filter(e => !(e.keterangan || e.description || '').trim());
 
     const modal = document.createElement('div');
     modal.id = 'modal-deklarasi-progress';
     modal.className = 'modal-overlay active';
     modal.style.zIndex = '9999';
     modal.innerHTML = `
-      <div class="modal-card" style="max-width:420px; width:92%; padding:20px; border-radius:16px; background:#fff; box-shadow:0 20px 50px rgba(0,0,0,0.2);">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
-          <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">🚀 Autofill Deklarasi Bitrix</h3>
-          <button type="button" id="btn-close-deklarasi-progress" style="border:none; background:#f1f5f9; color:#475569; width:28px; height:28px; border-radius:999px; cursor:pointer; font-weight:700;">✕</button>
+      <div class="modal-card" style="max-width:720px; width:94%; max-height:90vh; display:flex; flex-direction:column; padding:22px; border-radius:18px; background:#ffffff; box-shadow:0 24px 60px rgba(15,23,42,0.22); border:1px solid #e2e8f0;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:10px; background:${autoSubmit ? '#ecfdf5' : '#eff6ff'}; font-size:17px;">${autoSubmit ? '✅' : '🚀'}</span>
+            <div>
+              <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">${autoSubmit ? 'Submit Deklarasi Bitrix24' : 'Preview Autofill Deklarasi'}</h3>
+              <div style="font-size:12px; color:#64748b;">ST <strong>${currentSt.st_number}</strong> — ${autoSubmit ? 'Mengirim &amp; Submit final ke Bitrix24' : 'Periksa hasil isian sebelum Submit'}</div>
+            </div>
+          </div>
+          <button type="button" id="btn-close-deklarasi-progress" style="border:none; background:#f1f5f9; color:#475569; width:30px; height:30px; border-radius:999px; cursor:pointer; font-weight:700;">✕</button>
         </div>
-        <p style="margin:0 0 12px 0; font-size:12.5px; color:#64748b;">
-          ST <strong>${currentSt.st_number}</strong> — Form akan diisi otomatis tanpa klik Submit.
-        </p>
-        <div id="deklarasi-progress-status" style="padding:12px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:13px; color:#1e293b; margin-bottom:12px;">
+        <div id="deklarasi-progress-status" style="padding:11px 14px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:13px; font-weight:600; color:#1e293b; margin-bottom:12px;">
           Mengirim permintaan ke antrean...
         </div>
-        <div id="deklarasi-progress-screenshot" style="display:none; margin-bottom:12px;"></div>
-        <div style="display:flex; justify-content:flex-end;">
-          <button type="button" id="btn-ok-deklarasi-progress" style="display:none; padding:9px 16px; border:none; border-radius:10px; background:#0f172a; color:#fff; font-weight:700; font-size:13px; cursor:pointer;">Tutup</button>
+        <div id="deklarasi-reminder-box" style="display:none; margin-bottom:12px; padding:12px 14px; border-radius:12px; background:#fffbeb; border:1px solid #fde68a; font-size:12.5px; color:#92400e;"></div>
+        <div id="deklarasi-progress-screenshot" style="display:none; margin-bottom:14px; overflow-y:auto; max-height:46vh; border:1px solid #e2e8f0; border-radius:12px; background:#f8fafc; padding:8px;"></div>
+        <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:auto;">
+          <button type="button" id="btn-ok-deklarasi-progress" style="display:none; padding:10px 16px; border:1px solid #cbd5e1; border-radius:10px; background:#ffffff; color:#334155; font-weight:700; font-size:13px; cursor:pointer;">Tutup</button>
+          <button type="button" id="btn-confirm-submit-deklarasi" style="display:none; padding:10px 18px; border:none; border-radius:10px; background:#059669; color:#ffffff; font-weight:700; font-size:13px; cursor:pointer; box-shadow:0 4px 12px rgba(5,150,105,0.25);">Konfirmasi &amp; Submit ke Bitrix</button>
         </div>
       </div>
     `;
@@ -4843,13 +4862,21 @@ function setupEventListeners() {
     document.getElementById('btn-ok-deklarasi-progress').onclick = closeModal;
 
     const statusEl = document.getElementById('deklarasi-progress-status');
+    const reminderEl = document.getElementById('deklarasi-reminder-box');
     const screenshotEl = document.getElementById('deklarasi-progress-screenshot');
     const okBtn = document.getElementById('btn-ok-deklarasi-progress');
+    const submitConfirmBtn = document.getElementById('btn-confirm-submit-deklarasi');
+
+    submitConfirmBtn.onclick = () => {
+      closeModal();
+      startDeklarasiAutofill(true);
+    };
 
     try {
       const res = await fetch(`/api/st/${currentSt.id}/declare`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoSubmit }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -4877,11 +4904,33 @@ function setupEventListeners() {
             statusEl.style.background = '#f0fdf4';
             statusEl.style.borderColor = '#bbf7d0';
             statusEl.style.color = '#166534';
-            statusEl.textContent = job.progress || 'Autofill selesai (belum disubmit).';
+            statusEl.textContent = autoSubmit
+              ? 'Deklarasi berhasil disubmit ke Bitrix24!'
+              : (job.progress || 'Preview form selesai (belum disubmit). Silakan periksa screenshot di bawah.');
+
+            if (!autoSubmit) {
+              const reminders = [];
+              if (missingWo.length > 0) reminders.push(`• <strong>${missingWo.length}</strong> pengeluaran tanpa Nomor WO (otomatis diisi <code>0</code>)`);
+              if (missingReceipt.length > 0) reminders.push(`• <strong>${missingReceipt.length}</strong> pengeluaran non-UPD tanpa Nota/Kuitansi`);
+              if (emptyKet.length > 0) reminders.push(`• <strong>${emptyKet.length}</strong> pengeluaran keterangan kosong (memakai fallback WO)`);
+              if (reminders.length > 0) {
+                reminderEl.style.display = 'block';
+                reminderEl.innerHTML = `<div style="font-weight:800; margin-bottom:4px;">💡 Reminder Data (Non-Blocking):</div>${reminders.join('<br>')}`;
+              }
+              submitConfirmBtn.style.display = 'inline-block';
+            }
+
             if (job.screenshot_path) {
-              const fileName = job.screenshot_path.split('/').pop();
+              const shotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
               screenshotEl.style.display = 'block';
-              screenshotEl.innerHTML = `<a href="/uploads/${fileName}" target="_blank" style="font-size:12.5px; font-weight:700; color:#2563eb; text-decoration:underline;">📸 Lihat Screenshot Bukti Pengisian</a>`;
+              screenshotEl.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                  <span style="font-size:12px; font-weight:700; color:#475569;">📸 Preview Form Bitrix24</span>
+                  <a href="${shotUrl}" target="_blank" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+                </div>
+                <a href="${shotUrl}" target="_blank" style="display:block;">
+                  <img src="${shotUrl}" alt="Preview Deklarasi" style="width:100%; height:auto; border-radius:8px; border:1px solid #cbd5e1;" />
+                </a>`;
             }
             okBtn.style.display = 'inline-block';
           } else if (job.status === 'failed') {

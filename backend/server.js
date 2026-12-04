@@ -980,8 +980,9 @@ app.post('/api/st/:id/declare', (req, res) => {
   }
 
   const userId = req.authUserId || DEFAULT_USER_ID;
-  const jobId = enqueueDeclarationJob(stId, userId);
-  res.json({ success: true, jobId, status: 'pending' });
+  const autoSubmit = Boolean(req.body?.autoSubmit);
+  const jobId = enqueueDeclarationJob(stId, userId, autoSubmit);
+  res.json({ success: true, jobId, status: 'pending', autoSubmit });
 });
 
 // Cek status job deklarasi

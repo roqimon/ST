@@ -108,7 +108,7 @@ function formatDeklarasiKeterangan(rawKet, woContext) {
   return ket || woContext;
 }
 
-export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress, steppedScreenshots = false }) {
+export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress, steppedScreenshots = false, autoSubmit = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
   };
@@ -226,10 +226,47 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       });
     });
 
-    // 3. Simpan screenshot bukti sebelum/sesudah submit
+    // 3. Simpan screenshot bukti sebelum/sesudah submit (full dari atas sampai bawah)
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.evaluate(() => {
+      const sidebarSelectors = [
+        '#left-panel',
+        '.bx-layout-inner-left',
+        '.menu-items-block',
+        '#menu-items-block',
+        '.b24-app-menu',
+      ];
+      sidebarSelectors.forEach((sel) => {
+        document.querySelectorAll(sel).forEach((el) => {
+          el.style.display = 'none';
+        });
+      });
+      document.querySelectorAll('div, main, form, section').forEach((el) => {
+        const style = window.getComputedStyle(el);
+        if (style.overflowY === 'auto' || style.overflowY === 'scroll' || el.scrollHeight > el.clientHeight + 20) {
+          el.style.overflow = 'visible';
+          el.style.overflowY = 'visible';
+          el.style.height = 'auto';
+          el.style.maxHeight = 'none';
+        }
+        if (el.scrollLeft) el.scrollLeft = 0;
+      });
+      window.scrollTo(0, 0);
+    });
+    await page.waitForTimeout(300);
+
     const shotName = `deklarasi_st_${st.id}_${Date.now()}.png`;
     const shotPath = path.join(screenshotDir, shotName);
     await page.screenshot({ path: shotPath, fullPage: true });
+
+    if (autoSubmit) {
+      log('Mengirim (Submit) deklarasi ke Bitrix24...');
+      const submitBtn = page.locator('button[type="submit"], input[type="submit"], #btnSubmit, .btn-submit').first();
+      await submitBtn.click({ timeout: 10000 });
+      await page.waitForLoadState('networkidle').catch(() => {});
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: shotPath, fullPage: true });
+    }
 
     const steppedUrls = [];
     if (steppedScreenshots) {

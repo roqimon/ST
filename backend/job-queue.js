@@ -2,14 +2,16 @@ import { db } from './db.js';
 import { runBitrixAutofill } from './bitrix-autofill.js';
 
 let isProcessing = false;
+const jobOptions = new Map();
 
-export function enqueueDeclarationJob(stId, userId) {
+export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
   const result = db.prepare(`
     INSERT INTO deklarasi_jobs (st_id, user_id, status, progress)
-    VALUES (?, ?, 'pending', 'Menunggu antrean...')
-  `).run(stId, userId);
+    VALUES (?, ?, 'pending', ?)
+  `).run(stId, userId, autoSubmit ? 'Menunggu antrean submit...' : 'Menunggu antrean preview...');
 
   const jobId = result.lastInsertRowid;
+  jobOptions.set(Number(jobId), { autoSubmit: Boolean(autoSubmit) });
   setImmediate(() => processQueue());
   return jobId;
 }
@@ -52,6 +54,9 @@ async function processQueue(uploadsDir = 'uploads') {
           ORDER BY e.date ASC, e.id ASC
         `).all(job.st_id);
 
+        const opts = jobOptions.get(Number(job.id)) || { autoSubmit: false };
+        jobOptions.delete(Number(job.id));
+
         const result = await runBitrixAutofill({
           st,
           dailyPlans,
@@ -59,6 +64,7 @@ async function processQueue(uploadsDir = 'uploads') {
           cookies: user?.bp_cookies,
           userDept: user?.dept || '',
           uploadsDir,
+          autoSubmit: opts.autoSubmit,
           onProgress: (msg) => {
             db.prepare(`
               UPDATE deklarasi_jobs
