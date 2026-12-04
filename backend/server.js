@@ -689,10 +689,30 @@ app.get('/api/expenses', (req, res) => {
   res.json(items);
 });
 
+function renameReceiptFile(file, { date, category, amount }) {
+  if (!file) return '';
+  const dStr = (date || '').trim();
+  const datePart = /^\d{4}-\d{2}-\d{2}/.test(dStr)
+    ? `${dStr.slice(8, 10)}-${dStr.slice(5, 7)}-${dStr.slice(0, 4)}`
+    : 'tanpa-tanggal';
+  const catPart = String(category || 'Pengeluaran').trim().replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Pengeluaran';
+  const amtPart = String(Math.round(Number(amount) || 0));
+  const rand4 = String(Math.floor(1000 + Math.random() * 9000));
+  const ext = path.extname(file.originalname || file.filename || '.jpg') || '.jpg';
+  const newName = `${datePart}_${catPart}_${amtPart}_${rand4}${ext}`;
+  const newPath = path.join(UPLOAD_DIR, newName);
+  try {
+    fs.renameSync(file.path, newPath);
+    return `/uploads/${newName}`;
+  } catch (_) {
+    return `/uploads/${file.filename}`;
+  }
+}
+
 // Single Expense Add (Bisa tanpa st_id / unassigned staging)
 app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   const { st_id, daily_plan_id, date, category, amount, keterangan, wo_number } = req.body;
-  const receipt_path = req.file ? `/uploads/${req.file.filename}` : '';
+  const receipt_path = renameReceiptFile(req.file, { date, category, amount });
 
   let parsedStId = null;
   const userId = req.authUserId || DEFAULT_USER_ID;
@@ -858,7 +878,13 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(expenseId);
   if (!existing) return res.status(404).json({ error: 'Pengeluaran tidak ditemukan' });
 
-  const receipt_path = req.file ? `/uploads/${req.file.filename}` : existing.receipt_path;
+  const receipt_path = req.file
+    ? renameReceiptFile(req.file, {
+        date: date || existing.date,
+        category: category || existing.category,
+        amount: amount !== undefined ? amount : existing.amount,
+      })
+    : existing.receipt_path;
 
   // Evaluasi st_id: bisa dipindahkan ke ST lain atau dilepas ke non-ST (null)
   let targetStId = existing.st_id;
