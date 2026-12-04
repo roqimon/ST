@@ -4748,7 +4748,19 @@ function setupEventListeners() {
     return { missingWo, missingReceipt };
   }
 
-  function runDeklarasiWithChecklist() {
+  async function runDeklarasiWithChecklist() {
+    try {
+      const token = localStorage.getItem('st_auth_token') || localStorage.getItem('token') || '';
+      const res = await fetch(`/api/st/${currentSt.id}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.st) currentSt = data.st;
+        if (Array.isArray(data.days)) currentDays = data.days;
+      }
+    } catch (_) {}
+
     const { missingWo, missingReceipt } = getDeklarasiMissingItems();
     if (missingWo.length > 0 || missingReceipt.length > 0) {
       showDeklarasiWarningModal(
