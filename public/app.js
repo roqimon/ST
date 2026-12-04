@@ -4713,11 +4713,13 @@ function setupEventListeners() {
     await loadStDetail(currentSt.id);
   };
 
-  // Deklarasi Button
-  document.getElementById('btn-deklarasi-action').onclick = () => {
+  // Deklarasi Button (event delegation agar selalu aktif)
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('#btn-deklarasi-action');
+    if (!btn) return;
     if (currentSt && isStFinished(currentSt)) return;
     showDeklarasiConfirmModal(() => startDeklarasiAutofill());
-  };
+  });
 
   function showDeklarasiConfirmModal(onConfirm) {
     const existing = document.getElementById('modal-deklarasi-confirm');
