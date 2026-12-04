@@ -3910,7 +3910,7 @@ function setupEventListeners() {
     const pillBg = status.complete ? '#dcfce7' : '#fee2e2';
     const pillColor = status.complete ? '#166534' : '#991b1b';
     const statusLabel = status.complete ? 'Lengkap' : `Kurang ${status.missing.join(' & ')}`;
-    const primaryLabel = showDateInsteadOfCategory ? exp.date : exp.category;
+    const primaryLabel = showDateInsteadOfCategory ? formatDateDmy(exp.date) : exp.category;
     const subParts = [];
     if (exp.description) subParts.push(exp.description);
     if (status.woText) subParts.push(`WO: ${status.woText}`);
