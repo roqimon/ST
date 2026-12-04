@@ -4731,6 +4731,7 @@ function setupEventListeners() {
     modal.style.zIndex = '9999';
     modal.style.display = 'flex';
     modal.style.opacity = '1';
+    modal.style.pointerEvents = 'auto';
     modal.style.alignItems = 'center';
     modal.style.justifyContent = 'center';
     modal.innerHTML = `
@@ -4797,6 +4798,7 @@ function setupEventListeners() {
     modal.style.zIndex = '9999';
     modal.style.display = 'flex';
     modal.style.opacity = '1';
+    modal.style.pointerEvents = 'auto';
     modal.style.alignItems = 'center';
     modal.style.justifyContent = 'center';
     modal.innerHTML = `
