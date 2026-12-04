@@ -79,6 +79,10 @@ async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
           },
         });
 
+        if (opts.autoSubmit) {
+          db.prepare("UPDATE surat_tugas SET status = 'ON_PROGRESS' WHERE id = ?").run(job.st_id);
+        }
+
         db.prepare(`
           UPDATE deklarasi_jobs
           SET status = 'completed', progress = 'Deklarasi selesai diproses.', screenshot_path = ?, updated_at = CURRENT_TIMESTAMP

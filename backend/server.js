@@ -1002,8 +1002,15 @@ app.get('/api/st/:id/check-completeness', (req, res) => {
 // Trigger deklarasi otomatis ke Bitrix24 (masuk antrean background)
 app.post('/api/st/:id/declare', (req, res) => {
   const stId = Number(req.params.id);
-  const st = db.prepare('SELECT id FROM surat_tugas WHERE id = ?').get(stId);
+  const st = db.prepare('SELECT id, status FROM surat_tugas WHERE id = ?').get(stId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+
+  const stStatus = (st.status || '').toUpperCase();
+  if (stStatus === 'ON_PROGRESS' || stStatus === 'DECLARED' || stStatus === 'CLOSED') {
+    return res.status(400).json({
+      error: 'Surat Tugas sedang dalam proses verifikasi atau sudah dideklarasikan. Tidak dapat deklarasi ulang kecuali direvisi/reject oleh admin.',
+    });
+  }
 
   const exps = db.prepare(`
     SELECT e.date, e.category, e.wo_number, e.keterangan, e.receipt_path,

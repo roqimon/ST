@@ -108,6 +108,66 @@ function formatDeklarasiKeterangan(rawKet, woContext) {
   return ket || woContext;
 }
 
+/**
+ * Memilih Lokasi dan menunggu opsi Detail Lokasi & Work Schedule termuat via AJAX Bitrix24.
+ */
+async function selectTripLokasiAndDetail(page, idx, lokasi) {
+  if (!lokasi) return;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      await page.locator(`#tripLokasi_${idx}`).selectOption('').catch(() => {});
+      await page.waitForTimeout(150);
+    }
+
+    await page.locator(`#tripLokasi_${idx}`).selectOption(lokasi).catch(() => {});
+
+    // Tunggu sampai AJAX getWSDetail selesai mengisi opsi #tripDetail_{idx}
+    await page.waitForFunction(
+      (rowIdx) => {
+        const el = document.querySelector(`#tripDetail_${rowIdx}`);
+        if (!el || el.options.length === 0) return false;
+        const overlay = document.querySelector('.bx-viewer-overlay');
+        return !overlay || window.getComputedStyle(overlay).display === 'none';
+      },
+      idx,
+      { timeout: 10000 }
+    ).catch(() => {});
+
+    const detailVal = await page.evaluate((rowIdx) => {
+      const el = document.querySelector(`#tripDetail_${rowIdx}`);
+      if (!el) return '';
+      const valid = Array.from(el.options).find((o) => o.value && o.value.trim() !== '');
+      return valid ? valid.value : '';
+    }, idx).catch(() => '');
+
+    if (!detailVal) continue;
+
+    await page.locator(`#tripDetail_${idx}`).selectOption(detailVal).catch(() => {});
+
+    // Tunggu sampai AJAX getWSSchedule selesai agar tidak bertabrakan dengan baris berikutnya
+    await page.waitForFunction(
+      (rowIdx) => {
+        const overlay = document.querySelector('.bx-viewer-overlay');
+        const overlayHidden = !overlay || window.getComputedStyle(overlay).display === 'none';
+        const label = document.querySelector(`#tripScheduleLabel_${rowIdx}`);
+        const hidden = document.querySelector(`#tripSchedule_${rowIdx}`);
+        const hasSchedule = (label && label.textContent.trim() !== '') || (hidden && hidden.value.trim() !== '');
+        return overlayHidden && hasSchedule;
+      },
+      idx,
+      { timeout: 10000 }
+    ).catch(() => {});
+
+    const isFilled = await page.evaluate((rowIdx) => {
+      const detailEl = document.querySelector(`#tripDetail_${rowIdx}`);
+      return Boolean(detailEl && detailEl.value && detailEl.value.trim() !== '');
+    }, idx).catch(() => false);
+
+    if (isFilled) return;
+  }
+}
+
 export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress, steppedScreenshots = false, autoSubmit = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
@@ -160,22 +220,11 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       const trip = mergedTrips[i];
       if (i > 0) {
         await page.evaluate(() => typeof addTrip === 'function' && addTrip());
+        await page.locator(`#tripLokasi_${i}`).waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
       }
       await page.locator(`#tripStart_${i}`).fill(trip.startDmy).catch(() => {});
       await page.locator(`#tripEnd_${i}`).fill(trip.endDmy).catch(() => {});
-      if (resolvedLokasi) {
-        await page.locator(`#tripLokasi_${i}`).selectOption(resolvedLokasi).catch(() => {});
-        await page.waitForTimeout(400);
-        const detailVal = await page.evaluate((idx) => {
-          const el = document.querySelector(`#tripDetail_${idx}`);
-          if (!el) return '';
-          const valid = Array.from(el.options).find(o => o.value && o.value.trim() !== '');
-          return valid ? valid.value : '';
-        }, i).catch(() => '');
-        if (detailVal) {
-          await page.locator(`#tripDetail_${i}`).selectOption(detailVal).catch(() => {});
-        }
-      }
+      await selectTripLokasiAndDetail(page, i, resolvedLokasi);
     }
 
     // 2. Isi Rincian Pengeluaran
