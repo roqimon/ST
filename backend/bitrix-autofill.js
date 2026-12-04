@@ -206,6 +206,80 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan Sync ulang terlebih dahulu.');
     }
 
+    // 0. Bersihkan baris lama jika form pernah disubmit sebelumnya (mis. status DECLINED)
+    log('Membersihkan isian form sebelumnya (jika ada)...');
+    await page.evaluate(() => {
+      const sections = [
+        { trPrefix: 'trTrip_id', removeFn: 'removeTrip' },
+        { trPrefix: 'trTax_id', removeFn: 'removeTax' },
+        { trPrefix: 'trBbm_id', removeFn: 'removeBbm' },
+        { trPrefix: 'trHotel_id', removeFn: 'removeHotel' },
+        { trPrefix: 'trMakan_id', removeFn: 'removeMakan' },
+        { trPrefix: 'trTaxi_id', removeFn: 'removeTaxi' },
+        { trPrefix: 'trTicket_id', removeFn: 'removeTicket' },
+        { trPrefix: 'trUpd_id', removeFn: 'removeUpd' },
+      ];
+      for (const { trPrefix, removeFn } of sections) {
+        for (let guard = 0; guard < 100; guard++) {
+          const rows = document.querySelectorAll(`tr[id^="${trPrefix}"]`);
+          if (rows.length <= 1) break;
+          if (typeof window[removeFn] === 'function') {
+            window[removeFn]();
+          } else {
+            rows[rows.length - 1].remove();
+          }
+        }
+      }
+
+      // Reset Trip baris 0
+      ['tripStart_0', 'tripEnd_0'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el._flatpickr && typeof el._flatpickr.clear === 'function') {
+          el._flatpickr.clear();
+        }
+        el.value = '';
+      });
+      const lok0 = document.getElementById('tripLokasi_0');
+      if (lok0) lok0.value = '';
+      const det0 = document.getElementById('tripDetail_0');
+      if (det0) det0.innerHTML = '';
+      const sch0 = document.getElementById('tripSchedule_0');
+      if (sch0) sch0.value = '';
+      const schLbl0 = document.getElementById('tripScheduleLabel_0');
+      if (schLbl0) schLbl0.textContent = '';
+
+      // Reset semua kategori pengeluaran baris 0
+      const prefixes = ['atax', 'bbm', 'hotel', 'makan', 'taxi', 'ticket', 'upd'];
+      for (const p of prefixes) {
+        const nilaiEl = document.getElementById(`${p}Nilai_0`);
+        if (nilaiEl) {
+          if (window.AutoNumeric && typeof window.AutoNumeric.getAutoNumericElement === 'function') {
+            const an = window.AutoNumeric.getAutoNumericElement(nilaiEl);
+            if (an) an.set(0);
+          }
+          nilaiEl.value = '0';
+          nilaiEl.dispatchEvent(new Event('input', { bubbles: true }));
+          nilaiEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const ketEl = document.getElementById(`${p}Keterangan_0`);
+        if (ketEl) ketEl.value = '';
+        const tglEl = document.getElementById(`${p}Tanggal_0`);
+        if (tglEl) {
+          if (tglEl._flatpickr && typeof tglEl._flatpickr.clear === 'function') {
+            tglEl._flatpickr.clear();
+          }
+          tglEl.value = '';
+        }
+        const nomEl = document.getElementById(`${p}Nomor_0`);
+        if (nomEl) nomEl.value = '';
+      }
+
+      if (typeof window.updateTotalNilaiNew === 'function') {
+        window.updateTotalNilaiNew();
+      }
+    });
+
     // 1. Isi Detail Perjalanan (deduplikasi tanggal)
     log(`Mengisi ${mergedTrips.length} baris Detail Perjalanan...`);
     const resolvedLokasi = await page.evaluate((dept) => {

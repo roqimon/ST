@@ -200,10 +200,15 @@ export function parseSuratTugasHtml(html) {
         const lokasi = cells[idxLokasi] || '';
         const no_deklarasi = (cells[idxNoDekl] || '').trim();
         const rawStatus = (cells[idxStatus] || '').trim();
+        const statusSteps = rawStatus.split(/\s*->\s*/).map(s => s.trim()).filter(Boolean);
+        const lastStep = statusSteps.length > 0 ? statusSteps[statusSteps.length - 1] : rawStatus;
+
         let status = 'ACTIVE';
-        if (/dept\s*head\s*\(\s*approved\s*\)|approved|confirmed|selesai|closed/i.test(rawStatus)) {
+        if (/declined?|reject|tolak|revis[ie]/i.test(lastStep)) {
+          status = 'DECLINED';
+        } else if (/dept\s*head\s*\(\s*approved\s*\)|completed|closed|selesai/i.test(lastStep)) {
           status = 'DECLARED';
-        } else if (no_deklarasi && no_deklarasi !== '-') {
+        } else if ((no_deklarasi && no_deklarasi !== '-') || /approved|confirmed/i.test(lastStep)) {
           status = 'ON_PROGRESS';
         }
         const hrefMatch = row.match(/href=["']([^"']*(?:deklarasi|detail|view|ID=)[^"']*)["']/i);

@@ -5248,8 +5248,17 @@ window.filterStPicker = function(filter) {
   renderStPickerList(cachedStPickerList);
 };
 
+function isStDeclined(st) {
+  if (!st) return false;
+  const rawStatus = (st.status || '').toUpperCase();
+  const steps = rawStatus.split(/\s*->\s*/).map(s => s.trim()).filter(Boolean);
+  const lastStep = steps.length > 0 ? steps[steps.length - 1] : rawStatus;
+  return /DECLINED?|REJECT|TOLAK|REVIS[IE]/.test(lastStep);
+}
+
 function isStFinished(st) {
   if (!st) return false;
+  if (isStDeclined(st)) return false;
   const rawStatus = (st.status || '').toUpperCase();
   return rawStatus.includes('APPROVED') || rawStatus.includes('CONFIRMED') || rawStatus.includes('COMPLETED') || rawStatus === 'CLOSED' || rawStatus.includes('DECLARED') || rawStatus.includes('SELESAI') || rawStatus.includes('DONE') || rawStatus.includes('VERIFIED') || rawStatus.includes('FINISH');
 }
@@ -5347,11 +5356,14 @@ function renderStPickerList(sts) {
       : (st.total_days ? `${st.total_days} Hari` : (isDeclared ? 'Selesai' : 'Aktif'));
 
     const isOnProg = isStOnProgress(st);
+    const isDeclined = isStDeclined(st);
     const statusBadge = isDeclared 
       ? '<span style="font-size:10px; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 7px; border-radius:8px; font-weight:800;">✅ SUDAH DEKLARASI</span>'
-      : (isOnProg
-        ? '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:8px; font-weight:800;">⏳ ON PROGRESS</span>'
-        : '<span style="font-size:10px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 7px; border-radius:8px; font-weight:800;">● BELUM DEKLARASI</span>');
+      : (isDeclined
+        ? '<span style="font-size:10px; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:2px 7px; border-radius:8px; font-weight:800;">⚠️ DECLINED / PERLU REVISI</span>'
+        : (isOnProg
+          ? '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:8px; font-weight:800;">⏳ ON PROGRESS</span>'
+          : '<span style="font-size:10px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 7px; border-radius:8px; font-weight:800;">● BELUM DEKLARASI</span>'));
 
     const cardBorder = isCurrent ? '2px solid #0284c7' : (!isDeclared ? '1.5px solid #f59e0b' : '1px solid #e2e8f0');
     const cardBg = isCurrent
