@@ -5041,11 +5041,13 @@ function setupEventListeners() {
       </div>
     `;
     document.body.appendChild(overlay);
+    const itemMap = new Map([...missingWo, ...missingReceipt].filter(e => e && e.id).map(e => [Number(e.id), e]));
     overlay.querySelectorAll('.deklarasi-missing-item').forEach(el => {
       el.onclick = () => {
         const expId = Number(el.dataset.expId);
+        const expObj = itemMap.get(expId);
         overlay.remove();
-        if (onEditItem && expId) onEditItem(expId);
+        if (onEditItem && expObj) onEditItem(expObj);
       };
     });
     document.getElementById('btn-warn-cancel').onclick = () => overlay.remove();
