@@ -3949,6 +3949,7 @@ function setupEventListeners() {
     const stData = stRes.ok ? await stRes.json() : {};
     const plans = stData.days || [];
     const expenses = expRes.ok ? await expRes.json() : [];
+    currentExpenses = expenses;
     container.innerHTML = '';
 
     const stNeedsWo = stData?.wo_required !== 0 && stData?.wo_required !== false && currentSt?.wo_required !== 0 && currentSt?.wo_required !== false;
