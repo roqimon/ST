@@ -2207,6 +2207,10 @@ async function openWoPickerFor(target, returnModalId = null) {
 }
 
 function closeWoPickerAndReturn() {
+  if (activeWoPickerTarget && activeWoPickerTarget.startsWith('split-day-')) {
+    showInlinePage('split');
+    return;
+  }
   showInlinePage('home');
   if (woPickerReturnModalId) {
     const modalToRestore = woPickerReturnModalId;
