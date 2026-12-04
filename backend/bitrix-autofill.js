@@ -106,7 +106,18 @@ function parseCookieHeader(cookieHeader) {
 /**
  * Menjalankan headless Playwright untuk mengisi form deklarasi Bitrix24.
  */
-export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress }) {
+function formatDeklarasiKeterangan(rawKet, woContext) {
+  let ket = (rawKet || '').trim();
+  if (/^bulk\s+upah\s+perjalanan\s+dinas(\s*\(\d+\s*hari\))?$/i.test(ket)) {
+    ket = 'Perjalanan Dinas';
+  } else if (/^split\s+hotel(\s*\(\d+\s*hari\))?$/i.test(ket)) {
+    ket = 'Penginapan Hotel';
+  }
+  if (ket && woContext) return `${ket} - ${woContext}`;
+  return ket || woContext;
+}
+
+export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress, steppedScreenshots = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
   };
@@ -199,7 +210,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
 
       const woDetail = [exp.wo_job_description, exp.wo_unit_model, exp.wo_serial_number].filter(Boolean).join(' ');
       const woContext = [woDetail, exp.wo_customer].filter(Boolean).join(' - ');
-      const finalKeterangan = (exp.keterangan || '').trim() || woContext;
+      const finalKeterangan = formatDeklarasiKeterangan(exp.keterangan, woContext);
       if (finalKeterangan) {
         await page.locator(`#${mapping.prefix}Keterangan_${idx}`).fill(finalKeterangan).catch(() => {});
       }
@@ -218,12 +229,65 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
     const shotName = `deklarasi_st_${st.id}_${Date.now()}.png`;
     const shotPath = path.join(screenshotDir, shotName);
     await page.screenshot({ path: shotPath, fullPage: true });
+
+    const steppedUrls = [];
+    if (steppedScreenshots) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => {
+        const selectors = [
+          '#left-panel',
+          '.bx-layout-inner-left',
+          '.menu-items-block',
+          '#menu-items-block',
+          '.b24-app-menu',
+        ];
+        selectors.forEach((sel) => {
+          document.querySelectorAll(sel).forEach((el) => {
+            el.style.display = 'none';
+          });
+        });
+      });
+      const ts = Date.now();
+      const scrollInfo = await page.evaluate(() => {
+        const candidates = [document.scrollingElement || document.documentElement, ...document.querySelectorAll('div, main, form')];
+        let maxScroll = (document.scrollingElement || document.documentElement).scrollHeight - (document.scrollingElement || document.documentElement).clientHeight;
+        for (const el of candidates) {
+          const diff = el.scrollHeight - el.clientHeight;
+          if (diff > maxScroll) maxScroll = diff;
+        }
+        return { maxScroll: Math.max(0, maxScroll) };
+      });
+      const steps = [0, 0.33, 0.66, 1];
+      for (let i = 0; i < steps.length; i++) {
+        const targetY = Math.round(scrollInfo.maxScroll * steps[i]);
+        await page.evaluate((y) => {
+          const candidates = [document.scrollingElement || document.documentElement, ...document.querySelectorAll('div, main, form')];
+          let best = document.scrollingElement || document.documentElement;
+          let maxScroll = best.scrollHeight - best.clientHeight;
+          for (const el of candidates) {
+            const diff = el.scrollHeight - el.clientHeight;
+            if (diff > maxScroll) {
+              maxScroll = diff;
+              best = el;
+            }
+          }
+          best.scrollTop = y;
+          window.scrollTo(0, y);
+        }, targetY);
+        await page.waitForTimeout(300);
+        const stepName = `deklarasi_st_${st.id}_${ts}_step${i + 1}.png`;
+        await page.screenshot({ path: path.join(screenshotDir, stepName), fullPage: false });
+        steppedUrls.push(`/uploads/screenshots/${stepName}`);
+      }
+    }
+
     log('Pengisian form selesai. Screenshot bukti tersimpan.');
 
     return {
       mergedTripsCount: mergedTrips.length,
       expensesCount: expenses.length,
       screenshotUrl: `/uploads/screenshots/${shotName}`,
+      steppedScreenshots: steppedUrls,
     };
   } finally {
     await browser.close();
