@@ -2071,7 +2071,14 @@ function updateEditExpDateLabel(dateStr) {
 
 let editExpSelectedFile = null;
 
-function openEditExpenseModal(exp) {
+function openEditExpenseModal(expOrId) {
+  const exp = (expOrId && typeof expOrId === 'object')
+    ? expOrId
+    : (Array.isArray(currentExpenses) ? currentExpenses.find(e => Number(e.id) === Number(expOrId)) : null);
+  if (!exp) {
+    alert('Data pengeluaran tidak ditemukan.');
+    return;
+  }
   activeEditingExpenseId = exp.id;
   editExpSelectedFile = null;
 
@@ -4103,12 +4110,27 @@ function setupEventListeners() {
         card.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
             <strong style="font-size:13.5px; color:#0f172a;">🏷️ ${cat} <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span></strong>
-            <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
+              <button type="button" class="review-cat-add-btn" data-cat="${escapeHtml(cat)}" title="Tambah ${escapeHtml(cat)}" style="width:26px; height:26px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:16px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;">+</button>
+            </div>
           </div>
           <div style="display:flex; flex-direction:column; gap:6px;">
             ${itemsHtml}
           </div>
         `;
+        const addBtn = card.querySelector('.review-cat-add-btn');
+        if (addBtn) {
+          addBtn.onclick = (e) => {
+            e.stopPropagation();
+            const catBtn = Array.from(document.querySelectorAll('#manual-cat-grid .cat-btn'))
+              .find(b => b.dataset.cat === cat);
+            if (catBtn) catBtn.click();
+            if (typeof window.openQuickAddExpense === 'function') {
+              window.openQuickAddExpense(getTodayDateStr());
+            }
+          };
+        }
         container.appendChild(card);
       });
     }
@@ -5633,6 +5655,18 @@ if (!window.history.state || !window.history.state.rootGuard) {
 
 // Global Popstate Handler: Back button / Edge-swipe gesture di Android & iOS
 window.addEventListener('popstate', () => {
+  if (openModalStack.length > 0) {
+    // Tutup modal paling atas yang sedang terbuka, tetap di halaman saat ini
+    const topId = openModalStack.pop();
+    const el = document.getElementById(topId);
+    if (el) {
+      el.classList.remove('open');
+      if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
+    }
+    window.history.pushState({ appReady: true }, '');
+    return;
+  }
+
   const woSec = document.getElementById('wo-inline-section');
   if (woSec && woSec.style.display !== 'none') {
     closeWoPickerAndReturn();
@@ -5640,22 +5674,19 @@ window.addEventListener('popstate', () => {
     return;
   }
 
-  const reviewSec = document.getElementById('review-inline-section');
-  const stSec = document.getElementById('st-inline-section');
-  if ((reviewSec && reviewSec.style.display !== 'none') || (stSec && stSec.style.display !== 'none')) {
+  const inlineSections = [
+    'review-inline-section',
+    'st-inline-section',
+    'split-inline-section',
+    'settings-inline-section'
+  ];
+  const hasOpenInline = inlineSections.some(id => {
+    const sec = document.getElementById(id);
+    return sec && sec.style.display !== 'none';
+  });
+  if (hasOpenInline) {
     showInlinePage('home');
     window.history.pushState({ appReady: true }, '');
-    return;
-  }
-
-  if (openModalStack.length > 0) {
-    // Tutup modal paling atas yang sedang terbuka
-    const topId = openModalStack.pop();
-    const el = document.getElementById(topId);
-    if (el) {
-      el.classList.remove('open');
-      if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
-    }
     return;
   }
 
