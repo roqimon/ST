@@ -143,7 +143,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
 
     const html = await page.content();
     if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD')) {
-      throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan login ulang.');
+      throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan Sync ulang terlebih dahulu.');
     }
 
     // 1. Isi Detail Perjalanan (deduplikasi tanggal)
