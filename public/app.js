@@ -4738,9 +4738,6 @@ function setupEventListeners() {
           missingWo.push({ ...exp, dayDate: d.date });
         }
       });
-      if (exps.length === 0 && (!d.wo_number || !String(d.wo_number).trim())) {
-        missingWo.push({ id: null, dayDate: d.date, category: 'Rencana Harian (PD)', description: 'Belum ada Nomor WO' });
-      }
     });
     const missingReceipt = allExpenses.filter(exp => {
       const cat = (exp.category || '').trim();
