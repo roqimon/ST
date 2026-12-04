@@ -4718,15 +4718,30 @@ function setupEventListeners() {
     await loadStDetail(currentSt.id);
   };
 
+  function formatDateDmy(iso) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(String(iso))) return iso || '-';
+    const [y, m, d] = String(iso).slice(0, 10).split('-');
+    return `${d}-${m}-${y}`;
+  }
+
   function getDeklarasiMissingItems() {
     const stNeedsWo = currentSt && currentSt.wo_required !== 0 && currentSt.wo_required !== false;
     if (!stNeedsWo) return { missingWo: [], missingReceipt: [] };
 
     const allExpenses = [];
+    const missingWo = [];
     (currentDays || []).forEach(d => {
-      (d.expenses || []).forEach(exp => allExpenses.push({ ...exp, dayDate: d.date }));
+      const exps = d.expenses || [];
+      exps.forEach(exp => {
+        allExpenses.push({ ...exp, dayDate: d.date });
+        if (!exp.wo_number || !String(exp.wo_number).trim()) {
+          missingWo.push({ ...exp, dayDate: d.date });
+        }
+      });
+      if (exps.length === 0 && (!d.wo_number || !String(d.wo_number).trim())) {
+        missingWo.push({ id: null, dayDate: d.date, category: 'Rencana Harian (PD)', description: 'Belum ada Nomor WO' });
+      }
     });
-    const missingWo = allExpenses.filter(exp => !exp.wo_number || !String(exp.wo_number).trim());
     const missingReceipt = allExpenses.filter(exp => {
       const cat = (exp.category || '').trim();
       const desc = (exp.description || '').trim();
@@ -4974,7 +4989,8 @@ function setupEventListeners() {
     const renderSection = (title, badgeColor, badgeBg, items) => {
       if (!items.length) return '';
       const listHtml = items.map(e => `
-        <div class="deklarasi-missing-item" data-exp-id="${e.id}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px; cursor:pointer; transition:background 0.15s;">
+        <div class="deklarasi-missing-item" data-exp-id="${e.id || ''}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px; cursor:pointer; transition:background 0.15s;">
+          <span style="font-weight:600; color:#1e293b;">${formatDateDmy(e.dayDate)} — ${e.category || e.description || 'Pengeluaran'}</span>
           <span style="font-weight:600; color:#1e293b;">${e.category || e.description || 'Pengeluaran'}</span>
           <span style="font-size:11.5px; color:#64748b;">${e.dayDate || '-'}</span>
         </div>
