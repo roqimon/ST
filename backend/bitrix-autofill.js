@@ -6,6 +6,7 @@ const BASE_URL = 'https://apps.binapertiwi.co.id';
 
 const CATEGORY_MAP = {
   UPD: { cat: 'Upah Perjalanan Dinas', prefix: 'upd', addFn: 'addUpd' },
+  'Upah Perjalanan Dinas': { cat: 'Upah Perjalanan Dinas', prefix: 'upd', addFn: 'addUpd' },
   Hotel: { cat: 'Hotel', prefix: 'hotel', addFn: 'addHotel' },
   Laundry: { cat: 'Hotel', prefix: 'hotel', addFn: 'addHotel' },
   Tiket: { cat: 'Ticket', prefix: 'ticket', addFn: 'addTicket' },
@@ -18,48 +19,38 @@ const CATEGORY_MAP = {
 };
 
 /**
- * Mengelompokkan baris berdasarkan No WO lalu menggabungkan rentang tanggal
- * yang sama atau saling beririsan agar tidak ada tanggal ganda di Detail Perjalanan.
+ * Mengelompokkan tanggal unik dari pengeluaran (maksimal 1 WO per tanggal, tanpa tanggal dobel),
+ * lalu menggabungkan hari berurutan dengan WO yang sama.
  */
 export function buildMergedTrips(rows) {
-  const groups = new Map();
+  const byDate = new Map();
 
   for (const r of rows) {
-    const wo = (r.wo_number || '').trim();
     const dateStr = (r.date || '').trim();
-    if (!wo || !dateStr) continue;
-
+    if (!dateStr) continue;
     const d = new Date(`${dateStr}T00:00:00`);
     if (Number.isNaN(d.getTime())) continue;
 
-    if (!groups.has(wo)) groups.set(wo, []);
-    groups.get(wo).push(d);
+    const wo = (r.wo_number && String(r.wo_number).trim()) ? String(r.wo_number).trim() : '0';
+    if (!byDate.has(dateStr)) {
+      byDate.set(dateStr, { date: d, wo });
+    } else if (byDate.get(dateStr).wo === '0' && wo !== '0') {
+      byDate.get(dateStr).wo = wo;
+    }
   }
 
-  if (groups.size === 0) return [];
+  if (byDate.size === 0) return [];
 
-  const rawRanges = [];
-  for (const [wo, dates] of groups.entries()) {
-    dates.sort((a, b) => a - b);
-    rawRanges.push({
-      start: dates[0],
-      end: dates[dates.length - 1],
-      wos: [wo],
-    });
-  }
-
-  rawRanges.sort((a, b) => a.start - b.start || a.end - b.end);
-
+  const sortedDays = Array.from(byDate.values()).sort((a, b) => a.date - b.date);
   const merged = [];
-  for (const item of rawRanges) {
+  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+  for (const item of sortedDays) {
     const last = merged[merged.length - 1];
-    if (last && item.start <= last.end) {
-      if (item.end > last.end) last.end = item.end;
-      for (const w of item.wos) {
-        if (!last.wos.includes(w)) last.wos.push(w);
-      }
+    if (last && last.wo === item.wo && (item.date - last.end) <= ONE_DAY_MS) {
+      last.end = item.date;
     } else {
-      merged.push({ start: item.start, end: item.end, wos: [...item.wos] });
+      merged.push({ start: item.date, end: item.date, wo: item.wo });
     }
   }
 
@@ -68,7 +59,7 @@ export function buildMergedTrips(rows) {
     endIso: m.end.toISOString().split('T')[0],
     startDmy: formatDmy(m.start),
     endDmy: formatDmy(m.end),
-    woNumbers: m.wos.join(', '),
+    woNumbers: m.wo,
   }));
 }
 
@@ -126,7 +117,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
     throw new Error('AUTH_EXPIRED: Cookie sesi Bitrix24 belum tersedia. Silakan sinkronisasi/login terlebih dahulu.');
   }
 
-  const mergedTrips = buildMergedTrips([...dailyPlans, ...expenses]);
+  const mergedTrips = buildMergedTrips(expenses);
   const screenshotDir = path.join(uploadsDir, 'screenshots');
   if (!fs.existsSync(screenshotDir)) fs.mkdirSync(screenshotDir, { recursive: true });
 
@@ -224,6 +215,17 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       }
     }
 
+    // Pastikan semua kolom Nomor WO (termasuk baris default seperti Airport Tax, Makan, Tiket) yang kosong terisi '0'
+    await page.evaluate(() => {
+      document.querySelectorAll('input[id*="Nomor_"]').forEach((el) => {
+        if (!el.value || !el.value.trim()) {
+          el.value = '0';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+    });
+
     // 3. Simpan screenshot bukti sebelum/sesudah submit
     const shotName = `deklarasi_st_${st.id}_${Date.now()}.png`;
     const shotPath = path.join(screenshotDir, shotName);
@@ -231,7 +233,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
 
     const steppedUrls = [];
     if (steppedScreenshots) {
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.setViewportSize({ width: 1600, height: 900 });
       await page.evaluate(() => {
         const selectors = [
           '#left-panel',
@@ -271,6 +273,10 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
             }
           }
           best.scrollTop = y;
+          best.scrollLeft = 0;
+          document.querySelectorAll('div, main, form, table').forEach((el) => {
+            if (el.scrollLeft) el.scrollLeft = 0;
+          });
           window.scrollTo(0, y);
         }, targetY);
         await page.waitForTimeout(300);
