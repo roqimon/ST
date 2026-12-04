@@ -3404,8 +3404,8 @@ function setupEventListeners() {
     const woVal = document.getElementById('manual-wo').value.trim();
     const notesVal = document.getElementById('manual-notes').value.trim();
 
-    if (!notesVal) {
-      alert('Keterangan wajib diisi.');
+    if (!woVal && !notesVal) {
+      alert('Keterangan wajib diisi jika belum ada WO.');
       return;
     }
 
