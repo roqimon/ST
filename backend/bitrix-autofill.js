@@ -214,9 +214,8 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       if (finalKeterangan) {
         await page.locator(`#${mapping.prefix}Keterangan_${idx}`).fill(finalKeterangan).catch(() => {});
       }
-      if (exp.wo_number && String(exp.wo_number).trim()) {
-        await page.locator(`#${mapping.prefix}Nomor_${idx}`).fill(String(exp.wo_number).trim()).catch(() => {});
-      }
+      const woValue = (exp.wo_number && String(exp.wo_number).trim()) ? String(exp.wo_number).trim() : '0';
+      await page.locator(`#${mapping.prefix}Nomor_${idx}`).fill(woValue).catch(() => {});
       if (mapping.prefix !== 'upd' && exp.receipt_path) {
         const absReceipt = path.join(uploadsDir, path.basename(exp.receipt_path));
         if (fs.existsSync(absReceipt)) {
