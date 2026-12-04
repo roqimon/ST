@@ -4716,44 +4716,6 @@ function setupEventListeners() {
   // Deklarasi Button
   document.getElementById('btn-deklarasi-action').onclick = () => {
     if (currentSt && isStFinished(currentSt)) return;
-
-    const allExpenses = [];
-    currentDays.forEach(d => {
-      (d.expenses || []).forEach(exp => {
-        allExpenses.push({ ...exp, dayDate: d.date });
-      });
-    });
-
-    const stNeedsWo = currentSt && currentSt.wo_required !== 0 && currentSt.wo_required !== false;
-    const missingWo = stNeedsWo
-      ? allExpenses.filter(exp => !exp.wo_number || !String(exp.wo_number).trim())
-      : [];
-
-    const missingReceipt = allExpenses.filter(exp => {
-      const cat = (exp.category || '').trim();
-      const desc = (exp.description || '').trim();
-      const isUpd = /\bupd\b|upah\s*perjalanan\s*dinas/i.test(cat) || /\bupd\b|upah\s*perjalanan\s*dinas/i.test(desc);
-      if (isUpd) return false;
-      return !exp.receipt_path && !exp.receipt_url;
-    });
-
-    const warnings = [];
-    if (missingWo.length > 0) {
-      const listWo = missingWo.map((e, idx) => `${idx + 1}. [${e.dayDate || '-'}] ${e.category || e.description || 'Pengeluaran'}`).join('\n');
-      warnings.push(`⚠️ Pengeluaran berikut belum memiliki Nomor WO (${missingWo.length} item):\n${listWo}`);
-    }
-    if (missingReceipt.length > 0) {
-      const listNota = missingReceipt.map((e, idx) => `${idx + 1}. [${e.dayDate || '-'}] ${e.category || e.description || 'Pengeluaran'}`).join('\n');
-      warnings.push(`⚠️ Pengeluaran berikut belum memiliki Nota/Kuitansi (${missingReceipt.length} item):\n${listNota}`);
-    }
-
-    if (warnings.length > 0) {
-      showDeklarasiWarningModal({ missingWo, missingReceipt }, () => {
-        showDeklarasiConfirmModal(() => startDeklarasiAutofill());
-      });
-      return;
-    }
-
     showDeklarasiConfirmModal(() => startDeklarasiAutofill());
   };
 
