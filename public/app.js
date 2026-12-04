@@ -841,6 +841,11 @@ async function loadStDetail(stId) {
     if (btnDeklarasi) {
       btnDeklarasi.style.display = locked ? 'none' : '';
     }
+
+    if (window.__deklarasiFixMode && typeof window.__runDeklarasiChecklist === 'function') {
+      window.__deklarasiFixMode = false;
+      setTimeout(() => window.__runDeklarasiChecklist(), 150);
+    }
   } catch (err) {
     console.error('Error load ST detail:', err);
   }
@@ -4713,12 +4718,47 @@ function setupEventListeners() {
     await loadStDetail(currentSt.id);
   };
 
+  function getDeklarasiMissingItems() {
+    const stNeedsWo = currentSt && currentSt.wo_required !== 0 && currentSt.wo_required !== false;
+    if (!stNeedsWo) return { missingWo: [], missingReceipt: [] };
+
+    const allExpenses = [];
+    (currentDays || []).forEach(d => {
+      (d.expenses || []).forEach(exp => allExpenses.push({ ...exp, dayDate: d.date }));
+    });
+    const missingWo = allExpenses.filter(exp => !exp.wo_number || !String(exp.wo_number).trim());
+    const missingReceipt = allExpenses.filter(exp => {
+      const cat = (exp.category || '').trim();
+      const desc = (exp.description || '').trim();
+      const isUpd = /\bupd\b|upah\s*perjalanan\s*dinas/i.test(cat) || /\bupd\b|upah\s*perjalanan\s*dinas/i.test(desc);
+      return !isUpd && !exp.receipt_path && !exp.receipt_url;
+    });
+    return { missingWo, missingReceipt };
+  }
+
+  function runDeklarasiWithChecklist() {
+    const { missingWo, missingReceipt } = getDeklarasiMissingItems();
+    if (missingWo.length > 0 || missingReceipt.length > 0) {
+      showDeklarasiWarningModal(
+        { missingWo, missingReceipt },
+        () => startDeklarasiAutofill(),
+        (expId) => {
+          window.__deklarasiFixMode = true;
+          openEditExpenseModal(expId);
+        }
+      );
+      return;
+    }
+    startDeklarasiAutofill();
+  }
+  window.__runDeklarasiChecklist = runDeklarasiWithChecklist;
+
   // Deklarasi Button (event delegation agar selalu aktif)
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('#btn-deklarasi-action');
     if (!btn) return;
     if (currentSt && isStFinished(currentSt)) return;
-    showDeklarasiConfirmModal(() => startDeklarasiAutofill());
+    showDeklarasiConfirmModal(() => runDeklarasiWithChecklist());
   });
 
   function showDeklarasiConfirmModal(onConfirm) {
@@ -4927,14 +4967,14 @@ function setupEventListeners() {
     }
   }
 
-  function showDeklarasiWarningModal({ missingWo, missingReceipt }, onProceed) {
+  function showDeklarasiWarningModal({ missingWo, missingReceipt }, onProceed, onEditItem) {
     const existing = document.getElementById('modal-deklarasi-warning');
     if (existing) existing.remove();
 
     const renderSection = (title, badgeColor, badgeBg, items) => {
       if (!items.length) return '';
       const listHtml = items.map(e => `
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px;">
+        <div class="deklarasi-missing-item" data-exp-id="${e.id}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px; cursor:pointer; transition:background 0.15s;">
           <span style="font-weight:600; color:#1e293b;">${e.category || e.description || 'Pengeluaran'}</span>
           <span style="font-size:11.5px; color:#64748b;">${e.dayDate || '-'}</span>
         </div>
@@ -4971,6 +5011,13 @@ function setupEventListeners() {
       </div>
     `;
     document.body.appendChild(overlay);
+    overlay.querySelectorAll('.deklarasi-missing-item').forEach(el => {
+      el.onclick = () => {
+        const expId = Number(el.dataset.expId);
+        overlay.remove();
+        if (onEditItem && expId) onEditItem(expId);
+      };
+    });
     document.getElementById('btn-warn-cancel').onclick = () => overlay.remove();
     document.getElementById('btn-warn-proceed').onclick = () => {
       overlay.remove();
