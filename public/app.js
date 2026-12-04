@@ -4729,6 +4729,10 @@ function setupEventListeners() {
     modal.id = 'modal-deklarasi-confirm';
     modal.className = 'modal-overlay active';
     modal.style.zIndex = '9999';
+    modal.style.display = 'flex';
+    modal.style.opacity = '1';
+    modal.style.alignItems = 'center';
+    modal.style.justifyContent = 'center';
     modal.innerHTML = `
       <div class="modal-card" style="max-width:400px; width:92%; padding:20px; border-radius:16px; background:#fff; box-shadow:0 20px 50px rgba(0,0,0,0.2);">
         <h3 style="margin:0 0 8px 0; font-size:16px; font-weight:800; color:#0f172a;">⚠️ Konfirmasi Deklarasi ST</h3>
@@ -4792,6 +4796,10 @@ function setupEventListeners() {
     modal.id = 'modal-deklarasi-progress';
     modal.className = 'modal-overlay active';
     modal.style.zIndex = '9999';
+    modal.style.display = 'flex';
+    modal.style.opacity = '1';
+    modal.style.alignItems = 'center';
+    modal.style.justifyContent = 'center';
     modal.innerHTML = `
       <div class="modal-card" style="max-width:720px; width:94%; max-height:90vh; display:flex; flex-direction:column; padding:22px; border-radius:18px; background:#ffffff; box-shadow:0 24px 60px rgba(15,23,42,0.22); border:1px solid #e2e8f0;">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
