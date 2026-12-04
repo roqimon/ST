@@ -962,7 +962,7 @@ app.get('/api/st/:id/check-completeness', (req, res) => {
   if (st.wo_required === 0 || st.wo_required === false) {
     return res.json({ missingWo: [], missingReceipt: [] });
   }
-  const exps = db.prepare('SELECT id, date AS dayDate, category, keterangan AS description, wo_number, receipt_path FROM expenses WHERE st_id = ? ORDER BY date ASC, id ASC').all(stId);
+  const exps = db.prepare('SELECT *, date AS dayDate, keterangan AS description FROM expenses WHERE st_id = ? ORDER BY date ASC, id ASC').all(stId);
   const missingWo = exps.filter(e => !e.wo_number || !String(e.wo_number).trim());
   const missingReceipt = exps.filter(e => {
     const cat = (e.category || '').trim();

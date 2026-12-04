@@ -5000,13 +5000,15 @@ function setupEventListeners() {
     const existing = document.getElementById('modal-deklarasi-warning');
     if (existing) existing.remove();
 
-    const renderSection = (title, badgeColor, badgeBg, items) => {
+    const renderSection = (title, badgeColor, badgeBg, badgeLabel, items) => {
       if (!items.length) return '';
       const listHtml = items.map(e => `
-        <div class="deklarasi-missing-item" data-exp-id="${e.id || ''}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px; cursor:pointer; transition:background 0.15s;">
-          <span style="font-weight:600; color:#1e293b;">${formatDateDmy(e.dayDate)} — ${e.category || e.description || 'Pengeluaran'}</span>
-          <span style="font-weight:600; color:#1e293b;">${e.category || e.description || 'Pengeluaran'}</span>
-          <span style="font-size:11.5px; color:#64748b;">${e.dayDate || '-'}</span>
+        <div class="deklarasi-missing-item" data-exp-id="${e.id || ''}" style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 11px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px; cursor:pointer; transition:background 0.15s;">
+          <div style="min-width:0;">
+            <div style="font-weight:700; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${formatDateDmy(e.dayDate)} — ${e.category || e.description || 'Pengeluaran'}</div>
+            ${e.keterangan ? `<div style="font-size:11.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${e.keterangan}</div>` : ''}
+          </div>
+          <span style="flex-shrink:0; font-size:11px; font-weight:700; color:${badgeColor}; background:${badgeBg}; padding:3px 8px; border-radius:999px;">${badgeLabel} • Edit →</span>
         </div>
       `).join('');
       return `
@@ -5032,8 +5034,8 @@ function setupEventListeners() {
             <div style="font-size:12px; color:#64748b;">Beberapa item belum lengkap, tetap lanjutkan?</div>
           </div>
         </div>
-        ${renderSection('Belum memiliki Nomor WO', '#b45309', '#fef3c7', missingWo)}
-        ${renderSection('Belum memiliki Nota / Kuitansi', '#0369a1', '#e0f2fe', missingReceipt)}
+        ${renderSection('Belum memiliki Nomor WO', '#b45309', '#fef3c7', 'Tanpa WO', missingWo)}
+        ${renderSection('Belum memiliki Nota / Kuitansi', '#0369a1', '#e0f2fe', 'Tanpa Nota', missingReceipt)}
         <div style="display:flex; gap:10px; margin-top:16px;">
           <button id="btn-warn-cancel" style="flex:1; padding:10px 14px; border-radius:10px; border:1px solid #cbd5e1; background:#ffffff; color:#334155; font-size:13px; font-weight:700; cursor:pointer;">Lengkapi Dulu</button>
           <button id="btn-warn-proceed" style="flex:1; padding:10px 14px; border-radius:10px; border:none; background:#0284c7; color:#ffffff; font-size:13px; font-weight:700; cursor:pointer;">Tetap Kirim</button>
