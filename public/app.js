@@ -4749,19 +4749,24 @@ function setupEventListeners() {
   }
 
   async function runDeklarasiWithChecklist() {
+    let missingWo = [];
+    let missingReceipt = [];
     try {
       const token = localStorage.getItem('st_auth_token') || localStorage.getItem('token') || '';
-      const res = await fetch(`/api/st/${currentSt.id}`, {
+      const res = await fetch(`/api/st/${currentSt.id}/check-completeness`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.st) currentSt = data.st;
-        if (Array.isArray(data.days)) currentDays = data.days;
+        missingWo = data.missingWo || [];
+        missingReceipt = data.missingReceipt || [];
+      } else {
+        ({ missingWo, missingReceipt } = getDeklarasiMissingItems());
       }
-    } catch (_) {}
+    } catch (_) {
+      ({ missingWo, missingReceipt } = getDeklarasiMissingItems());
+    }
 
-    const { missingWo, missingReceipt } = getDeklarasiMissingItems();
     if (missingWo.length > 0 || missingReceipt.length > 0) {
       showDeklarasiWarningModal(
         { missingWo, missingReceipt },

@@ -954,6 +954,25 @@ app.get('/api/st/:id/export-csv', (req, res) => {
   res.send(csv);
 });
 
+// Cek kelengkapan data deklarasi (khusus ST dengan wo_required)
+app.get('/api/st/:id/check-completeness', (req, res) => {
+  const stId = Number(req.params.id);
+  const st = db.prepare('SELECT id, wo_required FROM surat_tugas WHERE id = ?').get(stId);
+  if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+  if (st.wo_required === 0 || st.wo_required === false) {
+    return res.json({ missingWo: [], missingReceipt: [] });
+  }
+  const exps = db.prepare('SELECT id, date AS dayDate, category, keterangan AS description, wo_number, receipt_path FROM expenses WHERE st_id = ? ORDER BY date ASC, id ASC').all(stId);
+  const missingWo = exps.filter(e => !e.wo_number || !String(e.wo_number).trim());
+  const missingReceipt = exps.filter(e => {
+    const cat = (e.category || '').trim();
+    const desc = (e.description || '').trim();
+    const isUpd = /\bupd\b|upah\s*perjalanan\s*dinas/i.test(cat) || /\bupd\b|upah\s*perjalanan\s*dinas/i.test(desc);
+    return !isUpd && !e.receipt_path;
+  });
+  res.json({ missingWo, missingReceipt });
+});
+
 // Trigger deklarasi otomatis ke Bitrix24 (masuk antrean background)
 app.post('/api/st/:id/declare', (req, res) => {
   const stId = Number(req.params.id);
