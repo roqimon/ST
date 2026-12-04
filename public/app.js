@@ -363,7 +363,28 @@ async function triggerBackgroundAutoSync() {
     });
     if (!res.ok) return;
     localStorage.setItem('st_last_sync', String(Date.now()));
-    await loadInitialData();
+
+    // Refresh cache di background tanpa re-render penuh jika tidak ada perubahan
+    try {
+      const [woRes, stRes] = await Promise.all([
+        fetch('/api/wo?include_closed=true'),
+        fetch('/api/st')
+      ]);
+      if (woRes.ok) allMasterWos = await woRes.json();
+      if (stRes.ok) {
+        const newList = await stRes.json();
+        const prevSnapshot = JSON.stringify(cachedStPickerList || []);
+        const nextSnapshot = JSON.stringify(newList || []);
+        cachedStPickerList = newList;
+        if (prevSnapshot !== nextSnapshot) {
+          if (!currentSt && newList.length > 0) {
+            await loadStDetail(newList[0].id);
+          } else if (currentSt) {
+            await loadStDetail(currentSt.id);
+          }
+        }
+      }
+    } catch (e) {}
   } catch (err) {
     console.warn('[Auto-Sync] Gagal di background:', err?.message || err);
   }
