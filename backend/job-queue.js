@@ -1,5 +1,10 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { db } from './db.js';
 import { runBitrixAutofill } from './bitrix-autofill.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
 
 let isProcessing = false;
 const jobOptions = new Map();
@@ -20,7 +25,7 @@ export function getJobStatus(jobId) {
   return db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ?').get(jobId);
 }
 
-async function processQueue(uploadsDir = 'uploads') {
+async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
   if (isProcessing) return;
   isProcessing = true;
 
