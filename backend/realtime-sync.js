@@ -181,30 +181,49 @@ export function startSyncSchedulers({ db, executeUserSync }) {
   }, FAST_SYNC_INTERVAL_MS);
   if (typeof fastTimer.unref === 'function') fastTimer.unref();
 
-  // 2. Full Auto-Sync 24 jam: Semua akun di server, staggered merata agar aman hingga 100+ user
-  const fullTimer = setInterval(() => {
-    const users = db.prepare(`
-      SELECT id, username
-      FROM users
-      WHERE bp_login IS NOT NULL AND bp_login != ''
-        AND bp_password IS NOT NULL AND bp_password != ''
-    `).all();
-    if (users.length === 0) return;
+  // 2. Full Auto-Sync 24 jam: Antrean berurutan (tanpa menumpuk timer) + skip full-scan untuk akun kosong (0 WO & 0 ST)
+  let stopped = false;
+  let fullCronRunning = false;
+  const fullTimer = setInterval(async () => {
+    if (stopped || fullCronRunning) return;
+    fullCronRunning = true;
+    try {
+      const users = db.prepare(`
+        SELECT u.id, u.username,
+               (SELECT COUNT(*) FROM work_orders w WHERE w.user_id = u.id) AS wo_cnt,
+               (SELECT COUNT(*) FROM surat_tugas s WHERE s.user_id = u.id) AS st_cnt
+        FROM users u
+        WHERE u.bp_login IS NOT NULL AND u.bp_login != ''
+          AND u.bp_password IS NOT NULL AND u.bp_password != ''
+      `).all();
 
-    // Sebar jadwal tiap user dalam jendela maksimal 60 menit (min jeda 15 detik/user)
-    const spacingMs = Math.max(15000, Math.min(60000, Math.floor((60 * 60 * 1000) / users.length)));
-    users.forEach((user, idx) => {
-      if (isUserInAuthBackoff(user.id)) return;
-      setTimeout(() => {
-        enqueueBackgroundSync(user.id, { fastOnly: false }, () =>
-          executeUserSync(user.id, undefined, undefined, { forceFull: true, sessionPoolSize: 4 })
+      for (const user of users) {
+        if (stopped) break;
+        if (isUserInAuthBackoff(user.id)) continue;
+
+        const isEmptyAccount = Number(user.wo_cnt || 0) === 0 && Number(user.st_cnt || 0) === 0;
+        enqueueBackgroundSync(user.id, { fastOnly: isEmptyAccount }, () =>
+          executeUserSync(
+            user.id,
+            undefined,
+            undefined,
+            isEmptyAccount ? { fastOnly: true, sessionPoolSize: 2 } : { forceFull: true, sessionPoolSize: 4 }
+          )
         );
-      }, idx * spacingMs);
-    });
+
+        await new Promise((r) => {
+          const t = setTimeout(r, 8000);
+          if (typeof t.unref === 'function') t.unref();
+        });
+      }
+    } finally {
+      fullCronRunning = false;
+    }
   }, FULL_SYNC_INTERVAL_MS);
   if (typeof fullTimer.unref === 'function') fullTimer.unref();
 
   return () => {
+    stopped = true;
     clearInterval(fastTimer);
     clearInterval(fullTimer);
     closeAllSseClients();

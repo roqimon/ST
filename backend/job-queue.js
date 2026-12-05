@@ -7,7 +7,8 @@ import { broadcastUserEvent } from './realtime-sync.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
 
-let isProcessing = false;
+const MAX_CONCURRENT_JOBS = 2;
+let activeJobCount = 0;
 
 /**
  * Pulihkan job yang tertinggal saat server restart/crash.
@@ -61,10 +62,16 @@ export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
     };
   }
 
+  const aheadRow = db.prepare("SELECT COUNT(*) AS cnt FROM deklarasi_jobs WHERE status IN ('pending', 'running')").get();
+  const queuePosition = Number(aheadRow?.cnt || 0) + 1;
+  const initialProgress = queuePosition > 1
+    ? `Menunggu antrean (urutan ke-${queuePosition})...`
+    : (autoSubmit ? 'Menunggu antrean submit...' : 'Menunggu antrean preview...');
+
   const result = db.prepare(`
     INSERT INTO deklarasi_jobs (st_id, user_id, status, progress, auto_submit)
     VALUES (?, ?, 'pending', ?, ?)
-  `).run(stId, userId, autoSubmit ? 'Menunggu antrean submit...' : 'Menunggu antrean preview...', autoSubmitInt);
+  `).run(stId, userId, initialProgress, autoSubmitInt);
 
   const jobId = Number(result.lastInsertRowid);
   setImmediate(() => processQueue());
@@ -72,100 +79,113 @@ export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
     jobId,
     status: 'pending',
     autoSubmit: Boolean(autoSubmitInt),
+    queuePosition,
     deduplicated: false,
   };
 }
 
 export function getJobStatus(jobId, userId = null) {
-  if (userId !== null && userId !== undefined) {
-    return db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ? AND user_id = ?').get(jobId, userId);
+  const job = (userId !== null && userId !== undefined)
+    ? db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ? AND user_id = ?').get(jobId, userId)
+    : db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ?').get(jobId);
+
+  if (job && job.status === 'pending') {
+    const aheadRow = db.prepare("SELECT COUNT(*) AS cnt FROM deklarasi_jobs WHERE status IN ('pending', 'running') AND id < ?").get(job.id);
+    const pos = Number(aheadRow?.cnt || 0) + 1;
+    return {
+      ...job,
+      queue_position: pos,
+      progress: pos > 1 ? `Menunggu antrean (urutan ke-${pos})...` : job.progress,
+    };
   }
-  return db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ?').get(jobId);
+  return job;
 }
 
-async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
-  if (isProcessing) return;
-  isProcessing = true;
-
+async function runSingleJob(job, uploadsDir) {
   try {
-    while (true) {
-      const job = db.prepare(`
-        SELECT * FROM deklarasi_jobs
-        WHERE status = 'pending'
-        ORDER BY id ASC
-        LIMIT 1
-      `).get();
+    const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(job.st_id);
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);
+    const dailyPlans = db.prepare('SELECT * FROM daily_plans WHERE st_id = ? ORDER BY date ASC').all(job.st_id);
+    const expenses = db.prepare(`
+      SELECT e.*, wo.job_description AS wo_job_description, wo.unit_model AS wo_unit_model,
+             wo.serial_number AS wo_serial_number, wo.customer AS wo_customer
+      FROM expenses e
+      LEFT JOIN work_orders wo ON wo.wo_number = e.wo_number AND wo.user_id = ?
+      WHERE e.st_id = ?
+      ORDER BY e.date ASC, e.id ASC
+    `).all(job.user_id, job.st_id);
 
-      if (!job) break;
+    const autoSubmit = Boolean(job.auto_submit);
 
-      db.prepare(`
-        UPDATE deklarasi_jobs
-        SET status = 'running', progress = 'Memulai proses deklarasi...', updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(job.id);
-
-      try {
-        const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(job.st_id);
-        const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);
-        const dailyPlans = db.prepare('SELECT * FROM daily_plans WHERE st_id = ? ORDER BY date ASC').all(job.st_id);
-        const expenses = db.prepare(`
-          SELECT e.*, wo.job_description AS wo_job_description, wo.unit_model AS wo_unit_model,
-                 wo.serial_number AS wo_serial_number, wo.customer AS wo_customer
-          FROM expenses e
-          LEFT JOIN work_orders wo ON wo.wo_number = e.wo_number AND wo.user_id = ?
-          WHERE e.st_id = ?
-          ORDER BY e.date ASC, e.id ASC
-        `).all(job.user_id, job.st_id);
-
-        const autoSubmit = Boolean(job.auto_submit);
-
-        const result = await runBitrixAutofill({
-          st,
-          dailyPlans,
-          expenses,
-          cookies: user?.bp_cookies,
-          userDept: user?.dept || '',
-          uploadsDir,
-          autoSubmit,
-          onProgress: (msg) => {
-            db.prepare(`
-              UPDATE deklarasi_jobs
-              SET progress = ?, updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?
-            `).run(msg, job.id);
-          },
-        });
-
-        if (autoSubmit) {
-          db.prepare("UPDATE surat_tugas SET status = 'ON_PROGRESS' WHERE id = ?").run(job.st_id);
-        }
-
+    const result = await runBitrixAutofill({
+      st,
+      dailyPlans,
+      expenses,
+      cookies: user?.bp_cookies,
+      userDept: user?.dept || '',
+      uploadsDir,
+      autoSubmit,
+      onProgress: (msg) => {
         db.prepare(`
           UPDATE deklarasi_jobs
-          SET status = 'completed', progress = 'Deklarasi selesai diproses.', screenshot_path = ?, updated_at = CURRENT_TIMESTAMP
+          SET progress = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
-        `).run(result.screenshotUrl, job.id);
-        broadcastUserEvent(job.user_id, 'job_update', {
-          jobId: Number(job.id),
-          stId: Number(job.st_id),
-          status: 'completed',
-          autoSubmit,
-        });
-      } catch (err) {
-        db.prepare(`
-          UPDATE deklarasi_jobs
-          SET status = 'failed', progress = 'Gagal memproses deklarasi.', error_message = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `).run(err.message, job.id);
-        broadcastUserEvent(job.user_id, 'job_update', {
-          jobId: Number(job.id),
-          stId: Number(job.st_id),
-          status: 'failed',
-          error: err.message,
-        });
-      }
+        `).run(msg, job.id);
+      },
+    });
+
+    if (autoSubmit) {
+      db.prepare("UPDATE surat_tugas SET status = 'ON_PROGRESS' WHERE id = ?").run(job.st_id);
     }
-  } finally {
-    isProcessing = false;
+
+    db.prepare(`
+      UPDATE deklarasi_jobs
+      SET status = 'completed', progress = 'Deklarasi selesai diproses.', screenshot_path = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(result.screenshotUrl, job.id);
+    broadcastUserEvent(job.user_id, 'job_update', {
+      jobId: Number(job.id),
+      stId: Number(job.st_id),
+      status: 'completed',
+      autoSubmit,
+    });
+  } catch (err) {
+    db.prepare(`
+      UPDATE deklarasi_jobs
+      SET status = 'failed', progress = 'Gagal memproses deklarasi.', error_message = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(err.message, job.id);
+    broadcastUserEvent(job.user_id, 'job_update', {
+      jobId: Number(job.id),
+      stId: Number(job.st_id),
+      status: 'failed',
+      error: err.message,
+    });
+  }
+}
+
+function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
+  while (activeJobCount < MAX_CONCURRENT_JOBS) {
+    const job = db.prepare(`
+      SELECT * FROM deklarasi_jobs
+      WHERE status = 'pending'
+      ORDER BY id ASC
+      LIMIT 1
+    `).get();
+
+    if (!job) break;
+
+    const claimed = db.prepare(`
+      UPDATE deklarasi_jobs
+      SET status = 'running', progress = 'Memulai proses deklarasi...', updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND status = 'pending'
+    `).run(job.id);
+    if (claimed.changes === 0) continue;
+
+    activeJobCount++;
+    runSingleJob(job, uploadsDir).finally(() => {
+      activeJobCount--;
+      setImmediate(() => processQueue(uploadsDir));
+    });
   }
 }

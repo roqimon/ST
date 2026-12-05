@@ -205,6 +205,16 @@ export function initDatabase() {
     db.exec('ALTER TABLE deklarasi_jobs ADD COLUMN auto_submit INTEGER DEFAULT 0;');
   }
 
+  // Indexes untuk menjaga query tetap cepat seiring bertambahnya data
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_work_orders_user_created ON work_orders(user_id, bp_created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_expenses_user_st_date ON expenses(user_id, st_id, date DESC);
+    CREATE INDEX IF NOT EXISTS idx_surat_tugas_user_dates ON surat_tugas(user_id, start_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_deklarasi_jobs_st_status ON deklarasi_jobs(st_id, status);
+    CREATE INDEX IF NOT EXISTS idx_deklarasi_jobs_status_id ON deklarasi_jobs(status, id ASC);
+    CREATE INDEX IF NOT EXISTS idx_daily_plans_st_date ON daily_plans(st_id, date DESC);
+  `);
+
   // Default demo user if empty
   const userCheck = db.prepare('SELECT COUNT(*) as count FROM users').get();
   if (userCheck.count === 0) {
