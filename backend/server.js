@@ -4,11 +4,14 @@ import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
-import { db, initDatabase } from './db.js';
+import { db, initDatabase, checkpointWal } from './db.js';
 import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
 import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP } from './bp-sync.js';
-import { enqueueDeclarationJob, getJobStatus } from './job-queue.js';
+import { enqueueDeclarationJob, getJobStatus, recoverStaleJobs } from './job-queue.js';
 import { getOccupiedRanges, checkDateOverlap, formatDateDMY } from './date-lock.js';
+import { closeSharedBrowser } from './bitrix-autofill.js';
+import { startMaintenanceScheduler } from './maintenance.js';
+import { httpCompression } from './http-compression.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -48,28 +51,51 @@ const upload = multer({
 });
 
 initDatabase();
+recoverStaleJobs();
+const stopMaintenance = startMaintenanceScheduler(UPLOAD_DIR);
 
 const app = express();
-const PORT = 3005;
+const PORT = Number(process.env.PORT || 3005);
 
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3005,http://127.0.0.1:3005,https://st.bisabaca.web.id,https://st.bpservice.web.id')
   .split(',')
   .map(s => s.trim())
   .filter(Boolean);
 
+app.use(httpCompression());
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
-    return cb(new Error('Origin tidak diizinkan oleh CORS'));
+    const err = new Error('Origin tidak diizinkan oleh CORS');
+    err.statusCode = 403;
+    return cb(err);
   }
 }));
-app.use(express.json());
-app.use(express.static(path.join(ROOT_DIR, 'public')));
-app.use('/uploads', express.static(UPLOAD_DIR));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.static(path.join(ROOT_DIR, 'public'), {
+  maxAge: '1h',
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    } else if (/\.(png|jpg|jpeg|webp|ico|svg)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+    }
+  }
+}));
+app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d' }));
 
-// Auth middleware for all /api/* routes except /api/auth/login
+app.get('/api/health', (req, res) => {
+  try {
+    db.prepare('SELECT 1').get();
+    res.json({ status: 'ok', uptimeSeconds: Math.round(process.uptime()) });
+  } catch (err) {
+    res.status(500).json({ status: 'error', error: err.message });
+  }
+});
+
+// Auth middleware for all /api/* routes except /api/auth/login and /api/health
 app.use('/api', (req, res, next) => {
-  if (req.path === '/auth/login') return next();
+  if (req.path === '/auth/login' || req.path === '/health') return next();
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const payload = verifyToken(token);
@@ -441,13 +467,19 @@ app.post('/api/user/bp-account', (req, res) => {
 });
 
 // SYNC DATA (WO & SURAT TUGAS & PROFIL) FROM apps.binapertiwi.co.id
-app.post('/api/wo/sync', async (req, res) => {
-  try {
-    const userId = Number(req.body?.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
-    let { bp_login, bp_password } = req.body;
-    
+const syncInFlight = new Map();
+
+async function executeUserSync(userId, overrideLogin, overridePassword) {
+  if (syncInFlight.has(userId)) {
+    return syncInFlight.get(userId);
+  }
+
+  const runPromise = (async () => {
+    let bp_login = overrideLogin;
+    let bp_password = overridePassword;
+
     const user = db.prepare('SELECT bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
-    
+
     if (!bp_login || !bp_password) {
       if (user && user.bp_login && user.bp_password) {
         bp_login = user.bp_login;
@@ -456,9 +488,9 @@ app.post('/api/wo/sync', async (req, res) => {
     }
 
     if (!bp_login || !bp_password) {
-      return res.status(400).json({
-        error: 'Akun portal Bina Pertiwi belum disetting. Silakan masukkan Username & Password akun apps.binapertiwi Anda.'
-      });
+      const err = new Error('Akun portal Bina Pertiwi belum disetting. Silakan masukkan Username & Password akun apps.binapertiwi Anda.');
+      err.statusCode = 400;
+      throw err;
     }
 
     // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies
@@ -523,12 +555,14 @@ app.post('/api/wo/sync', async (req, res) => {
       for (const m of missingWos) {
         try {
           const fRes = await fetch(`https://apps.binapertiwi.co.id/workorder/lists.php?apply_filter=Y&FIND=${encodeURIComponent(m.wo_number)}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': result.cookies }
+            headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': result.cookies },
+            signal: AbortSignal.timeout(12000)
           });
           const found = parseWorkOrderHtml(await fRes.text()).find(w => w.wo_number === m.wo_number);
           if (found?.detail_path) {
             const dRes = await fetch(`https://apps.binapertiwi.co.id${found.detail_path}`, {
-              headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': result.cookies }
+              headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': result.cookies },
+              signal: AbortSignal.timeout(12000)
             });
             const d = parseWorkOrderDetailHtml(await dRes.text());
             if (d.unit_model || d.serial_number || d.customer) {
@@ -655,7 +689,7 @@ app.post('/api/wo/sync', async (req, res) => {
     const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
     const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 
-    res.json({
+    return {
       success: true,
       synced_wo_count: woCount,
       synced_st_count: stCount,
@@ -663,14 +697,31 @@ app.post('/api/wo/sync', async (req, res) => {
       message: `Berhasil menyinkronkan ${stCount} Surat Tugas & ${woCount} Work Order aktif dari portal Bina Pertiwi.`,
       work_orders: updatedWos,
       surat_tugas: updatedSts
-    });
+    };
+  })().finally(() => {
+    syncInFlight.delete(userId);
+  });
+
+  syncInFlight.set(userId, runPromise);
+  return runPromise;
+}
+
+async function handleSyncRequest(req, res) {
+  try {
+    const userId = Number(req.body?.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
+    const { bp_login, bp_password } = req.body || {};
+    const payload = await executeUserSync(userId, bp_login, bp_password);
+    res.json(payload);
   } catch (err) {
     console.error('[BP Sync Error]', err.message);
-    res.status(500).json({
+    res.status(err.statusCode || 500).json({
       error: err.message || 'Gagal menyinkronkan data dari portal Bina Pertiwi.'
     });
   }
-});
+}
+
+app.post('/api/wo/sync', handleSyncRequest);
+app.post('/api/sync', handleSyncRequest);
 
 // ==================== EXPENSES API ====================
 app.get('/api/expenses', (req, res) => {
@@ -1033,8 +1084,12 @@ app.post('/api/st/:id/declare', (req, res) => {
 
   const userId = req.authUserId || DEFAULT_USER_ID;
   const autoSubmit = Boolean(req.body?.autoSubmit);
-  const jobId = enqueueDeclarationJob(stId, userId, autoSubmit);
-  res.json({ success: true, jobId, status: 'pending', autoSubmit });
+  try {
+    const jobInfo = enqueueDeclarationJob(stId, userId, autoSubmit);
+    res.json({ success: true, ...jobInfo });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memasukkan job deklarasi ke antrean.' });
+  }
 });
 
 // Cek status job deklarasi
@@ -1044,32 +1099,91 @@ app.get('/api/jobs/:jobId', (req, res) => {
   res.json(job);
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+// Global error handler agar error Multer, CORS, JSON parse, dll. mengembalikan JSON yang rapi
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+
+  if (err instanceof multer.MulterError) {
+    const msg = err.code === 'LIMIT_FILE_SIZE'
+      ? 'Ukuran file terlalu besar. Maksimal 5 MB.'
+      : `Gagal upload file: ${err.message}`;
+    return res.status(400).json({ error: msg });
+  }
+
+  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+    return res.status(400).json({ error: 'Format payload JSON tidak valid.' });
+  }
+
+  const statusCode = err.statusCode || err.status || 400;
+  console.error('[Express Error]', err.message || err);
+  res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 500).json({
+    error: err.message || 'Terjadi kesalahan pada server.'
+  });
+});
+
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+let autoSyncTimer = null;
+
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`[ST Server] Running on http://localhost:${PORT}`);
 
-  // Auto-sync terjadwal setiap 24 jam
-  const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
-  setInterval(async () => {
-    try {
-      const user = db.prepare('SELECT id, username, bp_login, bp_password FROM users WHERE id = ?').get(DEFAULT_USER_ID);
-      if (!user || !user.bp_login || !user.bp_password) return;
-      const token = signToken({ userId: user.id, username: user.username });
-      const res = await fetch(`http://127.0.0.1:${PORT}/api/sync`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: '{}'
-      });
-      if (res.ok) {
-        const data = await res.json();
-        console.log(`[Auto-Sync 24h] Selesai: ${data.synced_wo_count || 0} WO, ${data.synced_st_count || 0} ST`);
-      } else {
-        console.warn(`[Auto-Sync 24h] Gagal status ${res.status}`);
+  // Auto-sync terjadwal setiap 24 jam untuk seluruh user yang telah menautkan akun BP
+  autoSyncTimer = setInterval(async () => {
+    const users = db.prepare(`
+      SELECT id, username
+      FROM users
+      WHERE bp_login IS NOT NULL AND bp_login != ''
+        AND bp_password IS NOT NULL AND bp_password != ''
+    `).all();
+
+    for (const user of users) {
+      try {
+        const data = await executeUserSync(user.id);
+        console.log(`[Auto-Sync 24h] User ${user.username}: ${data.synced_wo_count || 0} WO, ${data.synced_st_count || 0} ST`);
+      } catch (err) {
+        console.error(`[Auto-Sync 24h] Error user ${user.username}:`, err.message);
       }
-    } catch (err) {
-      console.error('[Auto-Sync 24h] Error:', err.message);
     }
   }, TWENTY_FOUR_HOURS_MS);
+  if (typeof autoSyncTimer.unref === 'function') autoSyncTimer.unref();
+});
+
+let isShuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[ST Server] Menerima ${signal}, memulai graceful shutdown...`);
+
+  const forceExitTimer = setTimeout(() => {
+    console.error('[ST Server] Shutdown timeout, memaksa keluar.');
+    process.exit(1);
+  }, 10000);
+  if (typeof forceExitTimer.unref === 'function') forceExitTimer.unref();
+
+  if (autoSyncTimer) clearInterval(autoSyncTimer);
+  stopMaintenance();
+
+  await new Promise((resolve) => {
+    server.close(() => resolve());
+  });
+
+  await closeSharedBrowser();
+  checkpointWal('TRUNCATE');
+  try {
+    db.close();
+  } catch (err) {
+    console.warn('[Database] Gagal menutup DB saat shutdown:', err.message);
+  }
+
+  console.log('[ST Server] Shutdown selesai dengan rapi.');
+  process.exit(0);
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('unhandledRejection', (reason) => {
+  console.error('[Unhandled Rejection]', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Uncaught Exception]', err);
 });

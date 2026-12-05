@@ -168,6 +168,71 @@ async function selectTripLokasiAndDetail(page, idx, lokasi) {
   }
 }
 
+const IDLE_BROWSER_TIMEOUT_MS = 3 * 60 * 1000;
+let sharedBrowser = null;
+let browserLaunchPromise = null;
+let idleCloseTimer = null;
+
+function clearIdleBrowserTimer() {
+  if (idleCloseTimer) {
+    clearTimeout(idleCloseTimer);
+    idleCloseTimer = null;
+  }
+}
+
+function scheduleIdleBrowserClose() {
+  clearIdleBrowserTimer();
+  idleCloseTimer = setTimeout(() => {
+    closeSharedBrowser().catch((err) => {
+      console.warn('[Playwright] Gagal menutup idle browser:', err.message);
+    });
+  }, IDLE_BROWSER_TIMEOUT_MS);
+  if (typeof idleCloseTimer.unref === 'function') idleCloseTimer.unref();
+}
+
+async function getSharedBrowser() {
+  clearIdleBrowserTimer();
+  if (sharedBrowser && sharedBrowser.isConnected()) {
+    return sharedBrowser;
+  }
+  if (!browserLaunchPromise) {
+    browserLaunchPromise = chromium
+      .launch({ headless: true, args: ['--disable-dev-shm-usage'] })
+      .then((browser) => {
+        sharedBrowser = browser;
+        browser.on('disconnected', () => {
+          if (sharedBrowser === browser) sharedBrowser = null;
+          clearIdleBrowserTimer();
+        });
+        return browser;
+      })
+      .finally(() => {
+        browserLaunchPromise = null;
+      });
+  }
+  return browserLaunchPromise;
+}
+
+export async function closeSharedBrowser() {
+  clearIdleBrowserTimer();
+  if (browserLaunchPromise) {
+    try {
+      await browserLaunchPromise;
+    } catch {
+      // Abaikan error saat launch yang gagal
+    }
+  }
+  if (sharedBrowser) {
+    const browser = sharedBrowser;
+    sharedBrowser = null;
+    try {
+      await browser.close();
+    } catch {
+      // Browser mungkin sudah tertutup
+    }
+  }
+}
+
 export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress, steppedScreenshots = false, autoSubmit = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
@@ -181,11 +246,12 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
   const screenshotDir = path.join(uploadsDir, 'screenshots');
   if (!fs.existsSync(screenshotDir)) fs.mkdirSync(screenshotDir, { recursive: true });
 
-  log('Membuka browser headless...');
-  const browser = await chromium.launch({ headless: true });
+  log('Menyiapkan browser headless...');
+  const browser = await getSharedBrowser();
+  let context = null;
 
   try {
-    const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+    context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
     const cookieList = parseCookieHeader(cookies);
     if (cookieList.length > 0) {
       await context.addCookies(cookieList);
@@ -385,9 +451,9 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
     }
     await page.waitForTimeout(300);
 
-    const shotName = `deklarasi_st_${st.id}_${Date.now()}.png`;
+    const shotName = `deklarasi_st_${st.id}_${Date.now()}.jpg`;
     const shotPath = path.join(screenshotDir, shotName);
-    await page.screenshot({ path: shotPath, fullPage: true });
+    await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
 
     if (autoSubmit) {
       log('Mengirim (Submit) deklarasi ke Bitrix24...');
@@ -395,7 +461,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       await submitBtn.click({ timeout: 10000 });
       await page.waitForLoadState('networkidle').catch(() => {});
       await page.waitForTimeout(1500);
-      await page.screenshot({ path: shotPath, fullPage: true });
+      await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
     }
 
     const steppedUrls = [];
@@ -447,8 +513,8 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
           window.scrollTo(0, y);
         }, targetY);
         await page.waitForTimeout(300);
-        const stepName = `deklarasi_st_${st.id}_${ts}_step${i + 1}.png`;
-        await page.screenshot({ path: path.join(screenshotDir, stepName), fullPage: false });
+        const stepName = `deklarasi_st_${st.id}_${ts}_step${i + 1}.jpg`;
+        await page.screenshot({ path: path.join(screenshotDir, stepName), type: 'jpeg', quality: 82, fullPage: false });
         steppedUrls.push(`/uploads/screenshots/${stepName}`);
       }
     }
@@ -462,6 +528,9 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       steppedScreenshots: steppedUrls,
     };
   } finally {
-    await browser.close();
+    if (context) {
+      await context.close().catch(() => {});
+    }
+    scheduleIdleBrowserClose();
   }
 }

@@ -1,8 +1,36 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SECRET_FILE_PATH = path.join(__dirname, '..', '.app-secret');
+const LEGACY_SECRET_KEY = crypto
+  .createHash('sha256')
+  .update('bp-st-deklarasi-default-secret-2026')
+  .digest();
+
+function resolveAppSecret() {
+  if (process.env.APP_SECRET && process.env.APP_SECRET.trim()) {
+    return process.env.APP_SECRET.trim();
+  }
+  try {
+    if (fs.existsSync(SECRET_FILE_PATH)) {
+      const existing = fs.readFileSync(SECRET_FILE_PATH, 'utf8').trim();
+      if (existing) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SECRET_FILE_PATH, generated + '\n', { mode: 0o600 });
+    return generated;
+  } catch (err) {
+    console.warn('[Crypto] Gagal membaca/membuat .app-secret, memakai fallback:', err.message);
+    return 'bp-st-deklarasi-default-secret-2026';
+  }
+}
 
 const SECRET_KEY = crypto
   .createHash('sha256')
-  .update(process.env.APP_SECRET || 'bp-st-deklarasi-default-secret-2026')
+  .update(resolveAppSecret())
   .digest();
 
 /**
@@ -19,6 +47,17 @@ export function encryptSecret(plaintext) {
   return `enc:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
+function tryDecryptWithKey(stored, key) {
+  const [, ivHex, tagHex, dataHex] = stored.split(':');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(dataHex, 'hex')),
+    decipher.final()
+  ]);
+  return decrypted.toString('utf8');
+}
+
 /**
  * Decrypt an AES-256-GCM encrypted string, or return as-is if legacy plaintext.
  */
@@ -27,16 +66,14 @@ export function decryptSecret(stored) {
   if (!stored.startsWith('enc:')) return stored;
 
   try {
-    const [, ivHex, tagHex, dataHex] = stored.split(':');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', SECRET_KEY, Buffer.from(ivHex, 'hex'));
-    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataHex, 'hex')),
-      decipher.final()
-    ]);
-    return decrypted.toString('utf8');
+    return tryDecryptWithKey(stored, SECRET_KEY);
   } catch {
-    return null;
+    try {
+      // Fallback kompatibilitas untuk data terenkripsi sebelum .app-secret digenerate
+      return tryDecryptWithKey(stored, LEGACY_SECRET_KEY);
+    } catch {
+      return null;
+    }
   }
 }
 

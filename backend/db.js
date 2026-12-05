@@ -8,9 +8,19 @@ const __dirname = path.dirname(__filename);
 const dbPath = path.join(__dirname, '..', 'data.sqlite');
 export const db = new DatabaseSync(dbPath);
 
-// Enable WAL for performance & concurrency, and enforce foreign keys
+// Enable WAL for performance & concurrency, busy timeout, and enforce foreign keys
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA synchronous = NORMAL;');
+db.exec('PRAGMA busy_timeout = 5000;');
 db.exec('PRAGMA foreign_keys = ON;');
+
+export function checkpointWal(mode = 'TRUNCATE') {
+  try {
+    db.exec(`PRAGMA wal_checkpoint(${mode});`);
+  } catch (err) {
+    console.warn('[Database] WAL checkpoint warning:', err.message);
+  }
+}
 
 export function initDatabase() {
   db.exec(`
@@ -87,6 +97,7 @@ export function initDatabase() {
       user_id INTEGER NOT NULL,
       status TEXT DEFAULT 'pending',
       progress TEXT DEFAULT 'Menunggu antrean...',
+      auto_submit INTEGER DEFAULT 0,
       screenshot_path TEXT,
       error_message TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -129,6 +140,12 @@ export function initDatabase() {
   }
   if (!woColumns.includes('user_id')) {
     db.exec('ALTER TABLE work_orders ADD COLUMN user_id INTEGER DEFAULT 1;');
+  }
+
+  // Auto-migration columns for deklarasi_jobs table
+  const jobColumns = db.prepare('PRAGMA table_info(deklarasi_jobs)').all().map(c => c.name);
+  if (!jobColumns.includes('auto_submit')) {
+    db.exec('ALTER TABLE deklarasi_jobs ADD COLUMN auto_submit INTEGER DEFAULT 0;');
   }
 
   // Default demo user if empty

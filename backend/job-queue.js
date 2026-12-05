@@ -7,18 +7,72 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
 
 let isProcessing = false;
-const jobOptions = new Map();
+
+/**
+ * Pulihkan job yang tertinggal saat server restart/crash.
+ * Job 'running' ditandai gagal agar tidak dieksekusi ulang tanpa konfirmasi (mencegah double-submit),
+ * sedangkan job 'pending' akan diproses ulang oleh antrean.
+ */
+export function recoverStaleJobs() {
+  const staleRunning = db.prepare(`
+    UPDATE deklarasi_jobs
+    SET status = 'failed',
+        progress = 'Proses terhenti karena server restart.',
+        error_message = 'Proses deklarasi terputus karena server restart. Silakan jalankan ulang.',
+        updated_at = CURRENT_TIMESTAMP
+    WHERE status = 'running'
+  `).run();
+
+  if (staleRunning.changes > 0) {
+    console.warn(`[JobQueue] Menandai ${staleRunning.changes} job 'running' yang tertinggal sebagai 'failed'.`);
+  }
+
+  const pendingCount = db.prepare("SELECT COUNT(*) as cnt FROM deklarasi_jobs WHERE status = 'pending'").get();
+  if (pendingCount && pendingCount.cnt > 0) {
+    console.log(`[JobQueue] Melanjutkan ${pendingCount.cnt} job 'pending' dari antrean.`);
+    setImmediate(() => processQueue());
+  }
+}
 
 export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
-  const result = db.prepare(`
-    INSERT INTO deklarasi_jobs (st_id, user_id, status, progress)
-    VALUES (?, ?, 'pending', ?)
-  `).run(stId, userId, autoSubmit ? 'Menunggu antrean submit...' : 'Menunggu antrean preview...');
+  const autoSubmitInt = autoSubmit ? 1 : 0;
 
-  const jobId = result.lastInsertRowid;
-  jobOptions.set(Number(jobId), { autoSubmit: Boolean(autoSubmit) });
+  // Cegah duplikasi antrean untuk ST yang sama saat masih pending/running
+  const existing = db.prepare(`
+    SELECT id, status, auto_submit
+    FROM deklarasi_jobs
+    WHERE st_id = ? AND status IN ('pending', 'running')
+    ORDER BY id DESC
+    LIMIT 1
+  `).get(stId);
+
+  if (existing) {
+    if (Number(existing.auto_submit || 0) !== autoSubmitInt) {
+      const err = new Error('Deklarasi untuk Surat Tugas ini sedang diproses. Tunggu hingga selesai sebelum memulai mode lain.');
+      err.statusCode = 409;
+      throw err;
+    }
+    return {
+      jobId: Number(existing.id),
+      status: existing.status,
+      autoSubmit: Boolean(existing.auto_submit),
+      deduplicated: true,
+    };
+  }
+
+  const result = db.prepare(`
+    INSERT INTO deklarasi_jobs (st_id, user_id, status, progress, auto_submit)
+    VALUES (?, ?, 'pending', ?, ?)
+  `).run(stId, userId, autoSubmit ? 'Menunggu antrean submit...' : 'Menunggu antrean preview...', autoSubmitInt);
+
+  const jobId = Number(result.lastInsertRowid);
   setImmediate(() => processQueue());
-  return jobId;
+  return {
+    jobId,
+    status: 'pending',
+    autoSubmit: Boolean(autoSubmitInt),
+    deduplicated: false,
+  };
 }
 
 export function getJobStatus(jobId) {
@@ -59,8 +113,7 @@ async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
           ORDER BY e.date ASC, e.id ASC
         `).all(job.st_id);
 
-        const opts = jobOptions.get(Number(job.id)) || { autoSubmit: false };
-        jobOptions.delete(Number(job.id));
+        const autoSubmit = Boolean(job.auto_submit);
 
         const result = await runBitrixAutofill({
           st,
@@ -69,7 +122,7 @@ async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
           cookies: user?.bp_cookies,
           userDept: user?.dept || '',
           uploadsDir,
-          autoSubmit: opts.autoSubmit,
+          autoSubmit,
           onProgress: (msg) => {
             db.prepare(`
               UPDATE deklarasi_jobs
@@ -79,7 +132,7 @@ async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
           },
         });
 
-        if (opts.autoSubmit) {
+        if (autoSubmit) {
           db.prepare("UPDATE surat_tugas SET status = 'ON_PROGRESS' WHERE id = ?").run(job.st_id);
         }
 
