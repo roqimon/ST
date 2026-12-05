@@ -4175,6 +4175,7 @@ function setupEventListeners() {
 
     const stNeedsWo = stData?.wo_required !== 0 && stData?.wo_required !== false && currentSt?.wo_required !== 0 && currentSt?.wo_required !== false;
     const planByDate = new Map(plans.map(p => [p.date, p]));
+    const updExpenseDates = new Set(expenses.filter(e => e.category === 'Upah Perjalanan Dinas').map(e => e.date));
     let totalItems = expenses.length;
     let completeItems = 0;
     let totalAllExp = 0;
@@ -4186,7 +4187,9 @@ function setupEventListeners() {
       }
     });
     plans.forEach(p => {
-      totalAllExp += Number(p.upd_amount) || 0;
+      if (!updExpenseDates.has(p.date)) {
+        totalAllExp += Number(p.upd_amount) || 0;
+      }
     });
 
     const summaryBadge = document.getElementById('review-summary-badge');
@@ -4221,7 +4224,7 @@ function setupEventListeners() {
         if (reviewFilterIncomplete && dayExps.length > 0 && filteredExps.length === 0) return;
         renderedGroups++;
 
-        const updAmount = Number(plan?.upd_amount) || 0;
+        const updAmount = updExpenseDates.has(date) ? 0 : (Number(plan?.upd_amount) || 0);
         const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0) + updAmount;
         const woText = plan?.wo_number || dayExps.find(e => e.wo_number)?.wo_number || 'Tanpa WO';
         const woBg = woText === 'Tanpa WO' ? '#f1f5f9' : '#eff6ff';
@@ -4267,13 +4270,15 @@ function setupEventListeners() {
       });
     } else {
       // Group by Category
-      const updPlans = plans.filter(p => (Number(p.upd_amount) || 0) > 0);
       const expByCat = new Map();
       expenses.forEach(e => {
         const cat = e.category || 'Lainnya';
         if (!expByCat.has(cat)) expByCat.set(cat, []);
         expByCat.get(cat).push(e);
       });
+      const updPlans = expByCat.has('Upah Perjalanan Dinas')
+        ? []
+        : plans.filter(p => (Number(p.upd_amount) || 0) > 0);
       const allCats = Array.from(expByCat.keys()).sort();
       if (allCats.length === 0 && updPlans.length === 0) {
         container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Belum ada pengeluaran tercatat.</div>';
