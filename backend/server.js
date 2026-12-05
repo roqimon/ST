@@ -553,13 +553,14 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     const completeWoRows = db.prepare(`
       SELECT wo_number FROM work_orders
       WHERE user_id = ?
+        AND detail_checked_at IS NOT NULL
         AND (
           (unit_model IS NOT NULL AND unit_model != ''
            AND serial_number IS NOT NULL AND serial_number != ''
            AND customer IS NOT NULL AND customer != '' AND customer NOT GLOB '[0-9]*'
            AND customer NOT IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer')
            AND bp_created_at IS NOT NULL AND bp_created_at != '')
-          OR (detail_checked_at IS NOT NULL AND detail_checked_at >= datetime('now', '-7 days') AND customer NOT GLOB '[0-9]*' AND bp_created_at IS NOT NULL AND bp_created_at != '')
+          OR (detail_checked_at >= datetime('now', '-7 days') AND customer NOT GLOB '[0-9]*' AND bp_created_at IS NOT NULL AND bp_created_at != '')
         )
     `).all(userId);
     const knownCompleteWoSet = new Set(completeWoRows.map(r => r.wo_number));
@@ -630,7 +631,14 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
         serial_number = CASE WHEN excluded.serial_number != '' THEN excluded.serial_number ELSE work_orders.serial_number END,
         job_description = excluded.job_description,
         status = excluded.status,
-        bp_created_at = CASE WHEN excluded.bp_created_at != '' THEN excluded.bp_created_at ELSE work_orders.bp_created_at END,
+        bp_created_at = CASE
+          WHEN excluded.bp_created_at != '' AND (
+            excluded.detail_checked_at IS NOT NULL
+            OR work_orders.bp_created_at IS NULL
+            OR work_orders.bp_created_at = ''
+          ) THEN excluded.bp_created_at
+          ELSE work_orders.bp_created_at
+        END,
         detail_checked_at = COALESCE(excluded.detail_checked_at, work_orders.detail_checked_at)
     `);
 
