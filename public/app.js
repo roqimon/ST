@@ -148,6 +148,25 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
         }
       };
     } else {
+      const bootUserId = Number(u.id);
+      const syncSessionTab = () => {
+        const latestUser = window.getStUser();
+        const latestToken = localStorage.getItem('st_token');
+        if (!latestUser || !latestToken || Number(latestUser.id) !== bootUserId) {
+          location.reload();
+        }
+      };
+      window.addEventListener('storage', (e) => {
+        if (e.key === 'st_token' || e.key === 'st_user') {
+          syncSessionTab();
+        }
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          syncSessionTab();
+        }
+      });
+
       const logoutBtn = document.getElementById('btn-logout-user');
       if (logoutBtn) {
         logoutBtn.style.display = 'inline-flex';

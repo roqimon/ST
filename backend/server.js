@@ -423,7 +423,13 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(401).json({ error: 'Login Apps Bina Pertiwi gagal: ' + (err.message || 'Kredensial tidak valid') });
   }
 
-  let user = db.prepare('SELECT id, username, fullname, bp_login FROM users WHERE username = ? OR bp_login = ?').get(cleanUser, cleanUser);
+  let user = db.prepare(`
+    SELECT id, username, fullname, bp_login
+    FROM users
+    WHERE username = ? OR bp_login = ?
+    ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END ASC, id ASC
+    LIMIT 1
+  `).get(cleanUser, cleanUser, cleanUser);
 
   try {
     const encryptedPass = encryptSecret(password);
@@ -437,7 +443,7 @@ app.post('/api/auth/login', async (req, res) => {
       );
       user = { id: info.lastInsertRowid, username: cleanUser, fullname: cleanUser, bp_login: cleanUser };
     } else {
-      db.prepare('UPDATE users SET bp_login = ?, bp_password = ?, bp_cookies = ?, fullname = ? WHERE id = ?').run(
+      db.prepare("UPDATE users SET bp_login = ?, bp_password = ?, bp_cookies = ?, fullname = COALESCE(NULLIF(fullname, ''), ?) WHERE id = ?").run(
         cleanUser,
         encryptedPass,
         cookies || null,
@@ -478,18 +484,31 @@ app.post('/api/user/bp-account', (req, res) => {
     return res.status(400).json({ error: 'Username BP wajib diisi' });
   }
 
+  const cleanBpLogin = bp_login.trim();
+  const conflictUser = db.prepare('SELECT id FROM users WHERE (username = ? OR bp_login = ?) AND id != ?').get(cleanBpLogin, cleanBpLogin, userId);
+  if (conflictUser) {
+    return res.status(409).json({ error: 'NRP/Akun BP tersebut sudah terdaftar pada akun lain. Silakan Logout lalu Login langsung menggunakan NRP tersebut.' });
+  }
+
+  const currentUser = db.prepare('SELECT bp_login FROM users WHERE id = ?').get(userId);
+  const loginChanged = currentUser && currentUser.bp_login !== cleanBpLogin;
+
   if (bp_password) {
     db.prepare(`
       UPDATE users 
-      SET bp_login = ?, bp_password = ?
+      SET bp_login = ?, bp_password = ?,
+          bp_cookies = CASE WHEN ? THEN NULL ELSE bp_cookies END,
+          bp_cookies_updated_at = CASE WHEN ? THEN NULL ELSE bp_cookies_updated_at END
       WHERE id = ?
-    `).run(bp_login.trim(), encryptSecret(bp_password), userId);
+    `).run(cleanBpLogin, encryptSecret(bp_password), loginChanged ? 1 : 0, loginChanged ? 1 : 0, userId);
   } else {
     db.prepare(`
       UPDATE users 
-      SET bp_login = ?
+      SET bp_login = ?,
+          bp_cookies = CASE WHEN ? THEN NULL ELSE bp_cookies END,
+          bp_cookies_updated_at = CASE WHEN ? THEN NULL ELSE bp_cookies_updated_at END
       WHERE id = ?
-    `).run(bp_login.trim(), userId);
+    `).run(cleanBpLogin, loginChanged ? 1 : 0, loginChanged ? 1 : 0, userId);
   }
 
   clearUserAuthError(userId);
@@ -554,8 +573,12 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
       }])
     );
 
+    const activeCookie = (overrideLogin && user?.bp_login && overrideLogin.trim() !== user.bp_login)
+      ? null
+      : (user?.bp_cookies || null);
+
     // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies + Incremental/Fast Fetch
-    const result = await syncBitrixData(bp_login, bp_password, user?.bp_cookies || null, {
+    const result = await syncBitrixData(bp_login, bp_password, activeCookie, {
       existingWoCount,
       knownCompleteWoSet,
       knownStMap,
