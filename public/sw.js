@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v3';
+const CACHE_NAME = 'st-bp-v4';
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,6 +6,8 @@ const APP_SHELL = [
   './app.js',
   './manifest.json',
   './bp_logo.png',
+  './favicon.png',
+  './apple-touch-icon.png',
   './icon-192.png',
   './icon-512.png'
 ];
