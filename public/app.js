@@ -169,10 +169,14 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
 
       const logoutBtn = document.getElementById('btn-logout-user');
       if (logoutBtn) {
-        logoutBtn.style.display = 'inline-flex';
+        logoutBtn.style.display = 'flex';
         logoutBtn.title = `Keluar dari akun ${u.username} & login akun lain`;
         logoutBtn.onclick = () => {
-          if (confirm(`Keluar dari akun ${u.username} dan login dengan akun lain?`)) {
+          const latestUser = window.getStUser() || u;
+          const label = latestUser.fullname && latestUser.fullname !== latestUser.username
+            ? `${latestUser.fullname} (${latestUser.nrp || latestUser.username})`
+            : (latestUser.nrp || latestUser.username);
+          if (confirm(`Keluar dari akun ${label} dan login dengan akun lain?`)) {
             window.logoutStUser();
           }
         };
@@ -3577,7 +3581,50 @@ function setupEventListeners() {
     } catch {}
     return { daily: d, overnight: o };
   };
+  const updateSettingsAccountCard = (userObj) => {
+    const avatarEl = document.getElementById('settings-user-avatar');
+    const nameEl = document.getElementById('settings-user-name');
+    const metaEl = document.getElementById('settings-user-meta');
+    if (!userObj) return;
+
+    const rawName = (userObj.fullname || '').trim();
+    const validName = rawName && rawName !== 'Mekanik Lapangan' && !/^BP\//i.test(rawName) ? rawName : '';
+    const nrp = (userObj.nrp || userObj.bp_login || userObj.username || '').trim();
+    const dept = (userObj.dept || '').trim();
+    const displayName = validName || nrp || 'Mekanik';
+
+    if (nameEl) nameEl.textContent = displayName;
+    if (metaEl) {
+      const parts = [];
+      if (nrp) parts.push(`NRP ${nrp}`);
+      if (dept) parts.push(dept);
+      metaEl.textContent = parts.length > 0 ? parts.join(' • ') : 'Akun terhubung';
+    }
+    if (avatarEl) {
+      const words = displayName.split(/\s+/).filter(Boolean);
+      const initials = words.length >= 2
+        ? (words[0][0] + words[1][0]).toUpperCase()
+        : displayName.slice(0, 2).toUpperCase();
+      avatarEl.textContent = initials || 'BP';
+    }
+  };
+
   const renderSettingsPage = () => {
+    updateSettingsAccountCard(window.getStUser?.());
+    fetch('/api/user/bp-account')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((freshUser) => {
+        if (!freshUser || !freshUser.id) return;
+        updateSettingsAccountCard(freshUser);
+        try {
+          const cur = window.getStUser?.() || {};
+          if (Number(cur.id) === Number(freshUser.id)) {
+            localStorage.setItem('st_user', JSON.stringify({ ...cur, ...freshUser }));
+          }
+        } catch {}
+      })
+      .catch(() => {});
+
     const dailyInput = document.getElementById('setting-upd-daily');
     const overnightInput = document.getElementById('setting-upd-overnight');
     if (dailyInput) dailyInput.value = getUpdDailyRate().toLocaleString('id-ID');
@@ -5172,129 +5219,93 @@ function setupEventListeners() {
   document.getElementById('btn-close-staging')?.addEventListener('click', () => closeModal('modal-staging'));
   document.getElementById('btn-submit-staging-assign')?.addEventListener('click', submitStagingAssign);
 
-  // Sync WO & ST Bina Pertiwi Handlers
-  let isBpLoggedIn = false;
+  // Sync WO & ST Bina Pertiwi Handlers (Read-only akun; ganti akun satu pintu di menu Pengaturan)
   const btnSyncBp = document.getElementById('btn-sync-bp');
   if (btnSyncBp) {
     btnSyncBp.onclick = async () => {
       openModal('modal-bp-sync');
       const statusBox = document.getElementById('bp-sync-status');
-      statusBox.style.display = 'none';
+      const gotoSettingsBtn = document.getElementById('bp-sync-goto-settings');
+      if (statusBox) statusBox.style.display = 'none';
+      if (gotoSettingsBtn) gotoSettingsBtn.style.display = 'none';
 
       const connectedCard = document.getElementById('bp-connected-card');
-      const credForm = document.getElementById('bp-credentials-form');
       const connectedName = document.getElementById('bp-connected-name');
       const badge = document.getElementById('bp-account-badge');
+      const syncBtn = document.getElementById('btn-do-bp-sync');
 
       try {
         const res = await fetch('/api/user/bp-account');
         const user = await res.json();
         if (user.bp_login) {
-          isBpLoggedIn = true;
-          document.getElementById('bp-sync-username').value = user.bp_login;
-          if (connectedCard && credForm) {
-            connectedCard.style.display = 'block';
-            credForm.style.display = 'none'; // Sembunyikan form input login jika sudah tersimpan
-            // Tampilkan nama profil sebenarnya dari portal BP jika ada
-            const validFullname = user.fullname && user.fullname !== 'Mekanik Lapangan' && !/^BP\//i.test(user.fullname.trim())
-              ? user.fullname.trim()
-              : '';
-            const displayName = validFullname || user.nrp || user.bp_login;
-            connectedName.textContent = user.nrp && validFullname
-              ? `${displayName} (${user.nrp})`
-              : displayName;
+          if (connectedCard) connectedCard.style.display = 'block';
+          const validFullname = user.fullname && user.fullname !== 'Mekanik Lapangan' && !/^BP\//i.test(user.fullname.trim())
+            ? user.fullname.trim()
+            : '';
+          const nrpText = user.nrp || user.bp_login;
+          if (connectedName) {
+            connectedName.textContent = validFullname && nrpText && validFullname !== nrpText
+              ? `${validFullname} (${nrpText})`
+              : (validFullname || nrpText);
+          }
+          if (badge) {
             badge.textContent = 'Siap Sync';
             badge.style.background = '#dcfce7';
             badge.style.color = '#15803d';
           }
+          if (syncBtn) syncBtn.disabled = false;
         } else {
-          isBpLoggedIn = false;
-          if (connectedCard && credForm) {
-            connectedCard.style.display = 'none';
-            credForm.style.display = 'block';
+          if (connectedCard) connectedCard.style.display = 'none';
+          if (badge) {
+            badge.textContent = 'Belum Login';
+            badge.style.background = '#fee2e2';
+            badge.style.color = '#dc2626';
           }
+          if (statusBox) {
+            statusBox.style.display = 'block';
+            statusBox.style.background = '#fef2f2';
+            statusBox.style.color = '#dc2626';
+            statusBox.innerText = 'Sesi akun BP belum terhubung. Silakan login ulang melalui menu Pengaturan.';
+          }
+          if (gotoSettingsBtn) gotoSettingsBtn.style.display = 'block';
+          if (syncBtn) syncBtn.disabled = true;
         }
       } catch (err) {}
     };
   }
 
-  // Toggle Ubah Akun jika ingin ganti password/login
-  const btnToggleBp = document.getElementById('btn-toggle-bp-edit');
-  if (btnToggleBp) {
-    btnToggleBp.onclick = () => {
-      const credForm = document.getElementById('bp-credentials-form');
-      if (credForm) {
-        credForm.style.display = credForm.style.display === 'none' ? 'block' : 'none';
-        btnToggleBp.textContent = credForm.style.display === 'none' ? 'Ganti' : 'Batal Ubah';
-      }
-    };
-  }
-
-  // Toggle Lihat/Sembunyikan Password BP
-  const btnToggleBpPass = document.getElementById('btn-toggle-bp-password');
-  const bpPassInput = document.getElementById('bp-sync-password');
-  if (btnToggleBpPass && bpPassInput) {
-    btnToggleBpPass.onclick = () => {
-      if (bpPassInput.type === 'password') {
-        bpPassInput.type = 'text';
-        btnToggleBpPass.innerText = '🙈';
-        btnToggleBpPass.title = 'Sembunyikan Password';
-      } else {
-        bpPassInput.type = 'password';
-        btnToggleBpPass.innerText = '👁️';
-        btnToggleBpPass.title = 'Lihat Password';
-      }
-    };
-  }
+  document.getElementById('bp-sync-goto-settings')?.addEventListener('click', () => {
+    closeModal('modal-bp-sync');
+    showInlinePage('settings');
+  });
 
   document.getElementById('btn-close-bp-sync').onclick = () => {
     closeModal('modal-bp-sync');
   };
 
   document.getElementById('btn-do-bp-sync').onclick = async () => {
-    const usernameInput = document.getElementById('bp-sync-username').value.trim();
-    const passwordInput = document.getElementById('bp-sync-password').value;
     const statusBox = document.getElementById('bp-sync-status');
+    const gotoSettingsBtn = document.getElementById('bp-sync-goto-settings');
     const syncBtn = document.getElementById('btn-do-bp-sync');
 
     syncBtn.disabled = true;
     syncBtn.innerText = '⏳ Menghubungkan ke BP...';
+    if (gotoSettingsBtn) gotoSettingsBtn.style.display = 'none';
     statusBox.style.display = 'block';
     statusBox.style.background = '#e0f2fe';
     statusBox.style.color = '#0369a1';
     statusBox.innerText = 'Memeriksa sesi login & mengambil data ST dan WO...';
 
     try {
-      // Simpan password baru jika diinputkan
-      if (passwordInput && usernameInput) {
-        await fetch('/api/user/bp-account', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bp_login: usernameInput, bp_password: passwordInput })
-        });
-      }
-
-      // Sync data menggunakan sesi tersimpan di server
-      const payload = {};
-      if (usernameInput) payload.bp_login = usernameInput;
-      if (passwordInput) payload.bp_password = passwordInput;
-
       const res = await fetch('/api/wo/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({})
       });
 
       const data = await res.json();
 
       if (!res.ok || data.error) {
-        // Jika error autentikasi, otomatis buka form agar user bisa input ulang password
-        const credForm = document.getElementById('bp-credentials-form');
-        const btnToggleBp = document.getElementById('btn-toggle-bp-edit');
-        if (credForm) {
-          credForm.style.display = 'block';
-          if (btnToggleBp) btnToggleBp.textContent = 'Batal Ubah';
-        }
         throw new Error(data.error || 'Gagal sinkronisasi');
       }
 
@@ -5323,6 +5334,9 @@ function setupEventListeners() {
       statusBox.style.background = '#fee2e2';
       statusBox.style.color = '#dc2626';
       statusBox.innerText = `❌ Error: ${err.message}`;
+      if (gotoSettingsBtn && /kredensial|login|sesi|password|expired|ditolak/i.test(err.message || '')) {
+        gotoSettingsBtn.style.display = 'block';
+      }
     } finally {
       syncBtn.disabled = false;
       syncBtn.innerText = '🚀 Mulai Tarik Data';

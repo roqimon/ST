@@ -424,7 +424,7 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   let user = db.prepare(`
-    SELECT id, username, fullname, bp_login
+    SELECT id, username, fullname, nrp, dept, bp_login
     FROM users
     WHERE username = ? OR bp_login = ?
     ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END ASC, id ASC
@@ -441,7 +441,7 @@ app.post('/api/auth/login', async (req, res) => {
         encryptedPass,
         cookies || null
       );
-      user = { id: info.lastInsertRowid, username: cleanUser, fullname: cleanUser, bp_login: cleanUser };
+      user = { id: info.lastInsertRowid, username: cleanUser, fullname: cleanUser, nrp: cleanUser, dept: '', bp_login: cleanUser };
     } else {
       db.prepare("UPDATE users SET bp_login = ?, bp_password = ?, bp_cookies = ?, fullname = COALESCE(NULLIF(fullname, ''), ?) WHERE id = ?").run(
         cleanUser,
@@ -457,7 +457,14 @@ app.post('/api/auth/login', async (req, res) => {
     res.json({
       success: true,
       token,
-      user: { id: user.id, username: user.username, fullname: cleanUser, bp_login: cleanUser }
+      user: {
+        id: user.id,
+        username: user.username,
+        fullname: user.fullname || cleanUser,
+        nrp: user.nrp || cleanUser,
+        dept: user.dept || '',
+        bp_login: cleanUser
+      }
     });
 
     // Jalankan fast sync di latar belakang dan simpan ke SQLite agar data langsung siap pakai
@@ -473,7 +480,7 @@ app.post('/api/auth/login', async (req, res) => {
 // GET / PUT User BP Account Settings
 app.get('/api/user/bp-account', (req, res) => {
   const userId = req.authUserId || DEFAULT_USER_ID;
-  const user = db.prepare('SELECT id, username, fullname, bp_login FROM users WHERE id = ?').get(userId);
+  const user = db.prepare('SELECT id, username, fullname, nrp, dept, bp_login FROM users WHERE id = ?').get(userId);
   res.json(user || {});
 });
 
@@ -485,12 +492,10 @@ app.post('/api/user/bp-account', (req, res) => {
   }
 
   const cleanBpLogin = bp_login.trim();
-  const conflictUser = db.prepare('SELECT id FROM users WHERE (username = ? OR bp_login = ?) AND id != ?').get(cleanBpLogin, cleanBpLogin, userId);
-  if (conflictUser) {
-    return res.status(409).json({ error: 'NRP/Akun BP tersebut sudah terdaftar pada akun lain. Silakan Logout lalu Login langsung menggunakan NRP tersebut.' });
-  }
-
   const currentUser = db.prepare('SELECT bp_login FROM users WHERE id = ?').get(userId);
+  if (currentUser?.bp_login && currentUser.bp_login !== cleanBpLogin) {
+    return res.status(403).json({ error: 'Ganti akun hanya dapat dilakukan melalui Keluar / Ganti Akun di menu Pengaturan.' });
+  }
   const loginChanged = currentUser && currentUser.bp_login !== cleanBpLogin;
 
   if (bp_password) {
