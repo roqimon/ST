@@ -8,6 +8,7 @@ const LIST_WO_URL = `${BASE_URL}/workorder/lists.php`;
 const DASHBOARD_WO_URL = `${BASE_URL}/workorder/dashboardwo.php`;
 const LIST_ST_URL = `${BASE_URL}/ess/list_deklarasidinas.php`;
 const LIST_PENGAJUAN_URL = `${BASE_URL}/ess/list_pengajuandinas.php`;
+const FORM_PENGAJUAN_URL = `${BASE_URL}/ess/form_pengajuandinas.php?id=0`;
 const LOGIN_ACTION_URL = `${BASE_URL}/workorder/lists.php?login=yes`;
 
 /**
@@ -261,6 +262,7 @@ export function parseSuratTugasHtml(html) {
           customer,
           lokasi,
           status,
+          raw_status: rawStatus,
           ess_form_id,
           detail_path: detail_path || (ess_form_id ? `/ess/form_deklarasidinas.php?id=${ess_form_id}` : '')
         });
@@ -273,19 +275,27 @@ export function parseSuratTugasHtml(html) {
 
 /**
  * Parsing HTML tabel Daftar Pengajuan Dinas dari ESS (/ess/list_pengajuandinas.php)
- * Hanya mengambil ST yang sudah disetujui sampai DEPT HEAD (APPROVED) dan tidak di-cancel.
+ * Mengembalikan:
+ * - pengajuanList: seluruh pengajuan ST (Pending, Approved, Declined, Canceled)
+ * - stList: hanya ST yang sudah disetujui sampai DEPT HEAD (APPROVED) & tidak di-cancel (backward compatible)
+ * - employeeProfile: profil pemohon bila terdeteksi
  */
 export function parsePengajuanDinasHtml(html) {
   const stList = [];
+  const pengajuanList = [];
+
+  if (!html || typeof html !== 'string') {
+    return { stList, pengajuanList, employeeProfile: null };
+  }
 
   if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD') && html.includes('form_auth')) {
     throw new Error('AUTH_EXPIRED');
   }
 
-  const tableMatches = [...html.matchAll(/<table[^>]*>([\s\S]*?)<\/table>/gi)];
+  const tableMatches = [...html.matchAll(/<table[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi)];
   let targetTable = '';
   for (const t of tableMatches) {
-    if (t[0].includes('Tanggal Mulai') && t[0].includes('BP/')) {
+    if (t[0].includes('Tanggal Mulai') && (t[0].includes('BP/') || t[0].includes('Keperluan') || t[0].includes('Pemohon'))) {
       targetTable = t[0];
       break;
     }
@@ -293,45 +303,105 @@ export function parsePengajuanDinasHtml(html) {
 
   let employeeProfile = null;
 
+  const toIsoDate = (dStr) => {
+    if (!dStr) return null;
+    const cleaned = dStr.trim();
+    const parts = cleaned.split('/');
+    if (parts.length === 3) {
+      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return cleaned;
+    return null;
+  };
+
   if (targetTable) {
     const rows = [...targetTable.matchAll(/<tr[\s\S]*?<\/tr>/gi)];
+    const headerCells = rows.length > 0
+      ? [...rows[0][0].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)]
+          .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
+      : [];
+
+    const findCol = (keywords, fallbackIdx) => {
+      const idx = headerCells.findIndex(h => keywords.some(k => h.includes(k)));
+      return idx >= 0 ? idx : fallbackIdx;
+    };
+
+    const idxNoSt = findCol(['no. registrasi', 'no registrasi', 'no. surat tugas', 'no surat tugas', 'no. pengajuan', 'no st'], 1);
+    const idxPemohon = findCol(['pemohon', 'nama'], 2);
+    const idxNrp = findCol(['nrp'], 3);
+    const idxDept = findCol(['dept', 'departemen', 'jabatan', 'bagian'], 4);
+    const idxTglMulai = findCol(['tanggal mulai', 'tgl mulai'], 6);
+    const idxTglSelesai = findCol(['tanggal selesai', 'tgl selesai'], 7);
+    const idxKeperluan = findCol(['keperluan', 'agenda', 'tujuan'], 8);
+    const idxCustomer = findCol(['customer', 'pelanggan', 'perusahaan'], 9);
+    const idxLokasi = findCol(['lokasi', 'tempat'], 10);
+    const idxStatus = findCol(['status', 'approval'], 11);
+
     for (let i = 1; i < rows.length; i++) {
       const row = rows[i][0];
       const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)]
-        .map(m => m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+        .map(m => m[1].replace(/&amp;/g, '&').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
 
-      if (cells.length >= 12 && cells[1] && cells[1].includes('BP/')) {
-        const no_st = cells[1];
-        const pemohon = cells[2];
-        const nrp = cells[3];
-        const dept = cells[4];
-        const tgl_mulai_raw = cells[6]; // DD/MM/YYYY
-        const tgl_selesai_raw = cells[7]; // DD/MM/YYYY
-        const keperluan = cells[8] || 'Dinas Lapangan';
-        const customer = cells[9] || '';
-        const lokasi = cells[10] || '';
-        const rawStatus = (cells[11] || '').trim();
+      if (cells.length < 8) continue;
 
-        const isApproved = /dept\s*head\s*\(\s*approved\s*\)/i.test(rawStatus) && !/cancel|reject|tolak/i.test(rawStatus);
-        if (!isApproved) continue;
+      const no_st = (cells[idxNoSt] && /BP\//i.test(cells[idxNoSt]))
+        ? cells[idxNoSt]
+        : (cells.find(c => /^BP\//i.test(c)) || '');
+      if (!no_st) continue;
 
-        if (!employeeProfile && pemohon && nrp) {
-          employeeProfile = { pemohon, nrp, dept };
-        }
+      const pemohon = cells[idxPemohon] || '';
+      const nrp = cells[idxNrp] || '';
+      const dept = cells[idxDept] || '';
+      const tgl_mulai_raw = cells[idxTglMulai] || '';
+      const tgl_selesai_raw = cells[idxTglSelesai] || '';
+      const keperluan = cells[idxKeperluan] || 'Dinas Lapangan';
+      const customer = cells[idxCustomer] || '';
+      const lokasi = cells[idxLokasi] || '';
+      const rawStatus = (cells[idxStatus] || '').trim();
 
-        const toIsoDate = (dStr) => {
-          if (!dStr) return null;
-          const parts = dStr.split('/');
-          if (parts.length === 3) {
-            return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-          }
-          return dStr;
-        };
+      const steps = rawStatus.split(/\s*->\s*/).map(s => s.trim()).filter(Boolean);
+      const lastStep = steps.length > 0 ? steps[steps.length - 1] : rawStatus;
 
-        const start_date = toIsoDate(tgl_mulai_raw);
-        const end_date = toIsoDate(tgl_selesai_raw);
+      const isCanceled = /cancel|batal/i.test(rawStatus);
+      const isDeclined = !isCanceled && /declined?|reject|tolak|revis[ie]/i.test(lastStep);
+      const isApproved = !isCanceled && !isDeclined && /(?:dept|div)\s*head\s*\(\s*approved\s*\)|completed|closed|selesai/i.test(rawStatus);
 
-        if (no_st && start_date && end_date) {
+      let status = 'PENDING';
+      if (isCanceled) status = 'CANCELED';
+      else if (isDeclined) status = 'DECLINED';
+      else if (isApproved) status = 'APPROVED';
+
+      if (!employeeProfile && pemohon && nrp) {
+        employeeProfile = { pemohon, nrp, dept };
+      }
+
+      const start_date = toIsoDate(tgl_mulai_raw);
+      const end_date = toIsoDate(tgl_selesai_raw) || start_date;
+
+      const hrefMatch = row.match(/href=["']([^"']*form_pengajuandinas\.php[^"']*)["']/i)
+        || row.match(/href=["']([^"']*(?:pengajuan|detail|view)[^"']*)["']/i);
+      const detail_path = hrefMatch ? hrefMatch[1].replace(/&amp;/g, '&') : '';
+      const idMatch = (detail_path || row).match(/form_pengajuandinas\.php\?id=(\d+)/i);
+      const ess_pengajuan_id = idMatch ? parseInt(idMatch[1], 10) : null;
+
+      if (start_date && end_date) {
+        pengajuanList.push({
+          st_number: no_st,
+          ess_pengajuan_id,
+          detail_path: detail_path || (ess_pengajuan_id ? `/ess/form_pengajuandinas.php?id=${ess_pengajuan_id}` : ''),
+          pemohon,
+          nrp,
+          dept,
+          start_date,
+          end_date,
+          keperluan,
+          customer,
+          lokasi,
+          raw_status: rawStatus || 'Menunggu Approval',
+          status,
+        });
+
+        if (isApproved) {
           stList.push({
             st_number: no_st,
             title: keperluan + (lokasi ? ` (${lokasi})` : ''),
@@ -352,7 +422,110 @@ export function parsePengajuanDinasHtml(html) {
     }
   }
 
-  return { stList, employeeProfile };
+  return { stList, pengajuanList, employeeProfile };
+}
+
+/**
+ * Parsing struktur field & dropdown dari halaman form pengajuan ESS (/ess/form_pengajuandinas.php?id=0)
+ * Hanya menyimpan metadata form (label, nama input, tipe, dan opsi dropdown) tanpa data sensitif.
+ */
+export function parsePengajuanFormSchemaHtml(html) {
+  if (!html || typeof html !== 'string') return null;
+  if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD') && html.includes('form_auth')) {
+    throw new Error('AUTH_EXPIRED');
+  }
+
+  const labelByFor = new Map();
+  for (const m of html.matchAll(/<label[^>]*for=["']([^"']+)["'][^>]*>([\s\S]*?)<\/label>/gi)) {
+    const lblText = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (lblText) labelByFor.set(m[1], lblText);
+  }
+
+  // Pilih <form> yang berisi kontrol terbanyak (hindari form search header Bitrix)
+  const formMatches = [...html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)];
+  let bestForm = null;
+  let bestControlCount = 0;
+  for (const fm of formMatches) {
+    const body = fm[2] || '';
+    const count = (body.match(/<(input|select|textarea)\b/gi) || []).length;
+    if (count > bestControlCount) {
+      bestControlCount = count;
+      bestForm = fm;
+    }
+  }
+  const readAttr = (tag, attr) => {
+    const m = tag.match(new RegExp(`${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'));
+    return m ? (m[1] ?? m[2] ?? '').replace(/&amp;/g, '&').trim() : '';
+  };
+  const actionUrl = bestForm ? (readAttr(bestForm[1], 'action') || '/ess/form_pengajuandinas.php?id=0') : '/ess/form_pengajuandinas.php?id=0';
+  const scopeHtml = (bestForm && bestControlCount >= 2) ? bestForm[2] : html;
+
+  // Ekstrak label dari baris tabel <tr><td>Label</td><td>...control...</td></tr>
+  const tableLabelByName = new Map();
+  for (const tr of scopeHtml.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const tds = [...tr[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)];
+    if (tds.length >= 2) {
+      const lbl = tds[0][1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/[:*]+$/, '').trim();
+      const ctrlMatch = tds[1][1].match(/<(?:input|select|textarea)\b[^>]*?(?:name|id)=["']([^"']+)["']/i);
+      if (lbl && ctrlMatch && lbl.length <= 80) {
+        tableLabelByName.set(ctrlMatch[1], lbl);
+      }
+    }
+  }
+
+  const fields = [];
+  const seen = new Set();
+  const skipNames = new Set(['sessid', 'USER_LOGIN', 'USER_PASSWORD', 'AUTH_FORM', 'TYPE', 'q', 'search']);
+
+  for (const m of scopeHtml.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gi)) {
+    const attrs = m[1];
+    const name = readAttr(attrs, 'name') || readAttr(attrs, 'id');
+    const id = readAttr(attrs, 'id') || name;
+    if (!name || skipNames.has(name) || seen.has(`select:${name}`)) continue;
+    seen.add(`select:${name}`);
+
+    const options = [];
+    for (const opt of m[2].matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi)) {
+      const val = readAttr(opt[1], 'value');
+      const label = opt[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!label && !val) continue;
+      options.push({ value: val || label, label: label || val });
+      if (options.length >= 150) break;
+    }
+
+    fields.push({
+      tag: 'select',
+      type: 'select',
+      name,
+      id,
+      label: labelByFor.get(id) || tableLabelByName.get(name) || tableLabelByName.get(id) || name,
+      required: /\brequired\b/i.test(attrs),
+      options,
+    });
+  }
+
+  for (const m of scopeHtml.matchAll(/<(input|textarea)\b([^>]*)>/gi)) {
+    const tag = m[1].toLowerCase();
+    const attrs = m[2];
+    const type = tag === 'textarea' ? 'textarea' : (readAttr(attrs, 'type').toLowerCase() || 'text');
+    if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset') continue;
+    const name = readAttr(attrs, 'name') || readAttr(attrs, 'id');
+    const id = readAttr(attrs, 'id') || name;
+    if (!name || skipNames.has(name) || seen.has(`${tag}:${name}`)) continue;
+    seen.add(`${tag}:${name}`);
+
+    fields.push({
+      tag,
+      type,
+      name,
+      id,
+      label: labelByFor.get(id) || tableLabelByName.get(name) || tableLabelByName.get(id) || readAttr(attrs, 'placeholder') || name,
+      placeholder: readAttr(attrs, 'placeholder'),
+      required: /\brequired\b/i.test(attrs),
+    });
+  }
+
+  return { actionUrl, fields };
 }
 
 /**
@@ -570,14 +743,20 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const knownCompleteWoSet = options.knownCompleteWoSet instanceof Set ? options.knownCompleteWoSet : null;
     const knownStMap = options.knownStMap instanceof Map ? options.knownStMap : null;
 
-    // Fast mode: hanya tarik lists.php + list_deklarasidinas.php (+ enrich item baru/berubah)
+    // Fast mode: hanya tarik lists.php + list_deklarasidinas.php + list_pengajuandinas.php (+ enrich item baru/berubah)
     if (options.fastOnly) {
       const sessionPool = await createSessionPool(username, password, activeCookie, poolSize);
-      const [listWoHtml, stHtml] = await Promise.all([
+      const [listWoHtml, stHtml, pengajuanHtml, formPengajuanHtml] = await Promise.all([
         fetchPageHtml(LIST_WO_URL, sessionPool[0], LIST_WO_URL, 15000).catch(() => ''),
         options.skipSt
           ? Promise.resolve('')
           : fetchPageHtml(LIST_ST_URL, sessionPool[1 % sessionPool.length], LIST_WO_URL, 20000).catch(() => ''),
+        options.skipSt
+          ? Promise.resolve('')
+          : fetchPageHtml(LIST_PENGAJUAN_URL, sessionPool[0], LIST_WO_URL, 20000).catch(() => ''),
+        (!options.skipSt && options.fetchPengajuanSchema)
+          ? fetchPageHtml(FORM_PENGAJUAN_URL, sessionPool[1 % sessionPool.length], LIST_PENGAJUAN_URL, 20000).catch(() => '')
+          : Promise.resolve(''),
       ]);
 
       const woDateMap = new Map();
@@ -615,11 +794,31 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
 
       if (options.skipSt) {
-        return { workOrders, stList: [], employeeProfile: null, sessionPool };
+        return { workOrders, stList: [], pengajuanList: [], pengajuanFormSchema: null, employeeProfile: null, sessionPool };
       }
 
-      const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
+      const { stList: deklarasiList, employeeProfile: deklarasiProfile } = parseSuratTugasHtml(stHtml);
       const stList = deklarasiList.filter(st => Boolean(st.st_number));
+      let pengajuanList = [];
+      let pengajuanProfile = null;
+      if (pengajuanHtml) {
+        try {
+          const parsedPeng = parsePengajuanDinasHtml(pengajuanHtml);
+          pengajuanList = parsedPeng.pengajuanList || [];
+          pengajuanProfile = parsedPeng.employeeProfile || null;
+        } catch (err) {
+          if (err.message === 'AUTH_EXPIRED') throw err;
+        }
+      }
+      const employeeProfile = deklarasiProfile || pengajuanProfile || null;
+      let pengajuanFormSchema = null;
+      if (formPengajuanHtml) {
+        try {
+          pengajuanFormSchema = parsePengajuanFormSchemaHtml(formPengajuanHtml);
+        } catch (err) {
+          if (err.message === 'AUTH_EXPIRED') throw err;
+        }
+      }
 
       if (!options.skipDetails && stList.length > 0) {
         const declaredWithPath = stList.filter((s) => {
@@ -653,17 +852,19 @@ export async function syncBitrixData(username, password, existingCookies = null,
         }
       }
 
-      return { workOrders, stList, employeeProfile: employeeProfile || null, sessionPool };
+      return { workOrders, stList, pengajuanList, pengajuanFormSchema, employeeProfile: employeeProfile || null, sessionPool };
     }
 
     const cachedEntry = cacheKey ? sessionPoolCache.get(cacheKey) : null;
     const hasWarmPool = Boolean(cachedEntry && (Date.now() - cachedEntry.createdAt) < SESSION_POOL_TTL_MS && cachedEntry.pool.length >= poolSize);
 
-    // 1. Jalankan page 1 dashboardwo + pembuatan sessionPool (+ lists.php & list_deklarasidinas.php jika pool hangat) secara paralel
+    // 1. Jalankan page 1 dashboardwo + pembuatan sessionPool (+ lists.php, list_deklarasidinas.php, list_pengajuandinas.php jika pool hangat) secara paralel
     const sessionPoolPromise = createSessionPool(username, password, activeCookie, poolSize);
     let page1Promise;
     let listWoPromise;
     let listStPromise;
+    let listPengajuanPromise;
+    let formPengajuanPromise;
 
     if (hasWarmPool) {
       const warmPool = await sessionPoolPromise;
@@ -672,17 +873,27 @@ export async function syncBitrixData(username, password, existingCookies = null,
       listStPromise = options.skipSt
         ? Promise.resolve('')
         : fetchPageHtml(LIST_ST_URL, warmPool[2 % warmPool.length], LIST_WO_URL, 20000).catch(() => '');
+      listPengajuanPromise = options.skipSt
+        ? Promise.resolve('')
+        : fetchPageHtml(LIST_PENGAJUAN_URL, warmPool[3 % warmPool.length], LIST_WO_URL, 20000).catch(() => '');
+      formPengajuanPromise = (!options.skipSt && options.fetchPengajuanSchema)
+        ? fetchPageHtml(FORM_PENGAJUAN_URL, warmPool[4 % warmPool.length], LIST_PENGAJUAN_URL, 20000).catch(() => '')
+        : Promise.resolve('');
     } else {
       page1Promise = fetchPageHtml(DASHBOARD_WO_URL, activeCookie, LIST_WO_URL, 25000).catch(() => '');
       listWoPromise = Promise.resolve('');
       listStPromise = Promise.resolve('');
+      listPengajuanPromise = Promise.resolve('');
+      formPengajuanPromise = Promise.resolve('');
     }
 
-    const [sessionPool, page1Html, initialListWoHtml, initialListStHtml] = await Promise.all([
+    const [sessionPool, page1Html, initialListWoHtml, initialListStHtml, initialListPengajuanHtml, initialFormPengajuanHtml] = await Promise.all([
       sessionPoolPromise,
       page1Promise,
       listWoPromise,
-      listStPromise
+      listStPromise,
+      listPengajuanPromise,
+      formPengajuanPromise
     ]);
 
     const maxPages = options.maxWoPages ?? (options.skipDetails ? 5 : 50);
@@ -726,6 +937,12 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const coldListStPromise = (hasWarmPool || options.skipSt)
       ? Promise.resolve(initialListStHtml)
       : fetchPageHtml(LIST_ST_URL, sessionPool[1 % sessionPool.length], LIST_WO_URL, 20000).catch(() => '');
+    const coldListPengajuanPromise = (hasWarmPool || options.skipSt)
+      ? Promise.resolve(initialListPengajuanHtml)
+      : fetchPageHtml(LIST_PENGAJUAN_URL, sessionPool[2 % sessionPool.length], LIST_WO_URL, 20000).catch(() => '');
+    const coldFormPengajuanPromise = (hasWarmPool || options.skipSt || !options.fetchPengajuanSchema)
+      ? Promise.resolve(initialFormPengajuanHtml)
+      : fetchPageHtml(FORM_PENGAJUAN_URL, sessionPool[3 % sessionPool.length], LIST_PENGAJUAN_URL, 20000).catch(() => '');
 
     const dashBatch = Math.max(1, sessionPool.length);
     const fetchedDashHtmls = [];
@@ -738,7 +955,12 @@ export async function syncBitrixData(username, password, existingCookies = null,
       fetchedDashHtmls.push(...batchHtmls);
     }
 
-    const [listWoHtml, stHtml] = await Promise.all([coldListWoPromise, coldListStPromise]);
+    const [listWoHtml, stHtml, pengajuanHtml, formPengajuanHtml] = await Promise.all([
+      coldListWoPromise,
+      coldListStPromise,
+      coldListPengajuanPromise,
+      coldFormPengajuanPromise
+    ]);
 
     for (const html of fetchedDashHtmls) {
       ingestWoHtml(html, true);
@@ -805,15 +1027,34 @@ export async function syncBitrixData(username, password, existingCookies = null,
     });
 
     if (options.skipSt) {
-      return { workOrders, stList: [], employeeProfile: null, sessionPool };
+      return { workOrders, stList: [], pengajuanList: [], pengajuanFormSchema: null, employeeProfile: null, sessionPool };
     }
 
-    // 2. Parse ST ESS (Deklarasi Dinas) yang sudah ditarik paralel di atas
+    // 2. Parse ST ESS (Deklarasi Dinas) & Pengajuan Dinas yang sudah ditarik paralel di atas
     const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
-    console.log(`[BP Sync] deklarasi=${deklarasiList.length}`);
+    let pengajuanList = [];
+    let pengajuanProfile = null;
+    if (pengajuanHtml) {
+      try {
+        const parsedPeng = parsePengajuanDinasHtml(pengajuanHtml);
+        pengajuanList = parsedPeng.pengajuanList || [];
+        pengajuanProfile = parsedPeng.employeeProfile || null;
+      } catch (err) {
+        if (err.message === 'AUTH_EXPIRED') throw err;
+      }
+    }
+    let pengajuanFormSchema = null;
+    if (formPengajuanHtml) {
+      try {
+        pengajuanFormSchema = parsePengajuanFormSchemaHtml(formPengajuanHtml);
+      } catch (err) {
+        if (err.message === 'AUTH_EXPIRED') throw err;
+      }
+    }
+    console.log(`[BP Sync] deklarasi=${deklarasiList.length}, pengajuan=${pengajuanList.length}, schema_fields=${pengajuanFormSchema?.fields?.length || 0}`);
 
     const stList = deklarasiList.filter(st => Boolean(st.st_number));
-    const finalEmployeeProfile = employeeProfile || null;
+    const finalEmployeeProfile = employeeProfile || pengajuanProfile || null;
 
     // 2b. Tarik rincian pengeluaran hanya untuk ST aktif/berubah/baru (skip ST DECLARED/CLOSED yang sudah tersimpan)
     if (!options.skipDetails) {
@@ -848,7 +1089,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
     }
 
-    return { workOrders, stList, employeeProfile: finalEmployeeProfile, sessionPool };
+    return { workOrders, stList, pengajuanList, pengajuanFormSchema, employeeProfile: finalEmployeeProfile, sessionPool };
   };
 
   // Coba gunakan cookie lama jika ada

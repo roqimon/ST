@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import path from 'path';
 import fs from 'fs';
+import { authenticateBP } from './bp-sync.js';
 
 const BASE_URL = 'https://apps.binapertiwi.co.id';
 
@@ -75,7 +76,7 @@ function formatIsoToDmy(iso) {
   return `${d}/${m}/${y}`;
 }
 
-function parseCookieHeader(cookieHeader) {
+export function parseCookieHeader(cookieHeader) {
   if (!cookieHeader) return [];
   return cookieHeader
     .split(';')
@@ -180,7 +181,7 @@ function clearIdleBrowserTimer() {
   }
 }
 
-function scheduleIdleBrowserClose() {
+export function scheduleIdleBrowserClose() {
   clearIdleBrowserTimer();
   idleCloseTimer = setTimeout(() => {
     closeSharedBrowser().catch((err) => {
@@ -190,7 +191,7 @@ function scheduleIdleBrowserClose() {
   if (typeof idleCloseTimer.unref === 'function') idleCloseTimer.unref();
 }
 
-async function getSharedBrowser() {
+export async function getSharedBrowser() {
   clearIdleBrowserTimer();
   if (sharedBrowser && sharedBrowser.isConnected()) {
     return sharedBrowser;
@@ -526,6 +527,407 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       expensesCount: expenses.length,
       screenshotUrl: `/uploads/screenshots/${shotName}`,
       steppedScreenshots: steppedUrls,
+    };
+  } finally {
+    if (context) {
+      await context.close().catch(() => {});
+    }
+    scheduleIdleBrowserClose();
+  }
+}
+
+async function prepareFullPageScreenshotLayout(page) {
+  const contentWidth = await page.evaluate(() => {
+    const sidebarSelectors = [
+      '#left-panel',
+      '.bx-layout-inner-left',
+      '.menu-items-block',
+      '#menu-items-block',
+      '.b24-app-menu',
+    ];
+    sidebarSelectors.forEach((sel) => {
+      document.querySelectorAll(sel).forEach((el) => {
+        el.style.display = 'none';
+      });
+    });
+    document.querySelectorAll('td').forEach((td) => {
+      if (td.style.whiteSpace === 'nowrap') td.style.whiteSpace = 'normal';
+    });
+    document.querySelectorAll('div, main, form, section').forEach((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.overflowY === 'auto' || style.overflowY === 'scroll' || el.scrollHeight > el.clientHeight + 20) {
+        el.style.overflow = 'visible';
+        el.style.overflowY = 'visible';
+        el.style.height = 'auto';
+        el.style.maxHeight = 'none';
+      }
+      if (el.scrollLeft) el.scrollLeft = 0;
+    });
+    window.scrollTo(0, 0);
+    return Math.max(1600, document.documentElement.scrollWidth + 40);
+  });
+  if (contentWidth > 1600) {
+    await page.setViewportSize({ width: Math.min(contentWidth, 2400), height: 900 });
+  }
+  await page.waitForTimeout(300);
+}
+
+/**
+ * Menjalankan headless Playwright untuk mengisi form Pengajuan ST (/ess/form_pengajuandinas.php?id=0).
+ */
+export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDir, onProgress, autoSubmit = false }) {
+  const log = (msg) => {
+    if (onProgress) onProgress(msg);
+  };
+
+  if (!cookies) {
+    throw new Error('AUTH_EXPIRED: Cookie sesi Bitrix24 belum tersedia. Silakan sinkronisasi/login terlebih dahulu.');
+  }
+
+  let extra = {};
+  if (pengajuan.extra_fields_json) {
+    try { extra = JSON.parse(pengajuan.extra_fields_json) || {}; } catch {}
+  }
+
+  const screenshotDir = path.join(uploadsDir, 'screenshots');
+  if (!fs.existsSync(screenshotDir)) fs.mkdirSync(screenshotDir, { recursive: true });
+
+  log('Menyiapkan browser headless...');
+  const browser = await getSharedBrowser();
+  let context = null;
+
+  try {
+    context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+    const cookieList = parseCookieHeader(cookies);
+    if (cookieList.length > 0) {
+      await context.addCookies(cookieList);
+    }
+
+    const page = await context.newPage();
+    page.on('dialog', async (dialog) => {
+      try { await dialog.accept(); } catch {}
+    });
+
+    const targetUrl = `${BASE_URL}/ess/form_pengajuandinas.php?id=0`;
+    log('Membuka form Pengajuan ST Bitrix24...');
+    await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 45000 }).catch(async () => {
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    });
+
+    const isLoginPage = await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count();
+    if (isLoginPage > 0) {
+      throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
+    }
+
+    const fillField = async (selector, val) => {
+      const strVal = val === undefined || val === null ? '' : String(val);
+      const loc = page.locator(selector).first();
+      if ((await loc.count()) === 0) return;
+      await loc.fill(strVal);
+      await loc.evaluate((el) => {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.dispatchEvent(new Event('blur', { bubbles: true }));
+      }).catch(() => {});
+    };
+
+    const selectField = async (selector, val) => {
+      if (!val) return;
+      const loc = page.locator(selector).first();
+      if ((await loc.count()) === 0) return;
+      await loc.selectOption(String(val)).catch(async () => {
+        await loc.selectOption({ label: String(val) }).catch(() => {});
+      });
+      await loc.evaluate((el) => {
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }).catch(() => {});
+    };
+
+    log('Mengisi data identitas, tanggal & tujuan dinas...');
+    if (extra.nohp) await fillField('#nohp, input[name="nohp"]', extra.nohp);
+    await fillField('#tanggalMulai, input[name="tanggalMulai"]', formatIsoToDmy(pengajuan.start_date));
+    await fillField('#tanggalSelesai, input[name="tanggalSelesai"]', formatIsoToDmy(pengajuan.end_date));
+    await fillField('#keperluan, input[name="keperluan"], textarea[name="keperluan"]', pengajuan.keperluan || '');
+    await fillField('#location, input[name="location"]', pengajuan.lokasi || pengajuan.customer || '');
+
+    log('Mengisi klasifikasi lokasi, akomodasi & transportasi...');
+    await selectField('#wilayah, select[name="wilayah"]', extra.wilayah);
+    await selectField('#stay, select[name="stay"]', extra.stay);
+    await selectField('#activity, select[name="activity"]', extra.activity);
+    await selectField('#statusPerjalanan, select[name="statusPerjalanan"]', extra.statusPerjalanan);
+    await selectField('#jenistransportasi, select[name="jenistransportasi"]', extra.jenistransportasi);
+    await page.waitForTimeout(450);
+
+    // Detail transportasi sering di-populate oleh JS Bitrix setelah jenistransportasi dipilih
+    const detLoc = page.locator('#detailtransportasi, select[name="detailtransportasi"]').first();
+    if ((await detLoc.count()) > 0 && extra.detailtransportasi) {
+      const targetDet = String(extra.detailtransportasi).trim().toLowerCase();
+      await detLoc.evaluate((sel, target) => {
+        const opts = Array.from(sel.options || []);
+        let match = opts.find((o) => o.value.toLowerCase() === target || o.textContent.trim().toLowerCase() === target);
+        if (!match) {
+          match = opts.find((o) => o.textContent.trim().toLowerCase().includes(target));
+        }
+        if (!match) {
+          match = opts.find((o) => o.value && !/^--/.test(o.textContent.trim()));
+        }
+        if (match) {
+          sel.value = match.value;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }, targetDet).catch(() => {});
+    }
+
+    const ketUm = extra.keteranganuangmuka || (Number(pengajuan.advance_money) > 0 ? 'Dengan Uang Muka' : 'Tanpa Uang Muka');
+    await selectField('#keteranganuangmuka, select[name="keteranganuangmuka"]', ketUm);
+    await page.waitForTimeout(250);
+
+    if (ketUm === 'Dengan Uang Muka') {
+      log('Mengisi rincian estimasi uang muka...');
+      const r = extra.rincian || {};
+      const fillCost = async (sel, amt) => {
+        const v = Math.max(0, parseInt(amt, 10) || 0);
+        if (v > 0) await fillField(sel, String(v));
+      };
+      await fillCost('#updharga, input[name="updharga"]', r.updharga);
+      await fillCost('#taxiharga, input[name="taxiharga"]', r.taxiharga);
+      await fillCost('#ataxharga, input[name="ataxharga"]', r.ataxharga);
+      await fillCost('#bbmharga, input[name="bbmharga"]', r.bbmharga);
+      if (Number(r.hotelhari) > 0) await fillField('#hotelhari, input[name="hotelhari"]', String(r.hotelhari));
+      await fillCost('#hotelharga, input[name="hotelharga"]', r.hotelharga);
+      await fillCost('#ticketharga, input[name="ticketharga"]', r.ticketharga);
+      await fillCost('#makanharga, input[name="makanharga"]', r.makanharga);
+    }
+
+    log('Mengambil screenshot full-page form Bitrix24...');
+    await prepareFullPageScreenshotLayout(page);
+
+    const shotName = `pengajuan_st_${pengajuan.id}_${Date.now()}.jpg`;
+    const shotPath = path.join(screenshotDir, shotName);
+    await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+
+    if (autoSubmit) {
+      log('Mengirim (Submit) Pengajuan ST ke Bitrix24...');
+      const submitBtn = page.locator('button[type="submit"], input[type="submit"], #btnSubmit, .btn-submit').first();
+      await submitBtn.click({ timeout: 10000 });
+      await page.waitForLoadState('networkidle').catch(() => {});
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+    }
+
+    log(autoSubmit ? 'Pengajuan ST berhasil dikirim ke Bitrix24.' : 'Preview pengajuan selesai. Silakan periksa screenshot.');
+    return {
+      screenshotUrl: `/uploads/screenshots/${shotName}`,
+    };
+  } finally {
+    if (context) {
+      await context.close().catch(() => {});
+    }
+    scheduleIdleBrowserClose();
+  }
+}
+
+/**
+ * Menjalankan headless Playwright untuk mengisi form Surat Persetujuan Lembur (/ess/form_lembur.php?id=0).
+ * Mendukung pengisian 1 hari maupun multi-hari dalam satu SPL.
+ */
+export async function runBitrixLemburAutofill({
+  lembur,
+  items = [],
+  cookies,
+  username,
+  password,
+  uploadsDir,
+  onProgress,
+  autoSubmit = false,
+}) {
+  const log = (msg) => {
+    if (onProgress) onProgress(msg);
+  };
+
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('Tidak ada baris tanggal lembur yang dipilih.');
+  }
+  if (!cookies && (!username || !password)) {
+    throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 belum tersedia. Silakan Sync akun BP terlebih dahulu.');
+  }
+
+  const screenshotDir = path.join(uploadsDir, 'screenshots');
+  if (!fs.existsSync(screenshotDir)) fs.mkdirSync(screenshotDir, { recursive: true });
+
+  log('Menyiapkan browser headless...');
+  const browser = await getSharedBrowser();
+  let context = null;
+  let activeCookies = cookies || '';
+  let refreshedCookies = null;
+
+  const openSession = async (cookieStr) => {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+    const cookieList = parseCookieHeader(cookieStr);
+    if (cookieList.length > 0) {
+      await ctx.addCookies(cookieList);
+    }
+    const page = await ctx.newPage();
+    page.on('dialog', async (dialog) => {
+      try { await dialog.accept(); } catch {}
+    });
+    return { ctx, page };
+  };
+
+  try {
+    let session = await openSession(activeCookies);
+    context = session.ctx;
+    let page = session.page;
+
+    const targetUrl = `${BASE_URL}/ess/form_lembur.php?id=0`;
+    log('Membuka form Surat Persetujuan Lembur BP NET...');
+    await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 45000 }).catch(async () => {
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    });
+
+    if ((await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count()) > 0) {
+      if (!username || !password) {
+        throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
+      }
+      log('Sesi kedaluwarsa, login ulang ke BP NET...');
+      activeCookies = await authenticateBP(username, password);
+      refreshedCookies = activeCookies;
+      await context.close().catch(() => {});
+      session = await openSession(activeCookies);
+      context = session.ctx;
+      page = session.page;
+      await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 45000 }).catch(async () => {
+        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      });
+
+      if ((await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count()) > 0) {
+        throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan periksa akun BP Anda.');
+      }
+    }
+
+    const noRegistrasi = await page.evaluate(() => document.getElementById('noreg')?.value || '').catch(() => '');
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (i > 0) {
+        log(`Menambahkan baris lembur ke-${i + 1}...`);
+        await page.evaluate(() => {
+          const btn = document.querySelector('button[onclick*="addFieldKategori"]');
+          if (btn) btn.click();
+          else if (typeof window.addFieldKategori === 'function') window.addFieldKategori('onNew');
+        });
+        await page.waitForSelector(`#tanggal_${i}`, { timeout: 10000 });
+      }
+
+      const dmyDate = formatIsoToDmy(item.work_date);
+      const [sh = '00', sm = '00'] = String(item.start_time || '00:00').split(':');
+      const [eh = '00', em = '00'] = String(item.end_time || '00:00').split(':');
+      let keperluanText = String(item.keperluan || '').trim();
+      if (keperluanText.split(/\s+/).filter(Boolean).length < 2) {
+        keperluanText = keperluanText ? `Lembur ${keperluanText}` : 'Pekerjaan Lembur Lapangan';
+      }
+
+      log(`Mengisi baris ${i + 1}: ${dmyDate} (${sh}:${sm} - ${eh}:${em})...`);
+      await page.evaluate(
+        ({ idx, dmy, shVal, smVal, ehVal, emVal, keperluan }) => {
+          const tglEl = document.getElementById(`tanggal_${idx}`);
+          if (tglEl) {
+            tglEl.value = dmy;
+            if (typeof window.getNamaHari === 'function') {
+              window.getNamaHari(`tanggal_${idx}`);
+            } else {
+              tglEl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          }
+
+          const kepEl = document.getElementById(`keperluan_${idx}`);
+          if (kepEl) {
+            kepEl.value = keperluan;
+            kepEl.dispatchEvent(new Event('input', { bubbles: true }));
+            kepEl.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+
+          const setTimeInput = (id, val, fnName) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.value = String(val).padStart(2, '0');
+            if (typeof window[fnName] === 'function') {
+              window[fnName](el.id, el.name);
+            }
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+
+          setTimeInput(`starthour_${idx}`, shVal, 'checkHour');
+          setTimeInput(`startminute_${idx}`, smVal, 'checkMinute');
+          setTimeInput(`endhour_${idx}`, ehVal, 'checkHour');
+          setTimeInput(`endminute_${idx}`, emVal, 'checkMinute');
+
+          if (typeof window.updateTotalJam1 === 'function') {
+            window.updateTotalJam1(`endminute_${idx}`, emVal);
+          }
+          if (typeof window.checkAllRow === 'function') {
+            window.checkAllRow();
+          }
+        },
+        {
+          idx: i,
+          dmy: dmyDate,
+          shVal: sh,
+          smVal: sm,
+          ehVal: eh,
+          emVal: em,
+          keperluan: keperluanText,
+        }
+      );
+
+      await page.waitForTimeout(200);
+    }
+
+    const validationState = await page.evaluate(() => {
+      const btn = document.getElementById('btn_submit');
+      const msg = document.getElementById('msg_submit')?.textContent?.trim() || '';
+      const totalLembur = document.getElementById('totaltotallembur')?.textContent?.trim() || '0.00';
+      const totalFaktor = document.getElementById('totaltotalfaktor')?.textContent?.trim() || '0.00';
+      return {
+        disabled: Boolean(btn?.disabled),
+        msg,
+        totalLembur,
+        totalFaktor,
+      };
+    });
+
+    if (validationState.disabled) {
+      throw new Error(
+        validationState.msg || 'Form lembur tidak valid di BP NET (pastikan setiap baris minimal 1 jam).'
+      );
+    }
+
+    log('Mengambil screenshot full-page form Lembur BP NET...');
+    await prepareFullPageScreenshotLayout(page);
+
+    const shotName = `lembur_${lembur.id}_${Date.now()}.jpg`;
+    const shotPath = path.join(screenshotDir, shotName);
+    await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+
+    if (autoSubmit) {
+      log('Mengirim (Submit) Form Lembur ke BP NET...');
+      await page.locator('#btn_submit').click({ timeout: 10000 });
+      await page.waitForLoadState('networkidle').catch(() => {});
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+    }
+
+    log(
+      autoSubmit
+        ? 'Pengajuan Lembur berhasil dikirim ke BP NET.'
+        : 'Preview form lembur selesai. Silakan periksa screenshot.'
+    );
+    return {
+      screenshotUrl: `/uploads/screenshots/${shotName}`,
+      noRegistrasi,
+      totalLembur: validationState.totalLembur,
+      totalFaktor: validationState.totalFaktor,
+      refreshedCookies,
     };
   } finally {
     if (context) {

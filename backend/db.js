@@ -107,6 +107,138 @@ export function initDatabase() {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (st_id) REFERENCES surat_tugas(id)
     );
+
+    CREATE TABLE IF NOT EXISTS pengajuan_st (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      st_number TEXT,
+      ess_pengajuan_id INTEGER,
+      detail_path TEXT,
+      pemohon TEXT,
+      nrp TEXT,
+      dept TEXT,
+      start_date DATE NOT NULL,
+      end_date DATE NOT NULL,
+      keperluan TEXT NOT NULL,
+      customer TEXT,
+      lokasi TEXT,
+      wo_number TEXT,
+      advance_money INTEGER DEFAULT 0,
+      notes TEXT,
+      extra_fields_json TEXT,
+      raw_status TEXT DEFAULT 'DRAFT',
+      status TEXT DEFAULT 'DRAFT',
+      source TEXT DEFAULT 'LOCAL',
+      synced_at DATETIME,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS ess_form_schemas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      form_key TEXT UNIQUE NOT NULL,
+      action_url TEXT,
+      fields_json TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS pengajuan_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pengajuan_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      status TEXT DEFAULT 'pending',
+      progress TEXT DEFAULT 'Menunggu antrean...',
+      auto_submit INTEGER DEFAULT 0,
+      screenshot_path TEXT,
+      error_message TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (pengajuan_id) REFERENCES pengajuan_st(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS bp_attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      bp_employee_id TEXT DEFAULT '',
+      employee_name TEXT NOT NULL,
+      employee_position TEXT DEFAULT '',
+      department TEXT DEFAULT '',
+      work_date DATE NOT NULL,
+      day_label TEXT DEFAULT '',
+      duration TEXT DEFAULT '',
+      clock_in TEXT DEFAULT '',
+      clock_out TEXT DEFAULT '',
+      clock_in_status TEXT DEFAULT '',
+      clock_out_status TEXT DEFAULT '',
+      clock_in_lat TEXT DEFAULT '',
+      clock_in_lon TEXT DEFAULT '',
+      clock_out_lat TEXT DEFAULT '',
+      clock_out_lon TEXT DEFAULT '',
+      supervisor_name TEXT DEFAULT '',
+      record_id TEXT DEFAULT '',
+      report_path TEXT DEFAULT '',
+      synced_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(user_id, bp_employee_id, employee_name, work_date),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS lembur_holidays (
+      holiday_date DATE PRIMARY KEY,
+      name TEXT NOT NULL,
+      is_national INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS lembur_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      periode TEXT DEFAULT '',
+      title TEXT DEFAULT '',
+      status TEXT DEFAULT 'DRAFT',
+      raw_status TEXT DEFAULT 'Draft Lokal',
+      source TEXT DEFAULT 'LOCAL',
+      ess_lembur_id INTEGER,
+      no_registrasi TEXT DEFAULT '',
+      total_jam REAL DEFAULT 0,
+      total_faktor REAL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS lembur_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lembur_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      work_date DATE NOT NULL,
+      day_name TEXT DEFAULT '',
+      keterangan TEXT DEFAULT 'Hari Kerja',
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      duration_minutes INTEGER DEFAULT 0,
+      wo_number TEXT DEFAULT '',
+      keperluan TEXT NOT NULL,
+      source_clock_in TEXT DEFAULT '',
+      source_clock_out TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (lembur_id) REFERENCES lembur_requests(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS lembur_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lembur_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      status TEXT DEFAULT 'pending',
+      progress TEXT DEFAULT 'Menunggu antrean...',
+      auto_submit INTEGER DEFAULT 0,
+      screenshot_path TEXT,
+      error_message TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (lembur_id) REFERENCES lembur_requests(id) ON DELETE CASCADE
+    );
   `);
 
   // Auto-migration columns for users table
@@ -134,6 +266,9 @@ export function initDatabase() {
   }
   if (!stColumns.includes('wo_required')) {
     db.exec('ALTER TABLE surat_tugas ADD COLUMN wo_required INTEGER DEFAULT 1;');
+  }
+  if (!stColumns.includes('raw_status')) {
+    db.exec("ALTER TABLE surat_tugas ADD COLUMN raw_status TEXT DEFAULT '';");
   }
 
   // Auto-migration columns for work_orders table
@@ -213,7 +348,60 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_deklarasi_jobs_st_status ON deklarasi_jobs(st_id, status);
     CREATE INDEX IF NOT EXISTS idx_deklarasi_jobs_status_id ON deklarasi_jobs(status, id ASC);
     CREATE INDEX IF NOT EXISTS idx_daily_plans_st_date ON daily_plans(st_id, date DESC);
+    CREATE INDEX IF NOT EXISTS idx_pengajuan_st_user_dates ON pengajuan_st(user_id, start_date DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_pengajuan_jobs_status_id ON pengajuan_jobs(status, id ASC);
+    CREATE INDEX IF NOT EXISTS idx_bp_attendance_user_date ON bp_attendance(user_id, work_date DESC, employee_name ASC);
+    CREATE INDEX IF NOT EXISTS idx_lembur_requests_user_date ON lembur_requests(user_id, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_lembur_items_lembur ON lembur_items(lembur_id, work_date ASC);
+    CREATE INDEX IF NOT EXISTS idx_lembur_items_user_date ON lembur_items(user_id, work_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_lembur_jobs_status_id ON lembur_jobs(status, id ASC);
   `);
+
+  // Seed hari libur nasional (tanggal merah NON cuti bersama) 2025-2027 jika tabel masih kosong
+  const holidayCount = db.prepare('SELECT COUNT(*) AS cnt FROM lembur_holidays').get();
+  if (!holidayCount || holidayCount.cnt === 0) {
+    const defaultHolidays = [
+      ['2025-01-01', 'Tahun Baru 2025 Masehi'],
+      ['2025-01-27', 'Isra Mikraj Nabi Muhammad SAW'],
+      ['2025-01-29', 'Tahun Baru Imlek 2576 Kongzili'],
+      ['2025-03-29', 'Hari Suci Nyepi 1947 Saka'],
+      ['2025-03-31', 'Hari Raya Idul Fitri 1446 H (Hari 1)'],
+      ['2025-04-01', 'Hari Raya Idul Fitri 1446 H (Hari 2)'],
+      ['2025-04-18', 'Wafat Yesus Kristus'],
+      ['2025-04-20', 'Kebangkitan Yesus Kristus (Paskah)'],
+      ['2025-05-01', 'Hari Buruh Internasional'],
+      ['2025-05-12', 'Hari Raya Waisak 2569 BE'],
+      ['2025-05-29', 'Kenaikan Yesus Kristus'],
+      ['2025-06-01', 'Hari Lahir Pancasila'],
+      ['2025-06-06', 'Hari Raya Idul Adha 1446 H'],
+      ['2025-06-27', 'Tahun Baru Islam 1447 H'],
+      ['2025-08-17', 'Hari Kemerdekaan RI'],
+      ['2025-09-05', 'Maulid Nabi Muhammad SAW'],
+      ['2025-12-25', 'Hari Raya Natal'],
+      ['2026-01-01', 'Tahun Baru 2026 Masehi'],
+      ['2026-01-16', 'Isra Mikraj Nabi Muhammad SAW'],
+      ['2026-02-17', 'Tahun Baru Imlek 2577 Kongzili'],
+      ['2026-03-19', 'Hari Suci Nyepi 1948 Saka'],
+      ['2026-03-21', 'Hari Raya Idul Fitri 1447 H (Hari 1)'],
+      ['2026-03-22', 'Hari Raya Idul Fitri 1447 H (Hari 2)'],
+      ['2026-04-03', 'Wafat Yesus Kristus'],
+      ['2026-04-05', 'Kebangkitan Yesus Kristus (Paskah)'],
+      ['2026-05-01', 'Hari Buruh Internasional'],
+      ['2026-05-14', 'Kenaikan Yesus Kristus'],
+      ['2026-05-27', 'Hari Raya Idul Adha 1447 H'],
+      ['2026-05-31', 'Hari Raya Waisak 2570 BE'],
+      ['2026-06-01', 'Hari Lahir Pancasila'],
+      ['2026-06-16', 'Tahun Baru Islam 1448 H'],
+      ['2026-08-17', 'Hari Kemerdekaan RI'],
+      ['2026-08-25', 'Maulid Nabi Muhammad SAW'],
+      ['2026-12-25', 'Hari Raya Natal'],
+      ['2027-01-01', 'Tahun Baru 2027 Masehi'],
+    ];
+    const insHol = db.prepare('INSERT OR IGNORE INTO lembur_holidays (holiday_date, name, is_national) VALUES (?, ?, 1)');
+    for (const [d, name] of defaultHolidays) {
+      insHol.run(d, name);
+    }
+  }
 
   // Default demo user if empty
   const userCheck = db.prepare('SELECT COUNT(*) as count FROM users').get();

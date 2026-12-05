@@ -2383,6 +2383,10 @@ function closeWoPickerAndReturn() {
     showInlinePage('pengajuan');
     return;
   }
+  if (activeWoPickerTarget && activeWoPickerTarget.startsWith('lembur-row-')) {
+    showInlinePage('lembur');
+    return;
+  }
   if (activeWoPickerTarget && (activeWoPickerTarget === 'split-all' || activeWoPickerTarget.startsWith('split-day-'))) {
     showInlinePage('split');
     return;
@@ -2405,13 +2409,15 @@ function renderFullWoPickerList(filterKeyword = '') {
     ? document.getElementById('manual-wo')?.value?.trim()
     : (activeWoPickerTarget === 'pengajuan'
         ? document.getElementById('pengajuan-wo-number')?.value?.trim()
+        : (activeWoPickerTarget.startsWith('lembur-row-')
+            ? getLemburRowWoNumber(Number(activeWoPickerTarget.replace('lembur-row-', '')))
         : (activeWoPickerTarget === 'camera'
             ? document.getElementById('camera-wo-input')?.value?.trim()
             : (activeWoPickerTarget === 'edit-expense'
                 ? document.getElementById('edit-exp-wo')?.value?.trim()
                 : (activeWoPickerTarget.startsWith('split-day-')
                     ? document.querySelector(`input[data-split-wo-for="${activeWoPickerTarget.replace('split-day-', '')}"]`)?.value?.trim()
-                    : document.getElementById('input-wo-number')?.value?.trim()))));
+                    : document.getElementById('input-wo-number')?.value?.trim())))));
 
   // Opsi 1: Kosongkan / Tanpa WO
   const emptyCard = document.createElement('div');
@@ -2443,6 +2449,8 @@ function renderFullWoPickerList(filterKeyword = '') {
       applySelectedWoToManual('', '');
     } else if (activeWoPickerTarget === 'pengajuan') {
       applySelectedWoToPengajuan(null);
+    } else if (activeWoPickerTarget.startsWith('lembur-row-')) {
+      applySelectedWoToLemburRow(Number(activeWoPickerTarget.replace('lembur-row-', '')), null);
     } else if (activeWoPickerTarget === 'camera') {
       applySelectedWoToCamera('', '');
     } else if (activeWoPickerTarget === 'edit-expense') {
@@ -2533,6 +2541,8 @@ function renderFullWoPickerList(filterKeyword = '') {
         applySelectedWoToManual(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`);
       } else if (activeWoPickerTarget === 'pengajuan') {
         applySelectedWoToPengajuan(wo);
+      } else if (activeWoPickerTarget.startsWith('lembur-row-')) {
+        applySelectedWoToLemburRow(Number(activeWoPickerTarget.replace('lembur-row-', '')), wo);
       } else if (activeWoPickerTarget === 'camera') {
         applySelectedWoToCamera(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`);
       } else if (activeWoPickerTarget === 'edit-expense') {
@@ -3685,7 +3695,7 @@ function setupEventListeners() {
   };
 
   const setTopNavActive = (activeId) => {
-    ['btn-st-list', 'btn-wo-list'].forEach((id) => {
+    ['btn-st-list', 'btn-lembur-page'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.classList.toggle('active', id === activeId);
     });
@@ -3697,6 +3707,7 @@ function setupEventListeners() {
     const reviewSec = document.getElementById('review-inline-section');
     const stSec = document.getElementById('st-inline-section');
     const pengajuanSec = document.getElementById('pengajuan-inline-section');
+    const lemburSec = document.getElementById('lembur-inline-section');
     const woSec = document.getElementById('wo-inline-section');
     const splitSec = document.getElementById('split-inline-section');
     const settingsSec = document.getElementById('settings-inline-section');
@@ -3705,6 +3716,7 @@ function setupEventListeners() {
     if (reviewSec) reviewSec.style.display = 'none';
     if (stSec) stSec.style.display = 'none';
     if (pengajuanSec) pengajuanSec.style.display = 'none';
+    if (lemburSec) lemburSec.style.display = 'none';
     if (woSec) woSec.style.display = 'none';
     if (splitSec) splitSec.style.display = 'none';
     if (settingsSec) settingsSec.style.display = 'none';
@@ -3713,7 +3725,13 @@ function setupEventListeners() {
     document.getElementById('nav-tab-split')?.classList.toggle('active', pageName === 'split');
     document.getElementById('nav-tab-review')?.classList.toggle('active', pageName === 'review');
     document.getElementById('nav-tab-settings')?.classList.toggle('active', pageName === 'settings');
-    setTopNavActive((pageName === 'st' || pageName === 'pengajuan') ? 'btn-st-list' : pageName === 'wo' ? 'btn-wo-list' : null);
+    setTopNavActive(
+      (pageName === 'st' || pageName === 'pengajuan')
+        ? 'btn-st-list'
+        : pageName === 'lembur'
+          ? 'btn-lembur-page'
+          : null
+    );
 
     if (pageName === 'home' && mainContent) {
       mainContent.style.display = 'block';
@@ -3730,6 +3748,9 @@ function setupEventListeners() {
     } else if (pageName === 'pengajuan' && pengajuanSec) {
       pengajuanSec.style.display = 'block';
       pengajuanSec.scrollTop = 0;
+    } else if (pageName === 'lembur' && lemburSec) {
+      lemburSec.style.display = 'block';
+      lemburSec.scrollTop = 0;
     } else if (pageName === 'wo' && woSec) {
       woSec.style.display = 'flex';
       woSec.scrollTop = 0;
@@ -3813,11 +3834,6 @@ function setupEventListeners() {
     openPengajuanForm(null);
   });
   initPengajuanModule();
-
-  // WO List Handlers (Inline Page)
-  document.getElementById('btn-wo-list')?.addEventListener('click', () => {
-    openWoPickerFor('header-search');
-  });
 
   // Master WO Search Handlers dari tombol icon header
   document.getElementById('btn-master-wo')?.addEventListener('click', () => {
@@ -7259,6 +7275,7 @@ window.addEventListener('popstate', () => {
   const inlineSections = [
     'review-inline-section',
     'st-inline-section',
+    'lembur-inline-section',
     'split-inline-section',
     'settings-inline-section'
   ];
@@ -7641,11 +7658,975 @@ const restoreLastActivePage = () => {
       setTimeout(() => document.getElementById('btn-st-list')?.click(), 350);
     } else if (lastPage === 'pengajuan') {
       setTimeout(() => openPengajuanForm(null), 350);
-    } else if (lastPage === 'wo') {
-      setTimeout(() => document.getElementById('btn-wo-list')?.click(), 350);
+    } else if (lastPage === 'lembur') {
+      setTimeout(() => openLemburPage(), 350);
     }
   } catch {}
 };
+
+// ==================== MENU LEMBUR & ABSEN BP NET (MONTH-FIRST & INLINE UX) ====================
+const LEMBUR_MONTH_NAMES_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+let lemburMonth = (() => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+})();
+let lemburSubTab = 'ready'; // 'ready' | 'all' | 'history'
+let lemburCandidates = [];
+let lemburRequests = [];
+let lemburHolidays = [];
+let lemburEditorRows = [];
+let lemburLastSelectedWo = null;
+
+function getLemburMonthBounds(ym) {
+  const m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return { from: '', to: '', label: '-' };
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    from: `${m[1]}-${m[2]}-01`,
+    to: `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`,
+    label: `${LEMBUR_MONTH_NAMES_ID[month - 1] || ''} ${year}`,
+  };
+}
+
+function shiftLemburMonth(delta) {
+  const m = String(lemburMonth || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 + delta, 1));
+  lemburMonth = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  document.getElementById('lembur-edit-id').value = '';
+  lemburEditorRows = [];
+  loadLemburPageData();
+}
+
+function formatWoToLemburKeperluan(wo) {
+  if (!wo) return '';
+  const parts = [
+    String(wo.customer || '').trim(),
+    String(wo.job_description || '').trim(),
+    String(wo.unit_model || '').trim(),
+  ].filter(Boolean);
+  let text = parts.join(' - ');
+  if (text.split(/\s+/).filter(Boolean).length < 2) {
+    text = text ? `Pekerjaan ${text}` : `Pekerjaan WO ${wo.wo_number || ''}`.trim();
+  }
+  return text;
+}
+
+function getLemburRowWoNumber(rowIdx) {
+  return lemburEditorRows[rowIdx]?.wo_number || '';
+}
+
+function applySelectedWoToLemburRow(rowIdx, wo) {
+  if (!lemburEditorRows[rowIdx]) return;
+  if (!wo) {
+    lemburEditorRows[rowIdx].wo_number = '';
+  } else {
+    lemburLastSelectedWo = wo;
+    lemburEditorRows[rowIdx].wo_number = wo.wo_number || '';
+    lemburEditorRows[rowIdx].keperluan = formatWoToLemburKeperluan(wo);
+  }
+  renderLemburReadyCards();
+}
+
+function showLemburFormFeedback(msg, isError = false) {
+  const el = document.getElementById('lembur-form-feedback');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    return;
+  }
+  el.style.display = 'block';
+  el.style.background = isError ? '#fef2f2' : '#f0fdf4';
+  el.style.border = `1px solid ${isError ? '#fecaca' : '#bbf7d0'}`;
+  el.style.color = isError ? '#dc2626' : '#166534';
+  el.textContent = msg;
+}
+
+function showLemburAbsenStatus(msg, isError = false) {
+  const el = document.getElementById('lembur-absen-status');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    return;
+  }
+  el.style.display = 'block';
+  el.style.background = isError ? '#fef2f2' : '#eff6ff';
+  el.style.border = `1px solid ${isError ? '#fecaca' : '#bfdbfe'}`;
+  el.style.color = isError ? '#dc2626' : '#1d4ed8';
+  el.textContent = msg;
+}
+
+function lemburTimeToMinutes(hhmm) {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+function computeLemburRowMinutes(startTime, endTime) {
+  const s = lemburTimeToMinutes(startTime);
+  const e = lemburTimeToMinutes(endTime);
+  if (s === null || e === null) return 0;
+  return e - s;
+}
+
+function validateLemburRowAttendance(row) {
+  const mins = computeLemburRowMinutes(row.start_time, row.end_time);
+  const startMin = lemburTimeToMinutes(row.start_time);
+  const endMin = lemburTimeToMinutes(row.end_time);
+  const minStartMin = row.min_start_time ? lemburTimeToMinutes(row.min_start_time) : null;
+  const maxEndMin = row.max_end_time ? lemburTimeToMinutes(row.max_end_time) : null;
+
+  if (startMin === null || endMin === null || mins < 60) {
+    return { valid: false, label: mins > 0 ? `${Math.floor(mins / 60)}j ${mins % 60}m (< 1j)` : 'Jam tdk valid', reason: 'Durasi lembur minimal 1 jam.' };
+  }
+  if ((minStartMin !== null && startMin < minStartMin) || (maxEndMin !== null && endMin > maxEndMin)) {
+    return {
+      valid: false,
+      label: 'Absen tdk sesuai',
+      reason: `Jam lembur harus dalam rentang absen (${row.min_start_time || '-'}–${row.max_end_time || '-'}).`,
+    };
+  }
+  return { valid: true, label: `${Math.floor(mins / 60)}j ${mins % 60}m`, reason: '' };
+}
+
+function isLemburDateHoliday(workDate) {
+  const m = String(workDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const dow = d.getUTCDay();
+  if (dow === 0 || dow === 6) return true;
+  return lemburHolidays.some((h) => h.holiday_date === workDate);
+}
+
+window.setLemburSubTab = (tabName) => {
+  lemburSubTab = ['ready', 'all', 'history'].includes(tabName) ? tabName : 'ready';
+  document.querySelectorAll('.lembur-subtab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.lemburTab === lemburSubTab);
+  });
+  document.getElementById('lembur-pane-ready').style.display = lemburSubTab === 'ready' ? 'block' : 'none';
+  document.getElementById('lembur-pane-all').style.display = lemburSubTab === 'all' ? 'block' : 'none';
+  document.getElementById('lembur-pane-history').style.display = lemburSubTab === 'history' ? 'block' : 'none';
+};
+
+function updateLemburTabCounters() {
+  const readyRows = lemburEditorRows.filter((r) => !r.already_requested);
+  const doneRows = lemburEditorRows.filter((r) => r.already_requested);
+  const readyToSubmitCount = readyRows.length;
+  const totalInMonthCount = lemburEditorRows.length;
+  const allCount = lemburCandidates.length;
+  const histCount = lemburRequests.length;
+
+  let totalMonthMins = 0;
+  for (const r of lemburEditorRows) {
+    const m = computeLemburRowMinutes(r.start_time, r.end_time);
+    if (m > 0) totalMonthMins += m;
+  }
+
+  const kpiReady = document.getElementById('lembur-kpi-ready');
+  const kpiDone = document.getElementById('lembur-kpi-done');
+  const kpiHours = document.getElementById('lembur-kpi-hours');
+  if (kpiReady) kpiReady.textContent = `${readyToSubmitCount} hari`;
+  if (kpiDone) kpiDone.textContent = `${doneRows.length} hari`;
+  if (kpiHours) kpiHours.textContent = `${(totalMonthMins / 60).toFixed(1)} jam`;
+
+  const bReady = document.querySelector('[data-lembur-tab="ready"]');
+  const bAll = document.querySelector('[data-lembur-tab="all"]');
+  const bHist = document.querySelector('[data-lembur-tab="history"]');
+  if (bReady) bReady.textContent = `Lembur (${readyToSubmitCount}/${totalInMonthCount})`;
+  if (bAll) bAll.textContent = `Semua Absen (${allCount})`;
+  if (bHist) bHist.textContent = `Riwayat (${histCount})`;
+}
+
+function syncEditorRowsFromMonthCandidates() {
+  const editId = document.getElementById('lembur-edit-id')?.value;
+  if (editId) return; // Sedang edit draft tertentu, jangan timpa
+
+  const existingMap = new Map(lemburEditorRows.map((r) => [r.work_date, r]));
+  const nextRows = [];
+  const seenDates = new Set();
+
+  for (const c of lemburCandidates) {
+    if (!c.eligible && !c.already_requested) continue;
+    seenDates.add(c.work_date);
+    if (c.already_requested) {
+      nextRows.push({
+        work_date: c.work_date,
+        day_name: c.day_name,
+        start_time: c.existing_request?.start_time || c.start_time,
+        end_time: c.existing_request?.end_time || c.end_time,
+        wo_number: c.existing_request?.wo_number || '',
+        keperluan: c.existing_request?.keperluan || '',
+        source_clock_in: c.clock_in || '',
+        source_clock_out: c.clock_out || '',
+        already_requested: true,
+        existing_request: c.existing_request,
+        selected: false,
+        is_manual: false,
+      });
+    } else {
+      const prev = existingMap.get(c.work_date);
+      nextRows.push(prev && !prev.already_requested ? {
+        ...prev,
+        min_start_time: c.start_time,
+        max_end_time: c.end_time,
+        source_clock_in: c.clock_in || prev.source_clock_in || '',
+        source_clock_out: c.clock_out || prev.source_clock_out || '',
+      } : {
+        work_date: c.work_date,
+        day_name: c.day_name,
+        start_time: c.start_time,
+        end_time: c.end_time,
+        min_start_time: c.start_time,
+        max_end_time: c.end_time,
+        wo_number: '',
+        keperluan: '',
+        source_clock_in: c.clock_in || '',
+        source_clock_out: c.clock_out || '',
+        already_requested: false,
+        existing_request: null,
+        selected: true,
+        is_manual: false,
+      });
+    }
+  }
+
+  // Sertakan juga tanggal yang sudah pernah diajukan pada bulan terpilih walau tidak ada di kandidat absen
+  for (const reqRow of lemburRequests) {
+    if (reqRow.status === 'DECLINED') continue;
+    for (const it of reqRow.items || []) {
+      if (!String(it.work_date || '').startsWith(`${lemburMonth}-`)) continue;
+      if (seenDates.has(it.work_date)) continue;
+      seenDates.add(it.work_date);
+      nextRows.push({
+        work_date: it.work_date,
+        day_name: it.day_name || '',
+        start_time: it.start_time,
+        end_time: it.end_time,
+        wo_number: it.wo_number || '',
+        keperluan: it.keperluan || '',
+        source_clock_in: it.source_clock_in || '',
+        source_clock_out: it.source_clock_out || '',
+        already_requested: true,
+        existing_request: {
+          lembur_id: reqRow.id,
+          status: reqRow.status,
+          raw_status: reqRow.raw_status,
+          no_registrasi: reqRow.no_registrasi,
+        },
+        selected: false,
+        is_manual: false,
+      });
+    }
+  }
+
+  nextRows.sort((a, b) => a.work_date.localeCompare(b.work_date));
+  lemburEditorRows = nextRows;
+}
+
+function renderLemburHolidays() {
+  const el = document.getElementById('lembur-holidays-list');
+  if (!el) return;
+  if (lemburHolidays.length === 0) {
+    el.innerHTML = '<div style="font-size:11.5px; color:#64748b;">Belum ada tanggal merah terdaftar.</div>';
+    return;
+  }
+  el.innerHTML = lemburHolidays.map((h) => `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 10px; border-radius:9px; background:#f8fafc; border:1px solid #e2e8f0; font-size:11.5px;">
+      <div><strong>${escapeHtml(formatIsoShortId(h.holiday_date))}</strong> — ${escapeHtml(h.name)}</div>
+      <button type="button" class="btn-del-lembur-holiday" data-date="${escapeHtml(h.holiday_date)}"
+              style="border:0; background:#fee2e2; color:#dc2626; width:22px; height:22px; border-radius:6px; font-weight:800; cursor:pointer;">&times;</button>
+    </div>
+  `).join('');
+  el.querySelectorAll('.btn-del-lembur-holiday').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await fetch(`/api/lembur/holidays/${encodeURIComponent(btn.dataset.date)}`, { method: 'DELETE' });
+      await loadLemburPageData();
+    });
+  });
+}
+
+function renderLemburReadyCards() {
+  const container = document.getElementById('lembur-ready-cards');
+  const summaryEl = document.getElementById('lembur-editor-summary');
+  const submitBtn = document.getElementById('btn-lembur-submit-bitrix');
+  const bulkTools = document.getElementById('lembur-bulk-tools');
+  if (!container) return;
+
+  updateLemburTabCounters();
+
+  if (lemburEditorRows.length === 0) {
+    const { label } = getLemburMonthBounds(lemburMonth);
+    container.innerHTML = `<div style="padding:16px; text-align:center; font-size:12px; color:#64748b; background:#ffffff; border-radius:14px; border:1px dashed #cbd5e1;">
+      ${lemburCandidates.length === 0
+        ? `Belum ada data absen untuk <strong>${escapeHtml(label)}</strong>.<br>Tekan <strong>🔄 Tarik Absen</strong> di atas untuk menarik dari BP NET.`
+        : `Tidak ada absen yang memenuhi syarat lembur (&ge; 1 jam) pada <strong>${escapeHtml(label)}</strong>.`}
+    </div>`;
+    if (summaryEl) summaryEl.textContent = '0 hari dipilih • 0j 0m';
+    if (submitBtn) submitBtn.textContent = '🚀 Ajukan (0)';
+    if (bulkTools) bulkTools.style.display = 'none';
+    return;
+  }
+
+  let selectedCount = 0;
+  let totalMins = 0;
+  for (const r of lemburEditorRows) {
+    if (r.selected && !r.already_requested) {
+      selectedCount++;
+      const m = computeLemburRowMinutes(r.start_time, r.end_time);
+      if (m > 0) totalMins += m;
+    }
+  }
+  if (bulkTools) bulkTools.style.display = selectedCount >= 2 ? 'flex' : 'none';
+
+  const lastWoShort = lemburLastSelectedWo
+    ? `${lemburLastSelectedWo.wo_number}${lemburLastSelectedWo.unit_model ? ' (' + lemburLastSelectedWo.unit_model + ')' : ''}`
+    : '';
+
+  container.innerHTML = lemburEditorRows.map((row, idx) => {
+    const isLocked = Boolean(row.already_requested);
+    const isSelected = Boolean(row.selected) && !isLocked;
+    const mins = computeLemburRowMinutes(row.start_time, row.end_time);
+    const isHol = isLemburDateHoliday(row.work_date);
+    const durText = mins > 0 ? `${Math.floor(mins / 60)}j ${mins % 60}m` : '0m';
+    const dayLabel = row.day_name || '';
+
+    if (isLocked) {
+      const ref = row.existing_request?.no_registrasi || `Draft #${row.existing_request?.lembur_id || ''}`;
+      const st = row.existing_request?.status || 'PENDING';
+      const statusTxt = st === 'APPROVED' ? '✓ Approved' : (st === 'DRAFT' ? '📝 Draft' : '⏳ Sudah Submit');
+      const statusBg = st === 'APPROVED' ? '#dcfce7' : (st === 'DRAFT' ? '#f1f5f9' : '#dbeafe');
+      const statusColor = st === 'APPROVED' ? '#15803d' : (st === 'DRAFT' ? '#475569' : '#1d4ed8');
+      return `
+        <div class="lembur-card-locked">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px;">
+            <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+              <span style="font-size:13px; font-weight:850; color:#0f172a;">${escapeHtml(dayLabel ? dayLabel + ', ' : '')}${escapeHtml(formatIsoShortId(row.work_date))}</span>
+              <span style="font-size:10px; font-weight:800; padding:2px 6px; border-radius:6px; background:${isHol ? '#ffedd5' : '#e2e8f0'}; color:${isHol ? '#c2410c' : '#475569'};">${isHol ? 'Libur' : 'Kerja'}</span>
+            </div>
+            <span style="font-size:10px; font-weight:800; padding:3px 8px; border-radius:999px; background:${statusBg}; color:${statusColor}; white-space:nowrap;">${escapeHtml(statusTxt)}</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px; color:#475569; margin-bottom:4px;">
+            <span style="background:#ffffff; border:1px solid #e2e8f0; padding:2px 7px; border-radius:7px; font-weight:750; color:#0f172a;">${escapeHtml(row.start_time)} – ${escapeHtml(row.end_time)} (${durText})</span>
+            <span style="font-family:monospace; font-size:10.5px; color:#64748b;">${escapeHtml(ref)}</span>
+          </div>
+          <div style="font-size:11.5px; color:#334155; font-weight:650; line-height:1.35;">${escapeHtml(row.keperluan || '-')}</div>
+        </div>
+      `;
+    }
+
+    const rowCheck = validateLemburRowAttendance(row);
+    const validDur = rowCheck.valid;
+    const cardCls = `lembur-card-active${isSelected ? (validDur ? ' selected' : ' invalid') : ''}`;
+    return `
+      <div class="${cardCls}">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; min-width:0;">
+            <input type="checkbox" class="lembur-ready-check" data-idx="${idx}" ${isSelected ? 'checked' : ''}
+                   style="width:18px; height:18px; accent-color:#ea580c; flex-shrink:0;" />
+            <span style="font-size:13.5px; font-weight:850; color:#0f172a;">${escapeHtml(dayLabel ? dayLabel + ', ' : '')}${escapeHtml(formatIsoShortId(row.work_date))}</span>
+            <span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:6px; background:${isHol ? '#ffedd5' : '#f1f5f9'}; color:${isHol ? '#c2410c' : '#475569'};">${isHol ? 'Libur' : 'Kerja'}</span>
+          </label>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span style="font-size:10.5px; font-weight:850; padding:3px 8px; border-radius:999px; background:${validDur ? '#dcfce7' : '#fef2f2'}; color:${validDur ? '#15803d' : '#dc2626'};">${escapeHtml(rowCheck.label)}</span>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:${row.is_manual ? '1.15fr 1fr 1fr' : '1fr 1fr'}; gap:8px; margin-bottom:10px;">
+          ${row.is_manual ? `
+            <div class="lembur-time-box">
+              <label>Tanggal</label>
+              <input type="date" class="lembur-row-date" data-idx="${idx}" value="${escapeHtml(row.work_date || '')}" />
+            </div>` : ''}
+          <div class="lembur-time-box">
+            <label>Jam Mulai</label>
+            <input type="time" class="lembur-row-start" data-idx="${idx}" value="${escapeHtml(row.start_time || '')}" />
+          </div>
+          <div class="lembur-time-box">
+            <label>Jam Selesai ${row.source_clock_out ? `(${escapeHtml(row.source_clock_out)})` : ''}</label>
+            <input type="time" class="lembur-row-end" data-idx="${idx}" value="${escapeHtml(row.end_time || '')}" />
+          </div>
+        </div>
+
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+          <button type="button" class="lembur-wo-btn btn-lembur-pick-wo${row.wo_number ? ' has-wo' : ''}" data-idx="${idx}">
+            🔧 ${row.wo_number ? `WO ${escapeHtml(row.wo_number)}` : 'Pilih WO'}
+          </button>
+          ${(!row.wo_number && lemburLastSelectedWo) ? `
+            <button type="button" class="lembur-quick-wo-btn btn-lembur-quick-wo" data-idx="${idx}">
+              ⚡ Pakai ${escapeHtml(lastWoShort)}
+            </button>` : ''}
+        </div>
+
+        <input type="text" class="form-control lembur-row-keperluan" data-idx="${idx}" value="${escapeHtml(row.keperluan || '')}"
+               placeholder="Nama Customer - Pekerjaan - Model Unit..."
+               style="height:40px; border-radius:11px; font-size:12.5px; font-weight:650; background:#f8fafc; border-color:#e2e8f0;" />
+      </div>
+    `;
+  }).join('');
+
+  if (summaryEl) {
+    summaryEl.textContent = `${selectedCount} hari dipilih • ${Math.floor(totalMins / 60)}j ${totalMins % 60}m`;
+  }
+  if (submitBtn) {
+    submitBtn.textContent = `🚀 Ajukan (${selectedCount})`;
+  }
+
+  container.querySelectorAll('.lembur-ready-check').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      lemburEditorRows[Number(chk.dataset.idx)].selected = chk.checked;
+      renderLemburReadyCards();
+    });
+  });
+  container.querySelectorAll('.lembur-row-date').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const idx = Number(inp.dataset.idx);
+      const dt = inp.value;
+      lemburEditorRows[idx].work_date = dt;
+      const m = dt.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m && !lemburEditorRows[idx].source_clock_out) {
+        const dow = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+        lemburEditorRows[idx].day_name = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'][dow] || '';
+        if (!isLemburDateHoliday(dt)) {
+          lemburEditorRows[idx].start_time = dow === 5 ? '17:30' : '17:00';
+        }
+      }
+      renderLemburReadyCards();
+    });
+  });
+  container.querySelectorAll('.lembur-row-start').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      lemburEditorRows[Number(inp.dataset.idx)].start_time = inp.value;
+      renderLemburReadyCards();
+    });
+  });
+  container.querySelectorAll('.lembur-row-end').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      lemburEditorRows[Number(inp.dataset.idx)].end_time = inp.value;
+      renderLemburReadyCards();
+    });
+  });
+  container.querySelectorAll('.lembur-row-keperluan').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      lemburEditorRows[Number(inp.dataset.idx)].keperluan = inp.value;
+    });
+  });
+  container.querySelectorAll('.btn-lembur-pick-wo').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openWoPickerFor(`lembur-row-${Number(btn.dataset.idx)}`);
+    });
+  });
+  container.querySelectorAll('.btn-lembur-quick-wo').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (lemburLastSelectedWo) {
+        applySelectedWoToLemburRow(Number(btn.dataset.idx), lemburLastSelectedWo);
+      }
+    });
+  });
+  container.querySelectorAll('.btn-lembur-del-row').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      lemburEditorRows.splice(Number(btn.dataset.idx), 1);
+      renderLemburReadyCards();
+    });
+  });
+}
+
+function renderLemburAllAbsenList() {
+  const el = document.getElementById('lembur-all-list');
+  if (!el) return;
+  const { label } = getLemburMonthBounds(lemburMonth);
+  if (lemburCandidates.length === 0) {
+    el.innerHTML = `<div style="padding:16px; text-align:center; font-size:12px; color:#64748b; background:#fff; border-radius:14px; border:1px dashed #cbd5e1;">Belum ada data absen untuk <strong>${escapeHtml(label)}</strong>.</div>`;
+    return;
+  }
+
+  el.innerHTML = lemburCandidates.map((c) => {
+    const reqStatus = c.existing_request?.status || '';
+    const statusBadge = c.already_requested
+      ? (reqStatus === 'APPROVED'
+          ? '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#dcfce7; color:#15803d;">✓ Approved</span>'
+          : (reqStatus === 'DRAFT'
+              ? '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#f1f5f9; color:#475569;">📝 Draft</span>'
+              : '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#dbeafe; color:#1d4ed8;">⏳ Sudah Submit</span>'))
+      : (c.eligible
+          ? `<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#dcfce7; color:#15803d;">Lembur ${Math.floor(c.duration_minutes / 60)}j ${c.duration_minutes % 60}m</span>`
+          : (c.is_forgotten_checkout
+              ? '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#fef2f2; color:#dc2626;">Lupa C/Out</span>'
+              : '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#f1f5f9; color:#64748b;">Tidak Memenuhi</span>'));
+
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 11px; border-radius:12px; background:#ffffff; border:1px solid #e2e8f0;">
+        <div style="min-width:0;">
+          <div style="font-size:12px; font-weight:800; color:#0f172a;">
+            ${escapeHtml(c.day_name)}, ${escapeHtml(formatIsoShortId(c.work_date))}
+          </div>
+          <div style="font-size:11px; color:#64748b;">
+            In: <strong>${escapeHtml(c.clock_in || '-')}</strong> • Out: <strong>${escapeHtml(c.clock_out || '-')}</strong>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+          ${statusBadge}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderLemburRequestsList() {
+  const el = document.getElementById('lembur-requests-list');
+  if (!el) return;
+  updateLemburTabCounters();
+
+  if (lemburRequests.length === 0) {
+    el.innerHTML = '<div style="padding:16px; text-align:center; font-size:12px; color:#64748b; background:#fff; border-radius:14px; border:1px dashed #cbd5e1;">Belum ada riwayat pengajuan lembur.</div>';
+    return;
+  }
+
+  el.innerHTML = lemburRequests.map((reqRow) => {
+    const isDraft = reqRow.status === 'DRAFT';
+    const isApproved = reqRow.status === 'APPROVED';
+    const isDeclined = reqRow.status === 'DECLINED';
+    const badgeBg = isDraft ? '#f1f5f9' : (isApproved ? '#dcfce7' : (isDeclined ? '#fee2e2' : '#dbeafe'));
+    const badgeColor = isDraft ? '#475569' : (isApproved ? '#15803d' : (isDeclined ? '#dc2626' : '#1d4ed8'));
+    const lockedLabel = isApproved
+      ? '✓ Sudah Disetujui (tidak dapat diajukan ulang)'
+      : (isDeclined ? '✕ Ditolak' : '⏳ Sudah Disubmit (tidak dapat diajukan ulang)');
+    const rowsPreview = (reqRow.items || []).map((it) =>
+      `<div style="font-size:11px; color:#475569;">• ${escapeHtml(formatIsoShortId(it.work_date))} (${escapeHtml(it.start_time)}–${escapeHtml(it.end_time)}) ${it.wo_number ? `[WO ${escapeHtml(it.wo_number)}]` : ''} — ${escapeHtml(it.keperluan)}</div>`
+    ).join('');
+
+    return `
+      <div style="border:1px solid #e2e8f0; border-radius:14px; padding:11px 12px; background:#ffffff;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:6px;">
+          <div>
+            <div style="font-size:13px; font-weight:850; color:#0f172a;">${escapeHtml(reqRow.title || 'Pengajuan Lembur')}</div>
+            <div style="font-size:11px; color:#64748b;">
+              Periode ${escapeHtml(reqRow.periode || '-')} • ${Number(reqRow.total_jam || 0).toFixed(2)} jam (Est. Faktor ${Number(reqRow.total_faktor || 0).toFixed(2)})
+              ${reqRow.no_registrasi ? ` • ${escapeHtml(reqRow.no_registrasi)}` : ''}
+            </div>
+          </div>
+          <span style="font-size:10px; font-weight:800; padding:2px 8px; border-radius:8px; background:${badgeBg}; color:${badgeColor}; white-space:nowrap;">
+            ${escapeHtml(reqRow.raw_status || reqRow.status)}
+          </span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:2px; margin-bottom:8px;">${rowsPreview}</div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          ${isDraft ? `
+            <button type="button" class="btn-lembur-edit-req" data-id="${reqRow.id}" style="border:1px solid #cbd5e1; background:#fff; color:#0f172a; font-size:11px; font-weight:800; padding:6px 10px; border-radius:9px; cursor:pointer;">✏️ Edit</button>
+            <button type="button" class="btn-lembur-preview-req" data-id="${reqRow.id}" style="border:0; background:#ea580c; color:#fff; font-size:11px; font-weight:800; padding:6px 10px; border-radius:9px; cursor:pointer;">🚀 Preview &amp; Submit</button>
+            <button type="button" class="btn-lembur-del-req" data-id="${reqRow.id}" style="border:0; background:#fee2e2; color:#dc2626; font-size:11px; font-weight:800; padding:6px 10px; border-radius:9px; cursor:pointer;">🗑️ Hapus</button>
+          ` : `
+            <span style="font-size:11px; font-weight:700; color:#64748b;">${escapeHtml(lockedLabel)}</span>
+          `}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  el.querySelectorAll('.btn-lembur-edit-req').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const reqRow = lemburRequests.find((r) => Number(r.id) === Number(btn.dataset.id));
+      if (!reqRow || reqRow.status !== 'DRAFT') return;
+      document.getElementById('lembur-edit-id').value = String(reqRow.id);
+      const candByDate = new Map(lemburCandidates.map((c) => [c.work_date, c]));
+      lemburEditorRows = (reqRow.items || []).map((it) => {
+        const cand = candByDate.get(it.work_date);
+        return {
+          work_date: it.work_date,
+          day_name: it.day_name || '',
+          start_time: it.start_time,
+          end_time: it.end_time,
+          min_start_time: cand?.start_time || '',
+          max_end_time: cand?.end_time || '',
+          wo_number: it.wo_number || '',
+          keperluan: it.keperluan || '',
+          source_clock_in: it.source_clock_in || cand?.clock_in || '',
+          source_clock_out: it.source_clock_out || cand?.clock_out || '',
+          already_requested: false,
+          selected: true,
+          is_manual: false,
+        };
+      });
+      setLemburSubTab('ready');
+      renderLemburReadyCards();
+    });
+  });
+
+  el.querySelectorAll('.btn-lembur-preview-req').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      showLemburConfirmModal(() => startLemburAutofill(Number(btn.dataset.id), false));
+    });
+  });
+
+  el.querySelectorAll('.btn-lembur-del-req').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Hapus draft pengajuan lembur ini?')) return;
+      await fetch(`/api/lembur/${btn.dataset.id}`, { method: 'DELETE' });
+      if (document.getElementById('lembur-edit-id').value === String(btn.dataset.id)) {
+        document.getElementById('lembur-edit-id').value = '';
+        lemburEditorRows = [];
+      }
+      await loadLemburPageData();
+    });
+  });
+}
+
+async function loadLemburPageData() {
+  const { label } = getLemburMonthBounds(lemburMonth);
+  const monthEl = document.getElementById('lembur-month-label');
+  if (monthEl) monthEl.textContent = label;
+
+  try {
+    const res = await fetch(`/api/lembur?month=${encodeURIComponent(lemburMonth)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    lemburCandidates = Array.isArray(data.candidates) ? data.candidates : [];
+    lemburRequests = Array.isArray(data.items) ? data.items : [];
+    lemburHolidays = Array.isArray(data.holidays) ? data.holidays : [];
+    syncEditorRowsFromMonthCandidates();
+    renderLemburHolidays();
+    renderLemburReadyCards();
+    renderLemburAllAbsenList();
+    renderLemburRequestsList();
+  } catch (err) {
+    console.warn('Gagal memuat data lembur:', err);
+  }
+}
+
+async function openLemburPage() {
+  showInlinePage('lembur');
+  setLemburSubTab(lemburSubTab);
+  await loadLemburPageData();
+}
+
+async function saveLemburEditorToServer() {
+  showLemburFormFeedback('');
+  const selectedRows = lemburEditorRows.filter((r) => r.selected && !r.already_requested);
+  if (selectedRows.length === 0) {
+    throw new Error('Centang minimal 1 tanggal lembur yang belum pernah diajukan.');
+  }
+  for (const row of selectedRows) {
+    const check = validateLemburRowAttendance(row);
+    if (!check.valid) {
+      throw new Error(`Tanggal ${formatIsoShortId(row.work_date)}: ${check.reason}`);
+    }
+    if (String(row.keperluan || '').trim().split(/\s+/).filter(Boolean).length < 2) {
+      throw new Error(`Tanggal ${formatIsoShortId(row.work_date)}: Keperluan lembur minimal 2 kata.`);
+    }
+  }
+  const editId = document.getElementById('lembur-edit-id')?.value;
+  const endpoint = editId ? `/api/lembur/${editId}` : '/api/lembur';
+  const method = editId ? 'PUT' : 'POST';
+
+  const res = await fetch(endpoint, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: selectedRows }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal menyimpan pengajuan lembur.');
+  }
+  return data.item;
+}
+
+function showLemburConfirmModal(onConfirm) {
+  const existing = document.getElementById('modal-lembur-confirm');
+  if (existing) existing.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'modal-lembur-confirm';
+  modal.className = 'modal-overlay active';
+  modal.style.zIndex = '9999';
+  modal.style.display = 'flex';
+  modal.style.opacity = '1';
+  modal.style.pointerEvents = 'auto';
+  modal.style.alignItems = 'center';
+  modal.style.justifyContent = 'center';
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:400px; width:92%; padding:20px; border-radius:16px; background:#fff; box-shadow:0 20px 50px rgba(0,0,0,0.2);">
+      <h3 style="margin:0 0 8px 0; font-size:16px; font-weight:800; color:#0f172a;">Konfirmasi Pengisian Lembur</h3>
+      <p style="margin:0 0 12px 0; font-size:13px; color:#475569; line-height:1.5;">
+        Ketik <strong>iya</strong> untuk mengisi form Lembur BP NET &amp; melihat preview screenshot sebelum upload:
+      </p>
+      <input type="text" id="input-lembur-confirm" placeholder="Ketik iya..." autocomplete="off"
+        style="width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font-size:14px; margin-bottom:14px; outline:none;" />
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button type="button" id="btn-cancel-lembur-confirm" style="padding:9px 14px; border:1px solid #cbd5e1; border-radius:10px; background:#fff; color:#334155; font-weight:700; font-size:13px; cursor:pointer;">Batal</button>
+        <button type="button" id="btn-proceed-lembur-confirm" disabled style="padding:9px 16px; border:none; border-radius:10px; background:#94a3b8; color:#fff; font-weight:700; font-size:13px; cursor:not-allowed;">Lanjutkan</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const inputEl = document.getElementById('input-lembur-confirm');
+  const proceedBtn = document.getElementById('btn-proceed-lembur-confirm');
+  const cancelBtn = document.getElementById('btn-cancel-lembur-confirm');
+  const isConfirmed = () => ['iya', 'ya', 'yes'].includes(inputEl.value.trim().toLowerCase());
+
+  inputEl.addEventListener('input', () => {
+    const valid = isConfirmed();
+    proceedBtn.disabled = !valid;
+    proceedBtn.style.background = valid ? '#0f172a' : '#94a3b8';
+    proceedBtn.style.cursor = valid ? 'pointer' : 'not-allowed';
+  });
+  cancelBtn.onclick = () => modal.remove();
+  proceedBtn.onclick = () => {
+    if (!isConfirmed()) return;
+    modal.remove();
+    onConfirm();
+  };
+  setTimeout(() => inputEl.focus(), 50);
+}
+
+async function startLemburAutofill(lemburId, autoSubmit = false) {
+  if (!lemburId) return;
+  const existing = document.getElementById('modal-lembur-progress');
+  if (existing) existing.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'modal-lembur-progress';
+  modal.className = 'modal-overlay active';
+  modal.style.zIndex = '9999';
+  modal.style.display = 'flex';
+  modal.style.opacity = '1';
+  modal.style.pointerEvents = 'auto';
+  modal.style.alignItems = 'center';
+  modal.style.justifyContent = 'center';
+  modal.innerHTML = `
+    <div class="modal-card" style="max-width:720px; width:94%; max-height:90vh; display:flex; flex-direction:column; padding:22px; border-radius:18px; background:#ffffff; box-shadow:0 24px 60px rgba(15,23,42,0.22); border:1px solid #e2e8f0;">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:10px; background:${autoSubmit ? '#ecfdf5' : '#eff6ff'}; font-size:17px;">${autoSubmit ? '✅' : '🚀'}</span>
+          <div>
+            <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">${autoSubmit ? 'Submit Form Lembur BP NET' : 'Preview Autofill Form Lembur'}</h3>
+            <div style="font-size:12px; color:#64748b;">${autoSubmit ? 'Mengirim &amp; Submit final ke BP NET' : 'Periksa hasil pengisian screenshot sebelum upload'}</div>
+          </div>
+        </div>
+        <button type="button" id="btn-close-lembur-progress" style="border:none; background:#f1f5f9; color:#475569; width:30px; height:30px; border-radius:999px; cursor:pointer; font-weight:700;">✕</button>
+      </div>
+      <div id="lembur-progress-status" style="padding:11px 14px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:13px; font-weight:600; color:#1e293b; margin-bottom:12px;">
+        Mengirim permintaan ke antrean...
+      </div>
+      <div id="lembur-progress-screenshot" style="display:none; margin-bottom:14px; overflow-y:auto; max-height:50vh; border:1px solid #e2e8f0; border-radius:12px; background:#f8fafc; padding:8px;"></div>
+      <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:auto;">
+        <button type="button" id="btn-ok-lembur-progress" style="display:none; padding:10px 16px; border:1px solid #cbd5e1; border-radius:10px; background:#ffffff; color:#334155; font-weight:700; font-size:13px; cursor:pointer;">Tutup</button>
+        <button type="button" id="btn-confirm-submit-lembur" style="display:none; padding:10px 18px; border:none; border-radius:10px; background:#059669; color:#ffffff; font-weight:700; font-size:13px; cursor:pointer; box-shadow:0 4px 12px rgba(5,150,105,0.25);">Konfirmasi &amp; Submit ke BP NET</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  let pollTimer = null;
+  const closeModal = () => {
+    if (pollTimer) clearInterval(pollTimer);
+    modal.remove();
+  };
+  document.getElementById('btn-close-lembur-progress').onclick = closeModal;
+  document.getElementById('btn-ok-lembur-progress').onclick = closeModal;
+
+  const statusEl = document.getElementById('lembur-progress-status');
+  const screenshotEl = document.getElementById('lembur-progress-screenshot');
+  const okBtn = document.getElementById('btn-ok-lembur-progress');
+  const submitConfirmBtn = document.getElementById('btn-confirm-submit-lembur');
+
+  submitConfirmBtn.onclick = () => {
+    closeModal();
+    startLemburAutofill(lemburId, true);
+  };
+
+  try {
+    const res = await fetch(`/api/lembur/${lemburId}/submit-bitrix`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoSubmit }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      statusEl.style.background = '#fef2f2';
+      statusEl.style.borderColor = '#fecaca';
+      statusEl.style.color = '#991b1b';
+      statusEl.textContent = data.error || 'Gagal memulai proses lembur.';
+      okBtn.style.display = 'inline-block';
+      return;
+    }
+
+    const jobId = data.jobId;
+    statusEl.textContent = 'Job masuk antrean. Mengisi form Lembur di BP NET...';
+
+    pollTimer = setInterval(async () => {
+      try {
+        const jobRes = await fetch(`/api/lembur-jobs/${jobId}`);
+        if (!jobRes.ok) return;
+        const job = await jobRes.json();
+        statusEl.textContent = job.progress || `Status: ${job.status}`;
+
+        if (job.status === 'completed') {
+          clearInterval(pollTimer);
+          statusEl.style.background = '#f0fdf4';
+          statusEl.style.borderColor = '#bbf7d0';
+          statusEl.style.color = '#166534';
+          statusEl.textContent = autoSubmit
+            ? 'Form Lembur berhasil disubmit ke BP NET!'
+            : (job.progress || 'Preview form lembur selesai. Silakan periksa screenshot di bawah.');
+
+          if (!autoSubmit) {
+            submitConfirmBtn.style.display = 'inline-block';
+          } else {
+            document.getElementById('lembur-edit-id').value = '';
+            lemburEditorRows = [];
+            await loadLemburPageData();
+          }
+
+          if (job.screenshot_path) {
+            const shotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
+            screenshotEl.style.display = 'block';
+            screenshotEl.innerHTML = `
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:12px; font-weight:700; color:#475569;">📸 Preview Form Lembur BP NET</span>
+                <a href="${shotUrl}" target="_blank" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+              </div>
+              <a href="${shotUrl}" target="_blank" style="display:block;">
+                <img src="${shotUrl}" alt="Preview Form Lembur" style="width:100%; height:auto; border-radius:8px; border:1px solid #cbd5e1;" />
+              </a>`;
+          }
+          okBtn.style.display = 'inline-block';
+        } else if (job.status === 'failed') {
+          clearInterval(pollTimer);
+          statusEl.style.background = '#fef2f2';
+          statusEl.style.borderColor = '#fecaca';
+          statusEl.style.color = '#991b1b';
+          statusEl.textContent = `❌ Gagal: ${job.error_message || job.progress || 'Terjadi kesalahan.'}`;
+          okBtn.style.display = 'inline-block';
+        }
+      } catch {}
+    }, 2000);
+  } catch {
+    statusEl.style.background = '#fef2f2';
+    statusEl.style.borderColor = '#fecaca';
+    statusEl.style.color = '#991b1b';
+    statusEl.textContent = 'Terjadi kesalahan jaringan saat menghubungi server.';
+    okBtn.style.display = 'inline-block';
+  }
+}
+
+document.getElementById('btn-lembur-page')?.addEventListener('click', () => openLemburPage());
+document.getElementById('btn-back-lembur')?.addEventListener('click', () => showInlinePage('home'));
+document.getElementById('btn-lembur-prev-month')?.addEventListener('click', () => shiftLemburMonth(-1));
+document.getElementById('btn-lembur-next-month')?.addEventListener('click', () => shiftLemburMonth(1));
+
+document.getElementById('btn-lembur-toggle-holidays')?.addEventListener('click', () => {
+  const panel = document.getElementById('lembur-holidays-panel');
+  if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+});
+
+document.getElementById('btn-lembur-add-holiday')?.addEventListener('click', async () => {
+  const dt = document.getElementById('lembur-holiday-date')?.value;
+  const name = document.getElementById('lembur-holiday-name')?.value?.trim();
+  if (!dt || !name) return;
+  const res = await fetch('/api/lembur/holidays', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ holiday_date: dt, name }),
+  });
+  if (res.ok) {
+    document.getElementById('lembur-holiday-date').value = '';
+    document.getElementById('lembur-holiday-name').value = '';
+    await loadLemburPageData();
+  }
+});
+
+document.getElementById('btn-lembur-sync-absen')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btn-lembur-sync-absen');
+  const { from, to, label } = getLemburMonthBounds(lemburMonth);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Menarik...';
+  }
+  showLemburAbsenStatus(`Menarik absen ${label} dari BP NET...`);
+  try {
+    const res = await fetch('/api/bp/absen/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to, include_details: false }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showLemburAbsenStatus(`❌ ${data.error || 'Gagal menarik absen.'}`, true);
+    } else {
+      showLemburAbsenStatus(`Menarik riwayat SPL ${label} dari BP NET...`);
+      let splMsg = '';
+      try {
+        const histRes = await fetch('/api/bp/lembur-history/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ month: lemburMonth }),
+        });
+        if (histRes.ok) {
+          const histData = await histRes.json();
+          splMsg = ` & ${histData.synced_count || 0} SPL`;
+        }
+      } catch {}
+      showLemburAbsenStatus(`✅ ${data.synced_count || 0} hari absen${splMsg} (${label}) berhasil disinkronkan.`);
+      await loadLemburPageData();
+    }
+  } catch {
+    showLemburAbsenStatus('❌ Terjadi kesalahan jaringan saat menarik absen.', true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔄 Tarik Absen';
+    }
+  }
+});
+
+document.getElementById('btn-lembur-copy-wo-all')?.addEventListener('click', () => {
+  const selected = lemburEditorRows.filter((r) => r.selected && !r.already_requested);
+  const source = selected.find((r) => String(r.keperluan || '').trim());
+  if (!source) {
+    showLemburFormFeedback('Isi minimal 1 WO atau Keperluan pada baris terpilih terlebih dahulu.', true);
+    return;
+  }
+  for (const r of selected) {
+    r.wo_number = source.wo_number || '';
+    r.keperluan = source.keperluan;
+  }
+  showLemburFormFeedback(`✅ WO & keperluan disalin ke ${selected.length} hari terpilih.`);
+  renderLemburReadyCards();
+});
+
+document.getElementById('btn-lembur-reset-form')?.addEventListener('click', () => {
+  document.getElementById('lembur-edit-id').value = '';
+  lemburEditorRows = [];
+  showLemburFormFeedback('');
+  loadLemburPageData();
+});
+
+document.getElementById('btn-lembur-save-draft')?.addEventListener('click', async () => {
+  try {
+    const saved = await saveLemburEditorToServer();
+    document.getElementById('lembur-edit-id').value = String(saved.id);
+    showLemburFormFeedback('✅ Draft lembur tersimpan.');
+    await loadLemburPageData();
+  } catch (err) {
+    showLemburFormFeedback(`❌ ${err.message}`, true);
+  }
+});
+
+document.getElementById('btn-lembur-submit-bitrix')?.addEventListener('click', async () => {
+  try {
+    const saved = await saveLemburEditorToServer();
+    document.getElementById('lembur-edit-id').value = String(saved.id);
+    await loadLemburPageData();
+    showLemburConfirmModal(() => startLemburAutofill(saved.id, false));
+  } catch (err) {
+    showLemburFormFeedback(`❌ ${err.message}`, true);
+  }
+});
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {

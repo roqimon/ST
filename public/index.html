@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261205_1410" />
+  <link rel="stylesheet" href="style.css?v=20261205_1716" />
 </head>
 <body>
 
@@ -34,7 +34,7 @@
     </div>
     <div class="top-actions" style="display:flex; align-items:center; gap:6px;">
       <button class="top-pill-btn" id="btn-st-list" title="Daftar Surat Tugas">📋 ST</button>
-      <button class="top-pill-btn" id="btn-wo-list" title="Daftar Work Order">🔧 WO</button>
+      <button class="top-pill-btn" id="btn-lembur-page" title="Absen &amp; Pengajuan Lembur">🕒 Lembur</button>
       <button class="top-pill-btn" id="btn-sync-bp" title="Sync / Update Data ST & WO">🔄 Sync</button>
     </div>
   </header>
@@ -557,6 +557,123 @@
           🚀 SUBMIT PENGAJUAN
         </button>
       </div>
+    </div>
+  </section>
+
+  <!-- ==================== INDEPENDENT VIEW: LEMBUR & ABSEN BP NET ==================== -->
+  <section id="lembur-inline-section" class="inline-page-section" style="display:none; padding-bottom:108px;">
+    <!-- Clean Header -->
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-shrink:0;">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+        <button type="button" class="btn-back-modal" id="btn-back-lembur"
+                style="border:0; background:#f1f5f9; width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:16px; cursor:pointer; color:var(--ink); font-weight:800; flex-shrink:0;"
+                title="Kembali">
+          ‹
+        </button>
+        <h3 style="font-size:16.5px; font-weight:850; margin:0; color:var(--ink);">🕒 Lembur</h3>
+      </div>
+      <button type="button" id="btn-lembur-toggle-holidays"
+              style="border:1px solid #e2e8f0; background:#ffffff; color:#334155; font-size:11px; font-weight:800; padding:6px 10px; border-radius:10px; cursor:pointer; flex-shrink:0;">
+        📅 Tgl Merah
+      </button>
+    </div>
+
+    <!-- Panel Kelola Tanggal Merah Non-Cuti Bersama -->
+    <div id="lembur-holidays-panel" class="pengajuan-card" style="display:none; margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <strong style="font-size:12.5px; font-weight:800; color:#0f172a;">📅 Tanggal Merah (Non Cuti Bersama)</strong>
+        <span style="font-size:10.5px; color:#64748b;">Cuti bersama tetap hari kerja biasa</span>
+      </div>
+      <div style="display:flex; gap:6px; margin-bottom:8px;">
+        <input type="date" id="lembur-holiday-date" class="form-control" style="height:36px; border-radius:10px; font-size:12px; flex:1;" />
+        <input type="text" id="lembur-holiday-name" class="form-control" placeholder="Nama hari libur..." style="height:36px; border-radius:10px; font-size:12px; flex:1.5;" />
+        <button type="button" id="btn-lembur-add-holiday" class="btn-primary" style="height:36px; padding:0 12px; border-radius:10px; font-size:12px; font-weight:800;">+</button>
+      </div>
+      <div id="lembur-holidays-list" style="display:flex; flex-direction:column; gap:5px; max-height:150px; overflow-y:auto;"></div>
+    </div>
+
+    <!-- Hero Month Switcher + KPI + Tarik Absen -->
+    <div class="lembur-hero">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <div class="lembur-month-nav">
+          <button type="button" id="btn-lembur-prev-month" class="lembur-month-btn" title="Bulan Sebelumnya">‹</button>
+          <div id="lembur-month-label" class="lembur-month-title">November 2026</div>
+          <button type="button" id="btn-lembur-next-month" class="lembur-month-btn" title="Bulan Berikutnya">›</button>
+        </div>
+        <button type="button" id="btn-lembur-sync-absen" class="lembur-sync-pill">
+          🔄 Tarik Absen
+        </button>
+      </div>
+      <div class="lembur-kpi-grid">
+        <div class="lembur-kpi-box">
+          <div class="lembur-kpi-label">Siap Ajukan</div>
+          <div class="lembur-kpi-val" id="lembur-kpi-ready" style="color:#fb923c;">0 hari</div>
+        </div>
+        <div class="lembur-kpi-box">
+          <div class="lembur-kpi-label">Sudah Ajukan</div>
+          <div class="lembur-kpi-val" id="lembur-kpi-done" style="color:#34d399;">0 hari</div>
+        </div>
+        <div class="lembur-kpi-box">
+          <div class="lembur-kpi-label">Total Jam</div>
+          <div class="lembur-kpi-val" id="lembur-kpi-hours">0.0 jam</div>
+        </div>
+      </div>
+      <div id="lembur-absen-status" style="display:none; padding:8px 10px; border-radius:10px; font-size:11.5px; font-weight:700; margin-top:10px;"></div>
+    </div>
+
+    <!-- 3 Sub-Tabs Bersih -->
+    <div class="lembur-seg">
+      <button type="button" class="lembur-subtab active" data-lembur-tab="ready" onclick="setLemburSubTab('ready')">
+        Lembur (0)
+      </button>
+      <button type="button" class="lembur-subtab" data-lembur-tab="all" onclick="setLemburSubTab('all')">
+        Semua Absen (0)
+      </button>
+      <button type="button" class="lembur-subtab" data-lembur-tab="history" onclick="setLemburSubTab('history')">
+        Riwayat (0)
+      </button>
+    </div>
+
+    <!-- TAB 1: SIAP LEMBUR (Direct-Fill Cards) -->
+    <div id="lembur-pane-ready">
+      <div id="lembur-bulk-tools" style="display:none; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; padding:8px 10px; border-radius:12px; background:#eff6ff; border:1px solid #bfdbfe;">
+        <span style="font-size:11px; font-weight:750; color:#1e40af;">Isi 1 WO lalu samakan ke semua terpilih:</span>
+        <button type="button" id="btn-lembur-copy-wo-all"
+                style="border:0; background:#2563eb; color:#fff; font-size:11px; font-weight:800; padding:5px 10px; border-radius:8px; cursor:pointer; white-space:nowrap;">
+          📋 Samakan WO
+        </button>
+      </div>
+
+      <input type="hidden" id="lembur-edit-id" value="" />
+      <div id="lembur-ready-cards" style="display:flex; flex-direction:column; gap:10px;"></div>
+
+      <div id="lembur-form-feedback" style="display:none; margin-top:10px; padding:10px 12px; border-radius:12px; font-size:12px; font-weight:700;"></div>
+
+      <!-- Summary & Action Bar -->
+      <div class="lembur-action-bar">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <span id="lembur-editor-summary" style="font-size:12px; font-weight:800; color:#0f172a;">0 hari dipilih • 0j 0m</span>
+          <button type="button" id="btn-lembur-reset-form" style="border:0; background:transparent; color:#dc2626; font-size:11.5px; font-weight:800; cursor:pointer;">Reset</button>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1.6fr; gap:8px;">
+          <button type="button" id="btn-lembur-save-draft" class="btn-secondary" style="height:44px; border-radius:13px; font-weight:800; font-size:12.5px;">
+            💾 Simpan Draft
+          </button>
+          <button type="button" id="btn-lembur-submit-bitrix" class="btn-primary" style="height:44px; border-radius:13px; font-weight:850; font-size:12.5px;">
+            🚀 Ajukan (0)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: SEMUA ABSEN (Ringkas 1 Bulan Penuh) -->
+    <div id="lembur-pane-all" style="display:none;">
+      <div id="lembur-all-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+    </div>
+
+    <!-- TAB 3: RIWAYAT PENGAJUAN LEMBUR (Anti-Dobel) -->
+    <div id="lembur-pane-history" style="display:none;">
+      <div id="lembur-requests-list" style="display:flex; flex-direction:column; gap:8px;"></div>
     </div>
   </section>
 
@@ -1540,6 +1657,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261205_1525"></script>
+<script src="app.js?v=20261205_1716"></script>
 </body>
 </html>

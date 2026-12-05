@@ -7,7 +7,26 @@ import { fileURLToPath } from 'url';
 import { db, initDatabase, checkpointWal } from './db.js';
 import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
 import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP } from './bp-sync.js';
-import { enqueueDeclarationJob, getJobStatus, recoverStaleJobs } from './job-queue.js';
+import {
+  fetchLemburFormWithPlaywright,
+  fetchAttendanceWithPlaywright,
+  fetchLemburHistoryWithPlaywright,
+} from './bp-playwright.js';
+import {
+  enqueueDeclarationJob,
+  getJobStatus,
+  enqueuePengajuanJob,
+  getPengajuanJobStatus,
+  enqueueLemburJob,
+  getLemburJobStatus,
+  recoverStaleJobs,
+} from './job-queue.js';
+import {
+  evaluateAttendanceOvertime,
+  computeOvertimeMetrics,
+  formatPeriodeFromIso,
+  timeToMinutes,
+} from './lembur-rules.js';
 import { getOccupiedRanges, checkDateOverlap, formatDateDMY } from './date-lock.js';
 import { closeSharedBrowser } from './bitrix-autofill.js';
 import { startMaintenanceScheduler } from './maintenance.js';
@@ -268,6 +287,190 @@ app.get('/api/st/:id', (req, res) => {
   const totalExpense = db.prepare('SELECT SUM(amount) as total FROM expenses WHERE st_id = ?').get(st.id)?.total || 0;
 
   res.json({ st, days, total_expenses: totalExpense });
+});
+
+// ==================== PENGAJUAN SURAT TUGAS API ====================
+function parseJsonSafe(raw, fallback = null) {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+app.get('/api/pengajuan-st', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const items = db.prepare(`
+    SELECT * FROM pengajuan_st
+    WHERE user_id = ?
+    ORDER BY
+      CASE WHEN source = 'LOCAL' THEN 0 ELSE 1 END ASC,
+      start_date DESC,
+      id DESC
+  `).all(userId);
+  const profile = db.prepare('SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?').get(userId) || null;
+  const schemaRow = db.prepare("SELECT action_url, fields_json, updated_at FROM ess_form_schemas WHERE form_key = 'pengajuan_dinas'").get();
+  const formSchema = schemaRow
+    ? {
+        action_url: schemaRow.action_url,
+        fields: parseJsonSafe(schemaRow.fields_json, []),
+        updated_at: schemaRow.updated_at,
+      }
+    : null;
+  res.json({ items, profile, form_schema: formSchema });
+});
+
+app.post('/api/pengajuan-st', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const { start_date, end_date, keperluan, customer, lokasi, wo_number, advance_money, notes, extra_fields } = req.body || {};
+  if (!start_date || !end_date || !String(keperluan || '').trim()) {
+    return res.status(400).json({ error: 'Tanggal mulai, tanggal selesai, dan keperluan dinas wajib diisi.' });
+  }
+  if (end_date < start_date) {
+    return res.status(400).json({ error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
+  }
+
+  const overlap = checkDateOverlap(userId, start_date, end_date);
+  if (overlap) {
+    return res.status(409).json({
+      error: `Rentang tanggal bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
+      overlap,
+    });
+  }
+
+  const profile = db.prepare('SELECT fullname, nrp, dept, username FROM users WHERE id = ?').get(userId);
+  const extraJson = extra_fields && typeof extra_fields === 'object' ? JSON.stringify(extra_fields) : null;
+
+  const info = db.prepare(`
+    INSERT INTO pengajuan_st (
+      user_id, st_number, pemohon, nrp, dept, start_date, end_date,
+      keperluan, customer, lokasi, wo_number, advance_money, notes, extra_fields_json,
+      raw_status, status, source
+    ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft Lokal', 'DRAFT', 'LOCAL')
+  `).run(
+    userId,
+    profile?.fullname || profile?.username || '',
+    profile?.nrp || '',
+    profile?.dept || '',
+    start_date,
+    end_date,
+    String(keperluan).trim(),
+    String(customer || '').trim(),
+    String(lokasi || '').trim(),
+    String(wo_number || '').trim(),
+    Math.max(0, parseInt(advance_money, 10) || 0),
+    String(notes || '').trim(),
+    extraJson
+  );
+
+  const created = db.prepare('SELECT * FROM pengajuan_st WHERE id = ?').get(info.lastInsertRowid);
+  res.json({ success: true, item: created });
+});
+
+app.put('/api/pengajuan-st/:id', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) return res.status(404).json({ error: 'Draft pengajuan ST tidak ditemukan.' });
+  if (existing.source !== 'LOCAL') {
+    return res.status(400).json({ error: 'Pengajuan hasil sync ESS tidak dapat diubah secara lokal.' });
+  }
+
+  const { start_date, end_date, keperluan, customer, lokasi, wo_number, advance_money, notes, extra_fields } = req.body || {};
+  if (!start_date || !end_date || !String(keperluan || '').trim()) {
+    return res.status(400).json({ error: 'Tanggal mulai, tanggal selesai, dan keperluan dinas wajib diisi.' });
+  }
+  if (end_date < start_date) {
+    return res.status(400).json({ error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
+  }
+
+  const overlap = checkDateOverlap(userId, start_date, end_date);
+  if (overlap) {
+    return res.status(409).json({
+      error: `Rentang tanggal bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
+      overlap,
+    });
+  }
+
+  const extraJson = extra_fields && typeof extra_fields === 'object' ? JSON.stringify(extra_fields) : existing.extra_fields_json;
+  db.prepare(`
+    UPDATE pengajuan_st
+    SET start_date = ?, end_date = ?, keperluan = ?, customer = ?, lokasi = ?,
+        wo_number = ?, advance_money = ?, notes = ?, extra_fields_json = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND user_id = ?
+  `).run(
+    start_date,
+    end_date,
+    String(keperluan).trim(),
+    String(customer || '').trim(),
+    String(lokasi || '').trim(),
+    String(wo_number || '').trim(),
+    Math.max(0, parseInt(advance_money, 10) || 0),
+    String(notes || '').trim(),
+    extraJson,
+    id,
+    userId
+  );
+
+  const updated = db.prepare('SELECT * FROM pengajuan_st WHERE id = ?').get(id);
+  res.json({ success: true, item: updated });
+});
+
+app.delete('/api/pengajuan-st/:id', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, source FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) return res.status(404).json({ error: 'Data pengajuan ST tidak ditemukan.' });
+  if (existing.source !== 'LOCAL') {
+    return res.status(400).json({ error: 'Data pengajuan hasil sync ESS tidak dapat dihapus dari sini.' });
+  }
+  db.prepare('DELETE FROM pengajuan_st WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ success: true });
+});
+
+app.post('/api/pengajuan-st/:id/submit', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const id = Number(req.params.id);
+  const item = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!item) return res.status(404).json({ error: 'Pengajuan ST tidak ditemukan.' });
+
+  let extra = {};
+  if (item.extra_fields_json) {
+    try { extra = JSON.parse(item.extra_fields_json) || {}; } catch {}
+  }
+
+  const missing = [];
+  if (!item.start_date || !item.end_date) missing.push('Tanggal Keberangkatan & Kepulangan');
+  if (!String(item.keperluan || '').trim()) missing.push('Keperluan');
+  if (!String(item.lokasi || item.customer || '').trim()) missing.push('Lokasi Tujuan');
+  if (!String(extra.nohp || '').trim()) missing.push('No. HP');
+  if (!extra.wilayah) missing.push('Wilayah');
+  if (!extra.stay) missing.push('Keterangan');
+  if (!extra.activity) missing.push('Akomodasi');
+  if (!extra.statusPerjalanan) missing.push('Status Perjalanan');
+  if (!extra.jenistransportasi) missing.push('Jenis Transportasi');
+
+  if (missing.length > 0) {
+    return res.status(400).json({
+      error: `Lengkapi field wajib Bitrix terlebih dahulu: ${missing.join(', ')}.`,
+    });
+  }
+
+  const autoSubmit = Boolean(req.body?.autoSubmit);
+  try {
+    const jobInfo = enqueuePengajuanJob(id, userId, autoSubmit);
+    res.json({ success: true, ...jobInfo });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memasukkan job pengajuan ke antrean.' });
+  }
+});
+
+app.get('/api/pengajuan-jobs/:jobId', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const job = getPengajuanJobStatus(Number(req.params.jobId), userId);
+  if (!job) return res.status(404).json({ error: 'Job pengajuan tidak ditemukan.' });
+  res.json(job);
 });
 
 // Fungsi otomatis tautkan transaksi non-ST (st_id IS NULL) ke ST yang sesuai periodenya
@@ -579,6 +782,16 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
       }])
     );
 
+    const existingPengajuanRows = db.prepare(`
+      SELECT id, st_number, status, raw_status FROM pengajuan_st WHERE user_id = ? AND source = 'BP_ESS'
+    `).all(userId);
+
+    const existingSchemaRow = db.prepare(`
+      SELECT updated_at FROM ess_form_schemas
+      WHERE form_key = 'pengajuan_dinas' AND updated_at >= datetime('now', '-24 hours')
+    `).get();
+    const needsPengajuanSchema = !existingSchemaRow || (!syncOptions.fastOnly && Boolean(syncOptions.forceFull));
+
     const activeCookie = (overrideLogin && user?.bp_login && overrideLogin.trim() !== user.bp_login)
       ? null
       : (user?.bp_cookies || null);
@@ -590,6 +803,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
       knownStMap,
       forceFull: Boolean(syncOptions.forceFull),
       fastOnly: Boolean(syncOptions.fastOnly),
+      fetchPengajuanSchema: needsPengajuanSchema,
       sessionPoolSize: syncOptions.sessionPoolSize,
     });
     clearUserAuthError(userId);
@@ -644,12 +858,12 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 
     const checkStStmt = db.prepare('SELECT id FROM surat_tugas WHERE st_number = ? AND user_id = ?');
     const insertStStmt = db.prepare(`
-      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, status, ess_form_id, wo_required)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, status, raw_status, ess_form_id, wo_required)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const updateStStmt = db.prepare(`
       UPDATE surat_tugas 
-      SET title = ?, start_date = ?, end_date = ?, status = ?, ess_form_id = COALESCE(?, ess_form_id), wo_required = COALESCE(?, wo_required)
+      SET title = ?, start_date = ?, end_date = ?, status = ?, raw_status = COALESCE(NULLIF(?, ''), raw_status), ess_form_id = COALESCE(?, ess_form_id), wo_required = COALESCE(?, wo_required)
       WHERE id = ?
     `);
     const insertDailyStmt = db.prepare(`
@@ -699,7 +913,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
         const woReqVal = st.wo_required !== undefined ? st.wo_required : null;
         if (existing) {
           stId = existing.id;
-          updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.ess_form_id || null, woReqVal, stId);
+          updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.raw_status || '', st.ess_form_id || null, woReqVal, stId);
           if (st.advance_money > 0) {
             db.prepare("UPDATE surat_tugas SET advance_money = ? WHERE id = ?").run(st.advance_money, stId);
           }
@@ -712,6 +926,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
             st.start_date,
             st.end_date,
             st.status || 'ACTIVE',
+            st.raw_status || '',
             st.ess_form_id || null,
             woReqVal !== null ? woReqVal : 1
           );
@@ -767,6 +982,88 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
         }
 
         stCount++;
+      }
+
+      // 4. Upsert daftar Pengajuan ST dari /ess/list_pengajuandinas.php
+      if (Array.isArray(result.pengajuanList) && result.pengajuanList.length > 0) {
+        const syncedPengNumbers = new Set(result.pengajuanList.map(p => p.st_number).filter(Boolean));
+        const existingEssPeng = db.prepare("SELECT id, st_number FROM pengajuan_st WHERE user_id = ? AND source = 'BP_ESS'").all(userId);
+        for (const row of existingEssPeng) {
+          if (row.st_number && !syncedPengNumbers.has(row.st_number)) {
+            db.prepare('DELETE FROM pengajuan_st WHERE id = ?').run(row.id);
+          }
+        }
+
+        const checkPengStmt = db.prepare("SELECT id FROM pengajuan_st WHERE user_id = ? AND st_number = ? AND source = 'BP_ESS'");
+        const insPengStmt = db.prepare(`
+          INSERT INTO pengajuan_st (
+            user_id, st_number, ess_pengajuan_id, detail_path, pemohon, nrp, dept,
+            start_date, end_date, keperluan, customer, lokasi, raw_status, status, source, synced_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BP_ESS', CURRENT_TIMESTAMP)
+        `);
+        const updPengStmt = db.prepare(`
+          UPDATE pengajuan_st
+          SET ess_pengajuan_id = COALESCE(?, ess_pengajuan_id),
+              detail_path = COALESCE(NULLIF(?, ''), detail_path),
+              pemohon = ?, nrp = ?, dept = ?,
+              start_date = ?, end_date = ?, keperluan = ?, customer = ?, lokasi = ?,
+              raw_status = ?, status = ?, synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `);
+
+        for (const p of result.pengajuanList) {
+          if (!p.st_number || !p.start_date || !p.end_date) continue;
+          const existingPeng = checkPengStmt.get(userId, p.st_number);
+          if (existingPeng) {
+            updPengStmt.run(
+              p.ess_pengajuan_id || null,
+              p.detail_path || '',
+              p.pemohon || '',
+              p.nrp || '',
+              p.dept || '',
+              p.start_date,
+              p.end_date,
+              p.keperluan || 'Dinas Lapangan',
+              p.customer || '',
+              p.lokasi || '',
+              p.raw_status || 'Menunggu Approval',
+              p.status || 'PENDING',
+              existingPeng.id
+            );
+          } else {
+            insPengStmt.run(
+              userId,
+              p.st_number,
+              p.ess_pengajuan_id || null,
+              p.detail_path || '',
+              p.pemohon || '',
+              p.nrp || '',
+              p.dept || '',
+              p.start_date,
+              p.end_date,
+              p.keperluan || 'Dinas Lapangan',
+              p.customer || '',
+              p.lokasi || '',
+              p.raw_status || 'Menunggu Approval',
+              p.status || 'PENDING'
+            );
+          }
+        }
+      }
+
+      // 5. Simpan schema form Pengajuan ST (/ess/form_pengajuandinas.php?id=0) bila berhasil ditarik
+      if (result.pengajuanFormSchema && Array.isArray(result.pengajuanFormSchema.fields) && result.pengajuanFormSchema.fields.length > 0) {
+        db.prepare(`
+          INSERT INTO ess_form_schemas (form_key, action_url, fields_json, updated_at)
+          VALUES ('pengajuan_dinas', ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(form_key) DO UPDATE SET
+            action_url = excluded.action_url,
+            fields_json = excluded.fields_json,
+            updated_at = CURRENT_TIMESTAMP
+        `).run(
+          result.pengajuanFormSchema.actionUrl || '/ess/form_pengajuandinas.php?id=0',
+          JSON.stringify(result.pengajuanFormSchema.fields)
+        );
       }
 
       db.exec('COMMIT;');
@@ -831,12 +1128,13 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
       });
     }
 
-    // Ambil daftar WO & ST terbaru (urut berdasarkan tanggal Task Create terbaru)
+    // Ambil daftar WO, ST, & Pengajuan ST terbaru
     const updatedWos = db.prepare(`SELECT * FROM work_orders WHERE user_id = ? AND wo_number != 'Worktime' ORDER BY ${WO_ORDER_BY} LIMIT 200`).all(userId);
     const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
+    const updatedPengajuan = db.prepare("SELECT * FROM pengajuan_st WHERE user_id = ? ORDER BY start_date DESC, id DESC").all(userId);
     const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 
-    // Deteksi perubahan ST/WO dan dorong update real-time via SSE ke browser user yang sedang membuka app
+    // Deteksi perubahan ST/WO/Pengajuan dan dorong update real-time via SSE ke browser user yang sedang membuka app
     const prevStStatusMap = new Map(existingStRows.map(r => [r.st_number, r.status]));
     const newSts = [];
     const statusChanges = [];
@@ -852,26 +1150,47 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
         });
       }
     }
+    const prevPengMap = new Map(existingPengajuanRows.map(r => [r.st_number, r.status]));
+    const newPengajuan = [];
+    const pengajuanStatusChanges = [];
+    for (const pRow of updatedPengajuan) {
+      if (pRow.source !== 'BP_ESS') continue;
+      if (!prevPengMap.has(pRow.st_number)) {
+        newPengajuan.push({ st_number: pRow.st_number, status: pRow.status, keperluan: pRow.keperluan });
+      } else if (prevPengMap.get(pRow.st_number) !== pRow.status) {
+        pengajuanStatusChanges.push({
+          st_number: pRow.st_number,
+          from: prevPengMap.get(pRow.st_number),
+          to: pRow.status,
+          keperluan: pRow.keperluan,
+        });
+      }
+    }
     const newWoCountAfter = Number(db.prepare('SELECT COUNT(*) AS cnt FROM work_orders WHERE user_id = ?').get(userId)?.cnt || 0);
     const addedWoCount = Math.max(0, newWoCountAfter - existingWoCount);
-    if (newSts.length > 0 || statusChanges.length > 0 || addedWoCount > 0) {
+    if (newSts.length > 0 || statusChanges.length > 0 || newPengajuan.length > 0 || pengajuanStatusChanges.length > 0 || addedWoCount > 0) {
       broadcastUserEvent(userId, 'sync_update', {
         newSts,
         statusChanges,
+        newPengajuan,
+        pengajuanStatusChanges,
         addedWoCount,
         fastOnly: Boolean(syncOptions.fastOnly),
         ts: Date.now(),
       });
     }
 
+    const pengajuanCount = updatedPengajuan.filter(p => p.source === 'BP_ESS').length;
     return {
       success: true,
       synced_wo_count: woCount,
       synced_st_count: stCount,
+      synced_pengajuan_count: pengajuanCount,
       employee: updatedUser,
-      message: `Berhasil menyinkronkan ${stCount} Surat Tugas & ${woCount} Work Order aktif dari portal Bina Pertiwi.`,
+      message: `Berhasil menyinkronkan ${stCount} Surat Tugas, ${pengajuanCount} Pengajuan ST & ${woCount} Work Order dari portal Bina Pertiwi.`,
       work_orders: updatedWos,
-      surat_tugas: updatedSts
+      surat_tugas: updatedSts,
+      pengajuan_st: updatedPengajuan
     };
   })().finally(() => {
     syncInFlight.delete(userId);
@@ -902,6 +1221,748 @@ async function handleSyncRequest(req, res) {
 
 app.post('/api/wo/sync', handleSyncRequest);
 app.post('/api/sync', handleSyncRequest);
+
+// ==================== BP NET PLAYWRIGHT (LEMBUR & ABSEN) ====================
+function resolveUserBpCredentials(userId) {
+  const user = db.prepare('SELECT bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
+  const bpLogin = user?.bp_login || '';
+  const bpPassword = user?.bp_password ? decryptSecret(user.bp_password) : '';
+  const bpCookies = user?.bp_cookies || '';
+  if (!bpCookies && (!bpLogin || !bpPassword)) {
+    const err = new Error('Akun portal Bina Pertiwi belum disetting. Silakan masukkan Username & Password akun BP Anda.');
+    err.statusCode = 400;
+    throw err;
+  }
+  return { bpLogin, bpPassword, bpCookies };
+}
+
+function persistRefreshedBpCookies(userId, refreshedCookies) {
+  if (!refreshedCookies) return;
+  db.prepare(`
+    UPDATE users
+    SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(refreshedCookies, userId);
+}
+
+async function syncLemburFormForUser(userId, { formId = 0, includeList = true } = {}) {
+  const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
+  const data = await fetchLemburFormWithPlaywright({
+    cookies: bpCookies,
+    username: bpLogin,
+    password: bpPassword,
+    formId,
+    includeList,
+  });
+  persistRefreshedBpCookies(userId, data.refreshedCookies);
+
+  if (formId === 0) {
+    const schemaPayload = {
+      form: data.form,
+      header: data.header,
+      totals: data.totals,
+      detailRows: data.detailRows,
+      fields: data.fields,
+    };
+    db.prepare(`
+      INSERT INTO ess_form_schemas (form_key, action_url, fields_json, updated_at)
+      VALUES ('lembur', ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(form_key) DO UPDATE SET
+        action_url = excluded.action_url,
+        fields_json = excluded.fields_json,
+        updated_at = CURRENT_TIMESTAMP
+    `).run(data.form?.action || '/ess/form_lembur.php?id=0', JSON.stringify(schemaPayload));
+  }
+
+  return data;
+}
+
+app.get('/api/bp/lembur-form', async (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const formId = Number.isFinite(Number(req.query.id)) ? Number(req.query.id) : 0;
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true' || formId > 0;
+    const includeList = req.query.include_list !== '0' && req.query.include_list !== 'false';
+
+    if (!forceRefresh) {
+      const schemaRow = db.prepare("SELECT action_url, fields_json, updated_at FROM ess_form_schemas WHERE form_key = 'lembur'").get();
+      if (schemaRow) {
+        return res.json({
+          success: true,
+          cached: true,
+          action_url: schemaRow.action_url,
+          schema: parseJsonSafe(schemaRow.fields_json, {}),
+          updated_at: schemaRow.updated_at,
+        });
+      }
+    }
+
+    const data = await syncLemburFormForUser(userId, { formId, includeList });
+    res.json({
+      success: true,
+      cached: false,
+      ...data,
+      refreshedCookies: undefined,
+    });
+  } catch (err) {
+    console.error('[BP Lembur Playwright Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal mengambil data form lembur.' });
+  }
+});
+
+app.post('/api/bp/lembur-form/sync', async (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const { id = 0, include_list = true } = req.body || {};
+    const formId = Number.isFinite(Number(id)) ? Number(id) : 0;
+    const data = await syncLemburFormForUser(userId, { formId, includeList: Boolean(include_list) });
+
+    res.json({
+      success: true,
+      ...data,
+      refreshedCookies: undefined,
+    });
+  } catch (err) {
+    console.error('[BP Lembur Sync Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal menyinkronkan form lembur.' });
+  }
+});
+
+function upsertAttendanceRecords(userId, records) {
+  if (!Array.isArray(records) || records.length === 0) return 0;
+  const stmt = db.prepare(`
+    INSERT INTO bp_attendance (
+      user_id, bp_employee_id, employee_name, employee_position, department,
+      work_date, day_label, duration, clock_in, clock_out,
+      clock_in_status, clock_out_status,
+      clock_in_lat, clock_in_lon, clock_out_lat, clock_out_lon,
+      supervisor_name, record_id, report_path, synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(user_id, bp_employee_id, employee_name, work_date) DO UPDATE SET
+      employee_position = COALESCE(NULLIF(excluded.employee_position, ''), bp_attendance.employee_position),
+      department = COALESCE(NULLIF(excluded.department, ''), bp_attendance.department),
+      day_label = COALESCE(NULLIF(excluded.day_label, ''), bp_attendance.day_label),
+      duration = excluded.duration,
+      clock_in = excluded.clock_in,
+      clock_out = excluded.clock_out,
+      clock_in_status = excluded.clock_in_status,
+      clock_out_status = excluded.clock_out_status,
+      clock_in_lat = COALESCE(NULLIF(excluded.clock_in_lat, ''), bp_attendance.clock_in_lat),
+      clock_in_lon = COALESCE(NULLIF(excluded.clock_in_lon, ''), bp_attendance.clock_in_lon),
+      clock_out_lat = COALESCE(NULLIF(excluded.clock_out_lat, ''), bp_attendance.clock_out_lat),
+      clock_out_lon = COALESCE(NULLIF(excluded.clock_out_lon, ''), bp_attendance.clock_out_lon),
+      supervisor_name = COALESCE(NULLIF(excluded.supervisor_name, ''), bp_attendance.supervisor_name),
+      record_id = COALESCE(NULLIF(excluded.record_id, ''), bp_attendance.record_id),
+      report_path = COALESCE(NULLIF(excluded.report_path, ''), bp_attendance.report_path),
+      synced_at = CURRENT_TIMESTAMP
+  `);
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const r of records) {
+      stmt.run(
+        userId,
+        r.bp_employee_id || '',
+        r.employee_name || '',
+        r.employee_position || '',
+        r.department || '',
+        r.work_date,
+        r.day_label || '',
+        r.duration || '',
+        r.clock_in || '',
+        r.clock_out || '',
+        r.clock_in_status || '',
+        r.clock_out_status || '',
+        r.clock_in_lat || '',
+        r.clock_in_lon || '',
+        r.clock_out_lat || '',
+        r.clock_out_lon || '',
+        r.supervisor_name || '',
+        r.record_id || '',
+        r.report_path || ''
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    throw err;
+  }
+  return records.length;
+}
+
+async function syncAttendanceForUser(userId, { from, to, includeDetails = false, maxDetails = 31, selfOnly = true } = {}) {
+  const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
+  const data = await fetchAttendanceWithPlaywright({
+    cookies: bpCookies,
+    username: bpLogin,
+    password: bpPassword,
+    from,
+    to,
+    includeDetails,
+    maxDetails,
+    selfOnly,
+  });
+  persistRefreshedBpCookies(userId, data.refreshedCookies);
+  const syncedCount = upsertAttendanceRecords(userId, data.records);
+  return { ...data, syncedCount };
+}
+
+app.get('/api/bp/absen', async (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const { from, to, sync, include_details } = req.query;
+
+    if (sync === '1' || sync === 'true') {
+      await syncAttendanceForUser(userId, {
+        from,
+        to,
+        includeDetails: include_details === '1' || include_details === 'true',
+      });
+    }
+
+    let q = 'SELECT * FROM bp_attendance WHERE user_id = ?';
+    const params = [userId];
+    if (from) { q += ' AND work_date >= ?'; params.push(String(from)); }
+    if (to) { q += ' AND work_date <= ?'; params.push(String(to)); }
+    q += ' ORDER BY work_date DESC, employee_name ASC';
+    const items = db.prepare(q).all(...params);
+
+    res.json({ success: true, count: items.length, items });
+  } catch (err) {
+    console.error('[BP Absen Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal mengambil data absen BP NET.' });
+  }
+});
+
+app.post('/api/bp/absen/sync', async (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const { from, to, include_details = false, max_details = 31, self_only = true } = req.body || {};
+    const data = await syncAttendanceForUser(userId, {
+      from,
+      to,
+      includeDetails: Boolean(include_details),
+      maxDetails: Number(max_details) || 31,
+      selfOnly: Boolean(self_only),
+    });
+
+    res.json({
+      success: true,
+      period_title: data.periodTitle,
+      synced_count: data.syncedCount,
+      employees: data.employees,
+      records: data.records,
+    });
+  } catch (err) {
+    console.error('[BP Absen Sync Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal menarik data absen dari BP NET.' });
+  }
+});
+
+function upsertBpLemburHistory(userId, splList) {
+  if (!Array.isArray(splList) || splList.length === 0) return 0;
+
+  const findExisting = db.prepare(`
+    SELECT id FROM lembur_requests
+    WHERE user_id = ? AND source = 'BP_ESS' AND ess_lembur_id = ?
+    LIMIT 1
+  `);
+  const insertReq = db.prepare(`
+    INSERT INTO lembur_requests (
+      user_id, periode, title, status, raw_status, source,
+      ess_lembur_id, no_registrasi, total_jam, total_faktor, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'BP_ESS', ?, ?, ?, ?, CURRENT_TIMESTAMP)
+  `);
+  const updateReq = db.prepare(`
+    UPDATE lembur_requests
+    SET periode = ?, title = ?, status = ?, raw_status = ?, no_registrasi = ?,
+        total_jam = ?, total_faktor = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const spl of splList) {
+      const existing = findExisting.get(userId, spl.ess_lembur_id);
+      const title = `${spl.no_registrasi} (${spl.items?.length || 0} hari)`;
+      let lemburId = existing?.id;
+      if (lemburId) {
+        updateReq.run(
+          spl.periode || '',
+          title,
+          spl.status || 'PENDING',
+          spl.raw_status || '',
+          spl.no_registrasi || '',
+          Number(spl.total_jam || 0),
+          Number(spl.total_faktor || 0),
+          lemburId
+        );
+      } else {
+        const info = insertReq.run(
+          userId,
+          spl.periode || '',
+          title,
+          spl.status || 'PENDING',
+          spl.raw_status || '',
+          spl.ess_lembur_id,
+          spl.no_registrasi || '',
+          Number(spl.total_jam || 0),
+          Number(spl.total_faktor || 0)
+        );
+        lemburId = Number(info.lastInsertRowid);
+      }
+
+      const normalizedItems = (spl.items || []).map((it) => {
+        const [sh = '00', sm = '00'] = String(it.start_time || '00:00').split(':');
+        const [eh = '00', em = '00'] = String(it.end_time || '00:00').split(':');
+        const mins = Math.max(0, (Number(eh) * 60 + Number(em)) - (Number(sh) * 60 + Number(sm)));
+        return {
+          work_date: it.work_date,
+          day_name: it.day_name || '',
+          keterangan: it.keterangan || 'Hari Kerja',
+          start_time: it.start_time,
+          end_time: it.end_time,
+          duration_minutes: mins,
+          wo_number: '',
+          keperluan: it.keperluan || 'Lembur BP NET',
+          source_clock_in: '',
+          source_clock_out: '',
+        };
+      });
+      replaceLemburItems(lemburId, userId, normalizedItems);
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    throw err;
+  }
+  return splList.length;
+}
+
+app.post('/api/bp/lembur-history/sync', async (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const { month, periode } = req.body || {};
+    let targetPeriode = String(periode || '').trim();
+    if (!targetPeriode && month) {
+      const bounds = getMonthRangeFromParam(month);
+      if (bounds) targetPeriode = formatPeriodeFromIso(bounds.from);
+    }
+
+    const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
+    const userRow = db.prepare('SELECT nrp FROM users WHERE id = ?').get(userId);
+    const data = await fetchLemburHistoryWithPlaywright({
+      cookies: bpCookies,
+      username: bpLogin,
+      password: bpPassword,
+      periode: targetPeriode,
+      selfOnly: true,
+      selfNrp: userRow?.nrp || '',
+    });
+    persistRefreshedBpCookies(userId, data.refreshedCookies);
+    const syncedCount = upsertBpLemburHistory(userId, data.splList);
+
+    res.json({
+      success: true,
+      periode: targetPeriode,
+      synced_count: syncedCount,
+      spl_list: data.splList,
+    });
+  } catch (err) {
+    console.error('[BP Lembur History Sync Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal menarik riwayat SPL dari BP NET.' });
+  }
+});
+
+// ==================== LEMBUR (SURAT PERSETUJUAN LEMBUR) API ====================
+function getHolidayMap() {
+  const rows = db.prepare('SELECT holiday_date, name FROM lembur_holidays ORDER BY holiday_date ASC').all();
+  return new Map(rows.map((r) => [r.holiday_date, r.name]));
+}
+
+function normalizeAndValidateLemburItems(rawItems, holidayMap) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    const err = new Error('Minimal harus ada 1 baris tanggal lembur.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const normalized = [];
+  let totalHours = 0;
+  let totalFaktor = 0;
+  const seenDates = new Set();
+
+  for (let i = 0; i < rawItems.length; i++) {
+    const r = rawItems[i] || {};
+    const workDate = String(r.work_date || '').trim();
+    const startTime = String(r.start_time || '').trim();
+    const endTime = String(r.end_time || '').trim();
+    const woNumber = String(r.wo_number || '').trim();
+    const keperluan = String(r.keperluan || '').trim();
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) {
+      const err = new Error(`Baris ${i + 1}: Format tanggal tidak valid.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    if (seenDates.has(workDate)) {
+      const err = new Error(`Tanggal ${formatDateDMY(workDate)} duplikat dalam satu form lembur.`);
+      err.statusCode = 400;
+      throw err;
+    }
+    seenDates.add(workDate);
+
+    if (startTime === '00:00' || endTime === '00:00') {
+      const err = new Error(`Tanggal ${formatDateDMY(workDate)}: Jam 00:00 tidak diizinkan pada form lembur BP NET.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const metrics = computeOvertimeMetrics({ workDate, startTime, endTime, holidayMap });
+    if (metrics.duration_minutes < 60) {
+      const err = new Error(`Tanggal ${formatDateDMY(workDate)}: Durasi lembur minimal 1 jam (saat ini ${metrics.duration_minutes} menit).`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (keperluan.split(/\s+/).filter(Boolean).length < 2) {
+      const err = new Error(`Tanggal ${formatDateDMY(workDate)}: Keperluan lembur minimal 2 kata.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    totalHours += metrics.net_lembur_hours;
+    totalFaktor += metrics.estimated_faktor;
+    normalized.push({
+      work_date: workDate,
+      day_name: metrics.dayName,
+      keterangan: metrics.keterangan,
+      start_time: startTime,
+      end_time: endTime,
+      duration_minutes: metrics.duration_minutes,
+      wo_number: woNumber,
+      keperluan,
+      source_clock_in: String(r.source_clock_in || '').trim(),
+      source_clock_out: String(r.source_clock_out || '').trim(),
+    });
+  }
+
+  normalized.sort((a, b) => a.work_date.localeCompare(b.work_date));
+  return {
+    items: normalized,
+    totalJam: Number(totalHours.toFixed(2)),
+    totalFaktor: Number(totalFaktor.toFixed(2)),
+    periode: formatPeriodeFromIso(normalized[0].work_date),
+  };
+}
+
+function getLemburWithItems(userId, lemburId = null) {
+  const reqs = lemburId
+    ? db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').all(lemburId, userId)
+    : db.prepare('SELECT * FROM lembur_requests WHERE user_id = ? ORDER BY created_at DESC, id DESC').all(userId);
+  if (reqs.length === 0) return [];
+
+  const itemStmt = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? ORDER BY work_date ASC, id ASC');
+  return reqs.map((reqRow) => ({
+    ...reqRow,
+    items: itemStmt.all(reqRow.id),
+  }));
+}
+
+function assertNoDuplicateLemburDates(userId, items, excludeLemburId = null) {
+  const existingRows = db.prepare(`
+    SELECT li.work_date, lr.id AS lembur_id, lr.status, lr.no_registrasi
+    FROM lembur_items li
+    JOIN lembur_requests lr ON lr.id = li.lembur_id
+    WHERE li.user_id = ?
+      AND lr.status != 'DECLINED'
+      ${excludeLemburId ? 'AND lr.id != ?' : ''}
+  `).all(...(excludeLemburId ? [userId, excludeLemburId] : [userId]));
+
+  const existingMap = new Map(existingRows.map((r) => [r.work_date, r]));
+  for (const it of items) {
+    const dup = existingMap.get(it.work_date);
+    if (dup) {
+      const ref = dup.no_registrasi || `Draft #${dup.lembur_id}`;
+      const err = new Error(`Tanggal ${formatDateDMY(it.work_date)} sudah ada di riwayat lembur (${ref} — ${dup.status}) sehingga tidak bisa diajukan dobel.`);
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+}
+
+function validateLemburItemsAgainstAttendance(userId, items, holidayMap) {
+  const attStmt = db.prepare('SELECT * FROM bp_attendance WHERE user_id = ? AND work_date = ? ORDER BY id DESC');
+  for (const it of items) {
+    const attRows = attStmt.all(userId, it.work_date);
+    if (attRows.length === 0) {
+      const err = new Error(`Tanggal ${formatDateDMY(it.work_date)}: Data absen tidak ditemukan. Tarik absen terlebih dahulu dan pastikan absensi memenuhi syarat lembur.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const evaluations = attRows.map((row) => evaluateAttendanceOvertime(row, holidayMap));
+    const eligibleEval = evaluations.find((ev) => ev.eligible);
+    if (!eligibleEval) {
+      const reason = evaluations[0]?.reason || 'absensi tidak memenuhi syarat lembur';
+      const err = new Error(`Tanggal ${formatDateDMY(it.work_date)}: Absen tidak memenuhi syarat lembur (${reason}).`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const allowedStartMin = timeToMinutes(eligibleEval.start_time);
+    const allowedEndMin = timeToMinutes(eligibleEval.end_time);
+    const itemStartMin = timeToMinutes(it.start_time);
+    const itemEndMin = timeToMinutes(it.end_time);
+
+    if (
+      itemStartMin === null
+      || itemEndMin === null
+      || allowedStartMin === null
+      || allowedEndMin === null
+      || itemStartMin < allowedStartMin
+      || itemEndMin > allowedEndMin
+    ) {
+      const err = new Error(
+        `Tanggal ${formatDateDMY(it.work_date)}: Jam lembur (${it.start_time}–${it.end_time}) tidak sesuai dengan data absen (${eligibleEval.start_time}–${eligibleEval.end_time}).`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    it.source_clock_in = eligibleEval.clock_in || it.source_clock_in;
+    it.source_clock_out = eligibleEval.clock_out || it.source_clock_out;
+  }
+}
+
+function getMonthRangeFromParam(monthParam) {
+  const m = String(monthParam || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return null;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    from: `${m[1]}-${m[2]}-01`,
+    to: `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+app.get('/api/lembur', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const monthRange = getMonthRangeFromParam(req.query.month);
+  const from = req.query.from || monthRange?.from || '';
+  const to = req.query.to || monthRange?.to || '';
+  const holidayRows = db.prepare('SELECT holiday_date, name, is_national FROM lembur_holidays ORDER BY holiday_date ASC').all();
+  const holidayMap = new Map(holidayRows.map((r) => [r.holiday_date, r.name]));
+
+  const requests = getLemburWithItems(userId);
+  const existingByDate = new Map();
+  for (const r of requests) {
+    if (r.status === 'DECLINED') continue;
+    for (const it of r.items || []) {
+      if (!existingByDate.has(it.work_date)) {
+        existingByDate.set(it.work_date, {
+          lembur_id: r.id,
+          status: r.status,
+          raw_status: r.raw_status,
+          no_registrasi: r.no_registrasi,
+          wo_number: it.wo_number || '',
+          keperluan: it.keperluan || '',
+          start_time: it.start_time,
+          end_time: it.end_time,
+        });
+      }
+    }
+  }
+
+  let attQ = 'SELECT * FROM bp_attendance WHERE user_id = ?';
+  const attParams = [userId];
+  if (from) { attQ += ' AND work_date >= ?'; attParams.push(String(from)); }
+  if (to) { attQ += ' AND work_date <= ?'; attParams.push(String(to)); }
+  attQ += ' ORDER BY work_date ASC, id ASC';
+
+  const attRows = db.prepare(attQ).all(...attParams);
+  const candidates = attRows.map((row) => {
+    const evalRes = evaluateAttendanceOvertime(row, holidayMap);
+    const hist = existingByDate.get(row.work_date) || null;
+    return {
+      ...evalRes,
+      employee_name: row.employee_name,
+      department: row.department,
+      already_requested: Boolean(hist),
+      existing_request: hist,
+    };
+  });
+
+  const profile = db.prepare('SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?').get(userId) || null;
+  res.json({
+    success: true,
+    items: requests,
+    candidates,
+    holidays: holidayRows,
+    profile,
+  });
+});
+
+function replaceLemburItems(lemburId, userId, items) {
+  db.prepare('DELETE FROM lembur_items WHERE lembur_id = ?').run(lemburId);
+  const insItem = db.prepare(`
+    INSERT INTO lembur_items (
+      lembur_id, user_id, work_date, day_name, keterangan,
+      start_time, end_time, duration_minutes, wo_number, keperluan,
+      source_clock_in, source_clock_out
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const it of items) {
+    insItem.run(
+      lemburId, userId, it.work_date, it.day_name, it.keterangan,
+      it.start_time, it.end_time, it.duration_minutes, it.wo_number, it.keperluan,
+      it.source_clock_in, it.source_clock_out
+    );
+  }
+}
+
+app.post('/api/lembur', (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const { title, items } = req.body || {};
+    const holidayMap = getHolidayMap();
+    const parsed = normalizeAndValidateLemburItems(items, holidayMap);
+    assertNoDuplicateLemburDates(userId, parsed.items, null);
+    validateLemburItemsAgainstAttendance(userId, parsed.items, holidayMap);
+    const defaultTitle = parsed.items.length === 1
+      ? `Lembur ${formatDateDMY(parsed.items[0].work_date)}`
+      : `Lembur ${parsed.items.length} Hari (${parsed.periode})`;
+
+    db.exec('BEGIN IMMEDIATE;');
+    let createdId = null;
+    try {
+      const info = db.prepare(`
+        INSERT INTO lembur_requests (user_id, periode, title, status, raw_status, source, total_jam, total_faktor)
+        VALUES (?, ?, ?, 'DRAFT', 'Draft Lokal', 'LOCAL', ?, ?)
+      `).run(userId, parsed.periode, String(title || '').trim() || defaultTitle, parsed.totalJam, parsed.totalFaktor);
+      createdId = Number(info.lastInsertRowid);
+      replaceLemburItems(createdId, userId, parsed.items);
+      db.exec('COMMIT;');
+    } catch (err) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw err;
+    }
+
+    const created = getLemburWithItems(userId, createdId)[0];
+    res.json({ success: true, item: created });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal menyimpan pengajuan lembur.' });
+  }
+});
+
+app.put('/api/lembur/:id', (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+    if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
+    if (existing.status !== 'DRAFT') {
+      return res.status(400).json({ error: 'Hanya pengajuan lembur berstatus DRAFT yang dapat diubah.' });
+    }
+
+    const { title, items } = req.body || {};
+    const holidayMap = getHolidayMap();
+    const parsed = normalizeAndValidateLemburItems(items, holidayMap);
+    assertNoDuplicateLemburDates(userId, parsed.items, id);
+    validateLemburItemsAgainstAttendance(userId, parsed.items, holidayMap);
+    const defaultTitle = parsed.items.length === 1
+      ? `Lembur ${formatDateDMY(parsed.items[0].work_date)}`
+      : `Lembur ${parsed.items.length} Hari (${parsed.periode})`;
+
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.prepare(`
+        UPDATE lembur_requests
+        SET periode = ?, title = ?, total_jam = ?, total_faktor = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND user_id = ?
+      `).run(parsed.periode, String(title || '').trim() || defaultTitle, parsed.totalJam, parsed.totalFaktor, id, userId);
+
+      replaceLemburItems(id, userId, parsed.items);
+      db.exec('COMMIT;');
+    } catch (err) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw err;
+    }
+
+    const updated = getLemburWithItems(userId, id)[0];
+    res.json({ success: true, item: updated });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memperbarui pengajuan lembur.' });
+  }
+});
+
+app.delete('/api/lembur/:id', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, status FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
+  if (existing.status !== 'DRAFT') {
+    return res.status(400).json({ error: 'Pengajuan yang sudah dikirim tidak dapat dihapus dari lokal.' });
+  }
+  db.prepare('DELETE FROM lembur_requests WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ success: true });
+});
+
+app.post('/api/lembur/:id/submit-bitrix', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
+  if (existing.status !== 'DRAFT') {
+    return res.status(400).json({ error: 'Pengajuan lembur yang sudah disubmit atau disetujui tidak dapat diajukan lagi.' });
+  }
+
+  try {
+    const items = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? ORDER BY work_date ASC, id ASC').all(id);
+    if (items.length === 0) {
+      return res.status(400).json({ error: 'Baris detail lembur kosong.' });
+    }
+    const holidayMap = getHolidayMap();
+    assertNoDuplicateLemburDates(userId, items, id);
+    validateLemburItemsAgainstAttendance(userId, items, holidayMap);
+
+    const autoSubmit = Boolean(req.body?.autoSubmit);
+    const jobInfo = enqueueLemburJob(id, userId, autoSubmit);
+    res.json({ success: true, ...jobInfo });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memulai proses Playwright lembur.' });
+  }
+});
+
+app.get('/api/lembur-jobs/:jobId', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const job = getLemburJobStatus(req.params.jobId, userId);
+  if (!job) return res.status(404).json({ error: 'Job lembur tidak ditemukan.' });
+  res.json(job);
+});
+
+app.post('/api/lembur/holidays', (req, res) => {
+  const { holiday_date, name } = req.body || {};
+  const cleanDate = String(holiday_date || '').trim();
+  const cleanName = String(name || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || !cleanName) {
+    return res.status(400).json({ error: 'Tanggal (YYYY-MM-DD) dan nama hari libur wajib diisi.' });
+  }
+  db.prepare(`
+    INSERT INTO lembur_holidays (holiday_date, name, is_national)
+    VALUES (?, ?, 1)
+    ON CONFLICT(holiday_date) DO UPDATE SET name = excluded.name
+  `).run(cleanDate, cleanName);
+  res.json({ success: true });
+});
+
+app.delete('/api/lembur/holidays/:date', (req, res) => {
+  const cleanDate = String(req.params.date || '').trim();
+  db.prepare('DELETE FROM lembur_holidays WHERE holiday_date = ?').run(cleanDate);
+  res.json({ success: true });
+});
 
 // ==================== EXPENSES API ====================
 app.get('/api/expenses', (req, res) => {
