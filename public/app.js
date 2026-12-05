@@ -1223,6 +1223,23 @@ function selectQuickDate(dateStr) {
   renderInteractiveWoPicker();
 }
 
+function parseWoDateMs(dateStr) {
+  if (!dateStr) return 0;
+  const normalized = String(dateStr).trim().replace(' ', 'T');
+  const ms = new Date(normalized).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function compareWoByTaskCreated(a, b) {
+  const taskA = parseWoDateMs(a?.bp_created_at);
+  const taskB = parseWoDateMs(b?.bp_created_at);
+  if (taskA !== taskB) return taskB - taskA;
+  const fallbackA = parseWoDateMs(a?.created_at || a?.updated_at);
+  const fallbackB = parseWoDateMs(b?.created_at || b?.updated_at);
+  if (fallbackA !== fallbackB) return fallbackB - fallbackA;
+  return (b?.id || 0) - (a?.id || 0);
+}
+
 function compareWoSearchPriority(a, b, q) {
   if (!q) return 0;
   const numA = (a.wo_number || '').toLowerCase();
@@ -1328,7 +1345,7 @@ function renderInteractiveWoPicker(filterKeyword = '') {
       const aActive = a.status === 'ACTIVE' ? 1 : 0;
       const bActive = b.status === 'ACTIVE' ? 1 : 0;
       if (aActive !== bActive) return bActive - aActive;
-      return (b.id || 0) - (a.id || 0);
+      return compareWoByTaskCreated(a, b);
     });
 
   if (countEl) countEl.textContent = `${filtered.length} WO`;
@@ -2296,7 +2313,7 @@ async function openWoPickerFor(target, returnModalId = null) {
   if (searchInp) searchInp.value = '';
   if (!Array.isArray(allMasterWos) || allMasterWos.length === 0) {
     try {
-      const res = await fetch('/api/wo');
+      const res = await fetch('/api/wo?include_closed=true');
       if (res.ok) {
         const data = await res.json();
         allMasterWos = Array.isArray(data) ? data : [];
@@ -2396,10 +2413,7 @@ function renderFullWoPickerList(filterKeyword = '') {
   }).sort((a, b) => {
     const searchDiff = compareWoSearchPriority(a, b, q);
     if (searchDiff !== 0) return searchDiff;
-    const dateA = new Date(a.bp_created_at || a.created_at || a.updated_at || 0).getTime() || 0;
-    const dateB = new Date(b.bp_created_at || b.created_at || b.updated_at || 0).getTime() || 0;
-    if (dateB !== dateA) return dateB - dateA;
-    return (b.id || 0) - (a.id || 0);
+    return compareWoByTaskCreated(a, b);
   });
 
   if (countEl) countEl.textContent = `${filtered.length} WO`;
@@ -4498,9 +4512,11 @@ function setupEventListeners() {
             (w.serial_number || '').toLowerCase().includes(q) ||
             (w.job_description || '').toLowerCase().includes(q)
           );
-          if (q) {
-            filtered.sort((a, b) => compareWoSearchPriority(a, b, q));
-          }
+          filtered.sort((a, b) => {
+            const searchDiff = q ? compareWoSearchPriority(a, b, q) : 0;
+            if (searchDiff !== 0) return searchDiff;
+            return compareWoByTaskCreated(a, b);
+          });
           listEl.innerHTML = '';
           if (q && !filtered.some(w => w.wo_number.toLowerCase() === q)) {
             const customBtn = document.createElement('div');

@@ -128,12 +128,28 @@ export function parseWorkOrderDetailHtml(html) {
       result.customer = cleanCustomerName(rawVal);
     }
   }
-  const tcMatch = html.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})[\s\S]{0,200}?Task\s+created/i);
+  const tcMatch = html.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})[\s\S]{0,200}?Task\s+created/i)
+    || html.match(/Task\s+created[\s\S]{0,100}?(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})/i);
   if (tcMatch) {
     const [, dd, mm, yyyy, hhmmss] = tcMatch;
     result.task_created_at = `${yyyy}-${mm}-${dd} ${hhmmss}`;
   }
   return result;
+}
+
+function extractWoDatesFromHtml(html, woDateMap) {
+  if (!html) return;
+  const rowRegex = /<tr[^>]*class="[^"]*main-grid-row[^"]*"[^>]*>([\s\S]*?)<\/tr>/g;
+  let m;
+  while ((m = rowRegex.exec(html)) !== null) {
+    const rowHtml = m[1];
+    const woMatch = rowHtml.match(/(\d{10})\s*-/);
+    const dateMatch = rowHtml.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})/);
+    if (woMatch && dateMatch && !woDateMap.has(woMatch[1])) {
+      const [, dd, mm, yyyy, hhmmss] = dateMatch;
+      woDateMap.set(woMatch[1], `${yyyy}-${mm}-${dd} ${hhmmss}`);
+    }
+  }
 }
 
 /**
@@ -565,6 +581,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
       ]);
 
       const woDateMap = new Map();
+      if (listWoHtml) extractWoDatesFromHtml(listWoHtml, woDateMap);
       const rawWos = listWoHtml ? parseWorkOrderHtml(listWoHtml) : [];
       const workOrders = rawWos.map(w => ({ ...w, bp_created_at: woDateMap.get(w.wo_number) || '' }));
 
@@ -674,24 +691,11 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const woMap = new Map();
     let bitrixUserId = null;
     const woDateMap = new Map();
-    const extractWoDates = (html) => {
-      const rowRegex = /<tr[^>]*class="[^"]*main-grid-row[^"]*"[^>]*>([\s\S]*?)<\/tr>/g;
-      let m;
-      while ((m = rowRegex.exec(html)) !== null) {
-        const rowHtml = m[1];
-        const woMatch = rowHtml.match(/(\d{10})\s*-/);
-        const dateMatch = rowHtml.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}:\d{2}:\d{2})/);
-        if (woMatch && dateMatch && !woDateMap.has(woMatch[1])) {
-          const [, dd, mm, yyyy, hhmmss] = dateMatch;
-          woDateMap.set(woMatch[1], `${yyyy}-${mm}-${dd} ${hhmmss}`);
-        }
-      }
-    };
 
     const ingestWoHtml = (html, preferOverwrite = true) => {
       if (!html) return 0;
       if (!bitrixUserId) bitrixUserId = extractBitrixUserId(html);
-      extractWoDates(html);
+      extractWoDatesFromHtml(html, woDateMap);
       const pageWos = parseWorkOrderHtml(html);
       for (const w of pageWos) {
         if (!woMap.has(w.wo_number)) {

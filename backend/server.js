@@ -370,16 +370,23 @@ app.post('/api/daily-plan', (req, res) => {
 // ==================== WORK ORDERS API ====================
 try { db.exec("ALTER TABLE work_orders ADD COLUMN bp_created_at TEXT DEFAULT ''"); } catch {}
 
+const WO_ORDER_BY = `
+  CASE WHEN bp_created_at IS NOT NULL AND bp_created_at != '' THEN 0 ELSE 1 END ASC,
+  bp_created_at DESC,
+  created_at DESC,
+  id DESC
+`;
+
 app.get('/api/wo', (req, res) => {
   const userId = req.authUserId || DEFAULT_USER_ID;
   const includeClosed = req.query.include_closed === 'true';
   const query = includeClosed
     ? `SELECT * FROM work_orders 
        WHERE wo_number != 'Worktime' AND user_id = ?
-       ORDER BY COALESCE(NULLIF(bp_created_at, ''), created_at) DESC, id DESC`
+       ORDER BY ${WO_ORDER_BY}`
     : `SELECT * FROM work_orders 
        WHERE wo_number != 'Worktime' AND user_id = ?
-       ORDER BY COALESCE(NULLIF(bp_created_at, ''), created_at) DESC, id DESC
+       ORDER BY ${WO_ORDER_BY}
        LIMIT 200`;
   const wos = db.prepare(query).all(userId);
   res.json(wos);
@@ -528,7 +535,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
            AND customer IS NOT NULL AND customer != '' AND customer NOT GLOB '[0-9]*'
            AND customer NOT IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer')
            AND bp_created_at IS NOT NULL AND bp_created_at != '')
-          OR (detail_checked_at IS NOT NULL AND detail_checked_at >= datetime('now', '-7 days') AND customer NOT GLOB '[0-9]*')
+          OR (detail_checked_at IS NOT NULL AND detail_checked_at >= datetime('now', '-7 days') AND customer NOT GLOB '[0-9]*' AND bp_created_at IS NOT NULL AND bp_created_at != '')
         )
     `).all(userId);
     const knownCompleteWoSet = new Set(completeWoRows.map(r => r.wo_number));
@@ -736,8 +743,8 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     const missingWos = db.prepare(`
       SELECT wo_number FROM work_orders
       WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime'
-        AND (detail_checked_at IS NULL OR detail_checked_at < datetime('now', '-7 days'))
-        AND (unit_model IS NULL OR LENGTH(unit_model) = 0 OR customer IS NULL OR customer = '' OR customer GLOB '[0-9]*' OR customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer'))
+        AND (detail_checked_at IS NULL OR detail_checked_at < datetime('now', '-7 days') OR bp_created_at IS NULL OR bp_created_at = '')
+        AND (unit_model IS NULL OR LENGTH(unit_model) = 0 OR customer IS NULL OR customer = '' OR customer GLOB '[0-9]*' OR customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer') OR bp_created_at IS NULL OR bp_created_at = '')
       ORDER BY id DESC LIMIT 5
     `).all(userId);
     const pool = (Array.isArray(result.sessionPool) && result.sessionPool.length > 0)
@@ -752,6 +759,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
             SET unit_model = COALESCE(NULLIF(?, ''), unit_model),
                 serial_number = COALESCE(NULLIF(?, ''), serial_number),
                 customer = CASE WHEN LENGTH(?) > 0 AND ? != '-' THEN ? ELSE customer END,
+                bp_created_at = COALESCE(NULLIF(?, ''), bp_created_at),
                 detail_checked_at = CURRENT_TIMESTAMP
             WHERE user_id = ? AND wo_number = ?
           `);
@@ -771,8 +779,8 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
                   signal: AbortSignal.timeout(10000)
                 });
                 const d = parseWorkOrderDetailHtml(await dRes.text());
-                if (d.unit_model || d.serial_number || d.customer) {
-                  updMissingStmt.run(d.unit_model, d.serial_number, d.customer, d.customer, d.customer, userId, m.wo_number);
+                if (d.unit_model || d.serial_number || d.customer || d.task_created_at) {
+                  updMissingStmt.run(d.unit_model, d.serial_number, d.customer, d.customer, d.customer, d.task_created_at || '', userId, m.wo_number);
                   return;
                 }
               }
@@ -788,7 +796,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     }
 
     // Ambil daftar WO & ST terbaru (urut berdasarkan tanggal Task Create terbaru)
-    const updatedWos = db.prepare("SELECT * FROM work_orders WHERE user_id = ? ORDER BY COALESCE(NULLIF(bp_created_at, ''), created_at) DESC, id DESC LIMIT 200").all(userId);
+    const updatedWos = db.prepare(`SELECT * FROM work_orders WHERE user_id = ? AND wo_number != 'Worktime' ORDER BY ${WO_ORDER_BY} LIMIT 200`).all(userId);
     const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
     const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 
