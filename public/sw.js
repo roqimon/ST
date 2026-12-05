@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v9';
+const CACHE_NAME = 'st-bp-v10';
 const APP_SHELL = [
   './',
   './index.html',
@@ -42,6 +42,6 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() => caches.match(event.request, { ignoreSearch: true }))
   );
 });

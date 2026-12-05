@@ -83,7 +83,7 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(ROOT_DIR, 'public'), {
   maxAge: '1h',
   setHeaders: (res, filePath) => {
-    if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+    if (filePath.endsWith('.html') || filePath.endsWith('.js') || filePath.endsWith('.css') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
       res.setHeader('Cache-Control', 'no-cache');
     } else if (/\.(png|jpg|jpeg|webp|ico|svg)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'public, max-age=604800');
