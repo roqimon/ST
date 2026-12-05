@@ -2,6 +2,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
 import { runBitrixAutofill } from './bitrix-autofill.js';
+import { broadcastUserEvent } from './realtime-sync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
@@ -144,12 +145,24 @@ async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
           SET status = 'completed', progress = 'Deklarasi selesai diproses.', screenshot_path = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `).run(result.screenshotUrl, job.id);
+        broadcastUserEvent(job.user_id, 'job_update', {
+          jobId: Number(job.id),
+          stId: Number(job.st_id),
+          status: 'completed',
+          autoSubmit,
+        });
       } catch (err) {
         db.prepare(`
           UPDATE deklarasi_jobs
           SET status = 'failed', progress = 'Gagal memproses deklarasi.', error_message = ?, updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `).run(err.message, job.id);
+        broadcastUserEvent(job.user_id, 'job_update', {
+          jobId: Number(job.id),
+          stId: Number(job.st_id),
+          status: 'failed',
+          error: err.message,
+        });
       }
     }
   } finally {

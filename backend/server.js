@@ -12,6 +12,14 @@ import { getOccupiedRanges, checkDateOverlap, formatDateDMY } from './date-lock.
 import { closeSharedBrowser } from './bitrix-autofill.js';
 import { startMaintenanceScheduler } from './maintenance.js';
 import { httpCompression } from './http-compression.js';
+import {
+  registerSseClient,
+  broadcastUserEvent,
+  clearUserAuthError,
+  runWithManualPriority,
+  enqueueBackgroundSync,
+  startSyncSchedulers,
+} from './realtime-sync.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -97,7 +105,9 @@ app.get('/api/health', (req, res) => {
 app.use('/api', (req, res, next) => {
   if (req.path === '/auth/login' || req.path === '/health') return next();
   const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const queryToken = (req.path === '/events' && typeof req.query?.token === 'string') ? req.query.token.trim() : '';
+  const token = headerToken || queryToken;
   const payload = verifyToken(token);
   if (!payload || !payload.userId) {
     return res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan login ulang.' });
@@ -105,6 +115,11 @@ app.use('/api', (req, res, next) => {
   req.authUserId = Number(payload.userId);
   req.headers['x-user-id'] = String(req.authUserId);
   next();
+});
+
+// Server-Sent Events stream untuk push update real-time saat aplikasi dibuka
+app.get('/api/events', (req, res) => {
+  registerSseClient(req.authUserId, res);
 });
 
 // Current session user helper (for demo, defaults to first user)
@@ -424,6 +439,7 @@ app.post('/api/auth/login', async (req, res) => {
       );
     }
 
+    clearUserAuthError(user.id);
     const token = signToken({ userId: user.id, username: user.username });
     res.json({
       success: true,
@@ -431,10 +447,10 @@ app.post('/api/auth/login', async (req, res) => {
       user: { id: user.id, username: user.username, fullname: cleanUser, bp_login: cleanUser }
     });
 
-    // Jalankan sync data ST & WO di latar belakang agar login langsung merespons cepat
-    syncBitrixData(cleanUser, password, cookies, { skipDetails: true }).catch((bgErr) => {
-      console.warn('[Auth Background Sync] Gagal sync latar belakang:', bgErr?.message || bgErr);
-    });
+    // Jalankan fast sync di latar belakang dan simpan ke SQLite agar data langsung siap pakai
+    enqueueBackgroundSync(user.id, { fastOnly: true }, () =>
+      executeUserSync(user.id, cleanUser, password, { fastOnly: true, sessionPoolSize: 2 })
+    );
   } catch (err) {
     console.error('[Auth Login DB Error]', err);
     res.status(500).json({ error: 'Gagal menyimpan sesi pengguna: ' + err.message });
@@ -469,6 +485,7 @@ app.post('/api/user/bp-account', (req, res) => {
     `).run(bp_login.trim(), userId);
   }
 
+  clearUserAuthError(userId);
   res.json({ success: true, message: 'Kredensial BP berhasil disimpan.' });
 });
 
@@ -530,13 +547,16 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
       }])
     );
 
-    // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies + Incremental Fetch
+    // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies + Incremental/Fast Fetch
     const result = await syncBitrixData(bp_login, bp_password, user?.bp_cookies || null, {
       existingWoCount,
       knownCompleteWoSet,
       knownStMap,
       forceFull: Boolean(syncOptions.forceFull),
+      fastOnly: Boolean(syncOptions.fastOnly),
+      sessionPoolSize: syncOptions.sessionPoolSize,
     });
+    clearUserAuthError(userId);
 
     // Simpan session cookie terbaru jika ada pembaruan sesi login
     if (result.cookies && result.cookies !== user?.bp_cookies) {
@@ -772,6 +792,34 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
     const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 
+    // Deteksi perubahan ST/WO dan dorong update real-time via SSE ke browser user yang sedang membuka app
+    const prevStStatusMap = new Map(existingStRows.map(r => [r.st_number, r.status]));
+    const newSts = [];
+    const statusChanges = [];
+    for (const stRow of updatedSts) {
+      if (!prevStStatusMap.has(stRow.st_number)) {
+        newSts.push({ st_number: stRow.st_number, status: stRow.status, title: stRow.title });
+      } else if (prevStStatusMap.get(stRow.st_number) !== stRow.status) {
+        statusChanges.push({
+          st_number: stRow.st_number,
+          from: prevStStatusMap.get(stRow.st_number),
+          to: stRow.status,
+          title: stRow.title,
+        });
+      }
+    }
+    const newWoCountAfter = Number(db.prepare('SELECT COUNT(*) AS cnt FROM work_orders WHERE user_id = ?').get(userId)?.cnt || 0);
+    const addedWoCount = Math.max(0, newWoCountAfter - existingWoCount);
+    if (newSts.length > 0 || statusChanges.length > 0 || addedWoCount > 0) {
+      broadcastUserEvent(userId, 'sync_update', {
+        newSts,
+        statusChanges,
+        addedWoCount,
+        fastOnly: Boolean(syncOptions.fastOnly),
+        ts: Date.now(),
+      });
+    }
+
     return {
       success: true,
       synced_wo_count: woCount,
@@ -792,8 +840,13 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 async function handleSyncRequest(req, res) {
   try {
     const userId = req.authUserId || DEFAULT_USER_ID;
-    const { bp_login, bp_password, full } = req.body || {};
-    const payload = await executeUserSync(userId, bp_login, bp_password, { forceFull: Boolean(full) });
+    const { bp_login, bp_password, full, fast } = req.body || {};
+    const isFast = Boolean(fast || req.query?.fast === '1' || req.query?.fast === 'true') && !Boolean(full);
+    const payload = isFast
+      ? await executeUserSync(userId, bp_login, bp_password, { fastOnly: true, sessionPoolSize: 2 })
+      : await runWithManualPriority(() =>
+          executeUserSync(userId, bp_login, bp_password, { forceFull: true })
+        );
     res.json(payload);
   } catch (err) {
     console.error('[BP Sync Error]', err.message);
@@ -1231,31 +1284,11 @@ app.use((err, req, res, next) => {
   });
 });
 
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
-let autoSyncTimer = null;
+let stopSyncSchedulers = () => {};
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`[ST Server] Running on http://localhost:${PORT}`);
-
-  // Auto-sync terjadwal setiap 24 jam untuk seluruh user yang telah menautkan akun BP
-  autoSyncTimer = setInterval(async () => {
-    const users = db.prepare(`
-      SELECT id, username
-      FROM users
-      WHERE bp_login IS NOT NULL AND bp_login != ''
-        AND bp_password IS NOT NULL AND bp_password != ''
-    `).all();
-
-    for (const user of users) {
-      try {
-        const data = await executeUserSync(user.id, undefined, undefined, { forceFull: true });
-        console.log(`[Auto-Sync 24h] User ${user.username}: ${data.synced_wo_count || 0} WO, ${data.synced_st_count || 0} ST`);
-      } catch (err) {
-        console.error(`[Auto-Sync 24h] Error user ${user.username}:`, err.message);
-      }
-    }
-  }, TWENTY_FOUR_HOURS_MS);
-  if (typeof autoSyncTimer.unref === 'function') autoSyncTimer.unref();
+  stopSyncSchedulers = startSyncSchedulers({ db, executeUserSync });
 });
 
 let isShuttingDown = false;
@@ -1270,7 +1303,7 @@ async function gracefulShutdown(signal) {
   }, 10000);
   if (typeof forceExitTimer.unref === 'function') forceExitTimer.unref();
 
-  if (autoSyncTimer) clearInterval(autoSyncTimer);
+  stopSyncSchedulers();
   stopMaintenance();
 
   await new Promise((resolve) => {

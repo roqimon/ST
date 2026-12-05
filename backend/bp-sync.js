@@ -550,9 +550,94 @@ export async function syncBitrixData(username, password, existingCookies = null,
   const cacheKey = username ? username.trim().toLowerCase() : '';
 
   const tryFetchData = async (activeCookie) => {
-    const poolSize = options.sessionPoolSize ?? 8;
+    const poolSize = options.sessionPoolSize ?? (options.fastOnly ? 2 : 8);
     const knownCompleteWoSet = options.knownCompleteWoSet instanceof Set ? options.knownCompleteWoSet : null;
     const knownStMap = options.knownStMap instanceof Map ? options.knownStMap : null;
+
+    // Fast mode: hanya tarik lists.php + list_deklarasidinas.php (+ enrich item baru/berubah)
+    if (options.fastOnly) {
+      const sessionPool = await createSessionPool(username, password, activeCookie, poolSize);
+      const [listWoHtml, stHtml] = await Promise.all([
+        fetchPageHtml(LIST_WO_URL, sessionPool[0], LIST_WO_URL, 15000).catch(() => ''),
+        options.skipSt
+          ? Promise.resolve('')
+          : fetchPageHtml(LIST_ST_URL, sessionPool[1 % sessionPool.length], LIST_WO_URL, 20000).catch(() => ''),
+      ]);
+
+      const woDateMap = new Map();
+      const rawWos = listWoHtml ? parseWorkOrderHtml(listWoHtml) : [];
+      const workOrders = rawWos.map(w => ({ ...w, bp_created_at: woDateMap.get(w.wo_number) || '' }));
+
+      if (!options.skipDetails && workOrders.length > 0) {
+        const maxDetails = options.maxDetailFetch ?? 10;
+        const candidates = knownCompleteWoSet
+          ? workOrders.filter(wo => !knownCompleteWoSet.has(wo.wo_number))
+          : workOrders;
+        const wosToFetch = candidates.slice(0, maxDetails);
+
+        if (wosToFetch.length > 0) {
+          await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
+            for (let i = workerIdx; i < wosToFetch.length; i += sessionPool.length) {
+              const wo = wosToFetch[i];
+              if (!wo.detail_path) continue;
+              try {
+                const detailUrl = wo.detail_path.startsWith('http') ? wo.detail_path : `${BASE_URL}${wo.detail_path}`;
+                const detailHtml = await fetchPageHtml(detailUrl, cookie, LIST_WO_URL, 12000);
+                const detail = parseWorkOrderDetailHtml(detailHtml);
+                if (detail.unit_model) wo.unit_model = detail.unit_model;
+                if (detail.serial_number) wo.serial_number = detail.serial_number;
+                if (detail.customer) wo.customer = detail.customer;
+                if (detail.task_created_at) wo.bp_created_at = detail.task_created_at;
+                wo.detail_fetched = true;
+              } catch {
+                // Abaikan error per item
+              }
+            }
+          }));
+        }
+      }
+
+      if (options.skipSt) {
+        return { workOrders, stList: [], employeeProfile: null, sessionPool };
+      }
+
+      const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
+      const stList = deklarasiList.filter(st => Boolean(st.st_number));
+
+      if (!options.skipDetails && stList.length > 0) {
+        const declaredWithPath = stList.filter((s) => {
+          if (!s.detail_path) return false;
+          if (!knownStMap) return true;
+          const known = knownStMap.get(s.st_number);
+          if (!known) return true;
+          const isImmutable = s.status === 'DECLARED' || s.status === 'CLOSED';
+          if (isImmutable && known.status === s.status && known.woRequired !== null) {
+            return false;
+          }
+          return true;
+        });
+
+        if (declaredWithPath.length > 0) {
+          await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
+            for (let i = workerIdx; i < declaredWithPath.length; i += sessionPool.length) {
+              const st = declaredWithPath[i];
+              try {
+                const detailUrl = st.detail_path.startsWith('http') ? st.detail_path : `${BASE_URL}${st.detail_path}`;
+                const dHtml = await fetchPageHtml(detailUrl, cookie, LIST_ST_URL, 12000);
+                const detail = parseSuratTugasDetailHtml(dHtml);
+                st.expenses = detail.expenses;
+                st.wo_required = detail.woRequired ? 1 : 0;
+                if (detail.totalAdvance > 0) st.advance_money = detail.totalAdvance;
+              } catch {
+                // Abaikan error per ST
+              }
+            }
+          }));
+        }
+      }
+
+      return { workOrders, stList, employeeProfile: employeeProfile || null, sessionPool };
+    }
 
     const cachedEntry = cacheKey ? sessionPoolCache.get(cacheKey) : null;
     const hasWarmPool = Boolean(cachedEntry && (Date.now() - cachedEntry.createdAt) < SESSION_POOL_TTL_MS && cachedEntry.pool.length >= poolSize);

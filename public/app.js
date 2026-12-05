@@ -221,6 +221,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSpeechRecognition();
   ['quick-input-text', 'manual-notes', 'camera-notes-input', 'edit-exp-notes'].forEach(attachFuzzyNoteSuggest);
   await loadInitialData();
+  initRealtimeSse();
   triggerBackgroundAutoSync();
 });
 
@@ -351,45 +352,112 @@ function updateExpenseNotesSuggestions() {
   dl.innerHTML = unique.map(v => `<option value="${v.replace(/"/g, '&quot;')}"></option>`).join('');
 }
 
+function showRealtimeToast(message, variant = 'info') {
+  if (!message) return;
+  const existing = document.getElementById('st-realtime-toast');
+  if (existing) existing.remove();
+
+  const colors = {
+    info: { bg: '#0f172a', border: '#334155', text: '#f8fafc' },
+    success: { bg: '#166534', border: '#22c55e', text: '#f0fdf4' },
+    warn: { bg: '#991b1b', border: '#f87171', text: '#fef2f2' },
+  };
+  const palette = colors[variant] || colors.info;
+  const toast = document.createElement('div');
+  toast.id = 'st-realtime-toast';
+  toast.textContent = message;
+  toast.style.cssText = `position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:99998;max-width:90vw;padding:10px 14px;border-radius:12px;font-size:12px;font-weight:700;background:${palette.bg};color:${palette.text};border:1px solid ${palette.border};box-shadow:0 8px 24px rgba(0,0,0,.22);text-align:center;`;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 5000);
+}
+
+async function refreshLocalCacheFromServer() {
+  try {
+    const [woRes, stRes] = await Promise.all([
+      fetch('/api/wo?include_closed=true'),
+      fetch('/api/st')
+    ]);
+    if (woRes.ok) allMasterWos = await woRes.json();
+    if (stRes.ok) {
+      const newList = await stRes.json();
+      const prevSnapshot = JSON.stringify(cachedStPickerList || []);
+      const nextSnapshot = JSON.stringify(newList || []);
+      cachedStPickerList = newList;
+      if (prevSnapshot !== nextSnapshot) {
+        if (!currentSt && newList.length > 0) {
+          await loadStDetail(newList[0].id);
+        } else if (currentSt) {
+          await loadStDetail(currentSt.id);
+        }
+      }
+    }
+  } catch (e) {}
+}
+
+let stEventSource = null;
+function initRealtimeSse() {
+  const u = window.getStUser?.();
+  const token = localStorage.getItem('st_token');
+  if (!u || !u.id || !token || typeof EventSource === 'undefined') return;
+  if (stEventSource && stEventSource.readyState !== EventSource.CLOSED) return;
+
+  try {
+    stEventSource = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+    stEventSource.addEventListener('sync_update', async (ev) => {
+      localStorage.setItem('st_last_sync', String(Date.now()));
+      await refreshLocalCacheFromServer();
+      try {
+        const info = JSON.parse(ev.data || '{}');
+        if (Array.isArray(info.statusChanges) && info.statusChanges.length > 0) {
+          const ch = info.statusChanges[0];
+          const variant = ch.to === 'DECLINED' ? 'warn' : (ch.to === 'DECLARED' ? 'success' : 'info');
+          showRealtimeToast(`🔔 Status ST ${ch.st_number}: ${ch.to}`, variant);
+        } else if (Array.isArray(info.newSts) && info.newSts.length > 0) {
+          showRealtimeToast(`📋 ${info.newSts.length} Surat Tugas baru ditemukan`, 'success');
+        } else if (info.addedWoCount > 0) {
+          showRealtimeToast(`🔧 ${info.addedWoCount} Work Order baru tersinkron`, 'info');
+        }
+      } catch {}
+    });
+
+    stEventSource.addEventListener('job_update', async () => {
+      await refreshLocalCacheFromServer();
+    });
+
+    stEventSource.addEventListener('auth_expired', (ev) => {
+      try {
+        const info = JSON.parse(ev.data || '{}');
+        showRealtimeToast(info.message || 'Sesi portal BP kedaluwarsa. Silakan Sync ulang.', 'warn');
+      } catch {}
+    });
+  } catch {}
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    initRealtimeSse();
+    triggerBackgroundAutoSync();
+  }
+});
+
 async function triggerBackgroundAutoSync() {
   const u = window.getStUser?.();
   const token = localStorage.getItem('st_token');
   if (!u || !u.id || !token) return;
 
-  const COOLDOWN_MS = 15 * 60 * 1000; // 15 menit
+  const COOLDOWN_MS = 5 * 60 * 1000; // 5 menit (fast sync)
   const lastSync = Number(localStorage.getItem('st_last_sync') || 0);
   if (Date.now() - lastSync < COOLDOWN_MS) return;
 
   try {
-    const res = await fetch('/api/sync', {
+    const res = await fetch('/api/sync?fast=1', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}'
+      body: JSON.stringify({ fast: true })
     });
     if (!res.ok) return;
     localStorage.setItem('st_last_sync', String(Date.now()));
-
-    // Refresh cache di background tanpa re-render penuh jika tidak ada perubahan
-    try {
-      const [woRes, stRes] = await Promise.all([
-        fetch('/api/wo?include_closed=true'),
-        fetch('/api/st')
-      ]);
-      if (woRes.ok) allMasterWos = await woRes.json();
-      if (stRes.ok) {
-        const newList = await stRes.json();
-        const prevSnapshot = JSON.stringify(cachedStPickerList || []);
-        const nextSnapshot = JSON.stringify(newList || []);
-        cachedStPickerList = newList;
-        if (prevSnapshot !== nextSnapshot) {
-          if (!currentSt && newList.length > 0) {
-            await loadStDetail(newList[0].id);
-          } else if (currentSt) {
-            await loadStDetail(currentSt.id);
-          }
-        }
-      }
-    } catch (e) {}
+    await refreshLocalCacheFromServer();
   } catch (err) {
     console.warn('[Auto-Sync] Gagal di background:', err?.message || err);
   }

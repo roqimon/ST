@@ -39,8 +39,8 @@ export function httpCompression() {
     function shouldCompressHeaders(statusCode) {
       if (statusCode === 204 || statusCode === 304) return false;
       if (res.getHeader('Content-Encoding') || res.getHeader('Content-Range')) return false;
-      const ct = String(res.getHeader('Content-Type') || '');
-      if (!ct || !COMPRESSIBLE_RE.test(ct.split(';')[0].trim())) return false;
+      const ct = String(res.getHeader('Content-Type') || '').split(';')[0].trim().toLowerCase();
+      if (!ct || ct === 'text/event-stream' || !COMPRESSIBLE_RE.test(ct)) return false;
       const cl = res.getHeader('Content-Length');
       if (cl !== undefined && Number(cl) < MIN_COMPRESS_BYTES) return false;
       return true;
