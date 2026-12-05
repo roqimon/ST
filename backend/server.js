@@ -834,7 +834,7 @@ function renameReceiptFile(file, { date, category, amount }) {
   const amtPart = String(Math.round(Number(amount) || 0));
   const rand4 = String(Math.floor(1000 + Math.random() * 9000));
   const ext = path.extname(file.originalname || file.filename || '.jpg') || '.jpg';
-  const newName = `${datePart}_${catPart}_${amtPart}_${rand4}${ext}`;
+  const newName = `${catPart}_${datePart}_${amtPart}_${rand4}${ext}`;
   const newPath = path.join(UPLOAD_DIR, newName);
   try {
     fs.renameSync(file.path, newPath);
@@ -880,7 +880,13 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
     const userId = req.authUserId || DEFAULT_USER_ID;
     const { st_id, category, splits_json, keterangan } = req.body;
     const splits = JSON.parse(splits_json); // array of { date, amount, wo_number, keterangan, daily_plan_id }
-    const receipt_path = req.file ? `/uploads/${req.file.filename}` : '';
+    const receipt_path = req.file
+      ? renameReceiptFile(req.file, {
+          date: splits[0]?.date,
+          category,
+          amount: splits.reduce((sum, s) => sum + (parseInt(s.amount) || 0), 0) || splits[0]?.amount,
+        })
+      : '';
     const parsedStId = (st_id && st_id !== 'null' && st_id !== 'undefined' && st_id !== '') ? parseInt(st_id) : null;
 
     if (parsedStId) {
