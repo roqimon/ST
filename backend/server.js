@@ -183,13 +183,14 @@ app.post('/api/st', (req, res) => {
 
 // Extend tanggal akhir ST & auto-generate daily_plans untuk planning deklarasi
 app.post('/api/st/:id/extend', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const stId = Number(req.params.id);
   const { new_end_date } = req.body;
   if (!new_end_date) {
     return res.status(400).json({ error: 'Tanggal akhir baru (new_end_date) wajib diisi.' });
   }
 
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(stId);
+  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) {
     return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
   }
@@ -237,8 +238,9 @@ app.post('/api/st/:id/extend', (req, res) => {
 });
 
 app.get('/api/st/:id', (req, res) => {
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(req.params.id);
-  if (!st) return res.status(400).json({ error: 'ST tidak ditemukan' });
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(req.params.id, userId);
+  if (!st) return res.status(404).json({ error: 'ST tidak ditemukan' });
 
   const days = db.prepare(`
     SELECT dp.*, 
@@ -263,11 +265,11 @@ function autoLinkUnassignedExpensesToSt(stId) {
   const planMap = new Map();
   plans.forEach(p => planMap.set(p.date, p));
 
-  // Ambil transaksi non-ST yang tanggalnya masuk dalam rentang ST ini
+  // Ambil transaksi non-ST milik user yang sama yang tanggalnya masuk dalam rentang ST ini
   const unassigned = db.prepare(`
     SELECT * FROM expenses 
-    WHERE st_id IS NULL AND date >= ? AND date <= ?
-  `).all(st.start_date, st.end_date);
+    WHERE user_id = ? AND st_id IS NULL AND date >= ? AND date <= ?
+  `).all(st.user_id, st.start_date, st.end_date);
 
   const insertPlan = db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 0)');
   const updateExp = db.prepare('UPDATE expenses SET st_id = ?, daily_plan_id = ?, wo_number = CASE WHEN wo_number IS NULL OR wo_number = \'\' THEN ? ELSE wo_number END WHERE id = ?');
@@ -287,23 +289,26 @@ function autoLinkUnassignedExpensesToSt(stId) {
   return count;
 }
 app.put('/api/daily-plan/:id', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { wo_number, job_description, customer, upd_amount } = req.body;
-  db.prepare(`
+  const result = db.prepare(`
     UPDATE daily_plans 
     SET wo_number = ?, job_description = ?, customer = ?, upd_amount = ?
-    WHERE id = ?
-  `).run(wo_number || '', job_description || '', customer || '', upd_amount !== undefined ? upd_amount : 132500, req.params.id);
+    WHERE id = ? AND st_id IN (SELECT id FROM surat_tugas WHERE user_id = ?)
+  `).run(wo_number || '', job_description || '', customer || '', upd_amount !== undefined ? upd_amount : 132500, req.params.id, userId);
+  if (result.changes === 0) return res.status(404).json({ error: 'Daily plan tidak ditemukan.' });
   res.json({ success: true });
 });
 
 // Auto-create or update daily plan by date & ST
 app.post('/api/daily-plan', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { st_id, date, wo_number, job_description, customer, upd_amount } = req.body;
   if (!st_id || !date) {
     return res.status(400).json({ error: 'st_id dan date wajib diisi' });
   }
 
-  const st = db.prepare('SELECT user_id, start_date, end_date FROM surat_tugas WHERE id = ?').get(st_id);
+  const st = db.prepare('SELECT user_id, start_date, end_date FROM surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
   if (!st) {
     return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
   }
@@ -351,7 +356,7 @@ app.post('/api/daily-plan', (req, res) => {
 try { db.exec("ALTER TABLE work_orders ADD COLUMN bp_created_at TEXT DEFAULT ''"); } catch {}
 
 app.get('/api/wo', (req, res) => {
-  const userId = Number(req.query.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const includeClosed = req.query.include_closed === 'true';
   const query = includeClosed
     ? `SELECT * FROM work_orders 
@@ -366,14 +371,15 @@ app.get('/api/wo', (req, res) => {
 });
 
 app.post('/api/wo', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { wo_number, customer, unit_model, job_description, status } = req.body;
   if (!wo_number) return res.status(400).json({ error: 'Nomor WO wajib diisi' });
 
   try {
     db.prepare(`
-      INSERT INTO work_orders (wo_number, customer, unit_model, job_description, status)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(wo_number.trim(), customer || '', unit_model || '', job_description || '', status || 'ACTIVE');
+      INSERT INTO work_orders (user_id, wo_number, customer, unit_model, job_description, status)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(userId, wo_number.trim(), customer || '', unit_model || '', job_description || '', status || 'ACTIVE');
     res.json({ success: true });
   } catch (err) {
     res.status(400).json({ error: 'WO sudah ada atau error: ' + err.message });
@@ -437,13 +443,13 @@ app.post('/api/auth/login', async (req, res) => {
 
 // GET / PUT User BP Account Settings
 app.get('/api/user/bp-account', (req, res) => {
-  const userId = Number(req.query.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const user = db.prepare('SELECT id, username, fullname, bp_login FROM users WHERE id = ?').get(userId);
   res.json(user || {});
 });
 
 app.post('/api/user/bp-account', (req, res) => {
-  const userId = Number(req.body?.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { bp_login, bp_password } = req.body;
   if (!bp_login) {
     return res.status(400).json({ error: 'Username BP wajib diisi' });
@@ -454,7 +460,7 @@ app.post('/api/user/bp-account', (req, res) => {
       UPDATE users 
       SET bp_login = ?, bp_password = ?
       WHERE id = ?
-    `).run(bp_login.trim(), bp_password, userId);
+    `).run(bp_login.trim(), encryptSecret(bp_password), userId);
   } else {
     db.prepare(`
       UPDATE users 
@@ -559,8 +565,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     const upsertWoStmt = db.prepare(`
       INSERT INTO work_orders (user_id, wo_number, customer, unit_model, serial_number, job_description, status, bp_created_at, detail_checked_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(wo_number) DO UPDATE SET
-        user_id = excluded.user_id,
+      ON CONFLICT(user_id, wo_number) DO UPDATE SET
         customer = CASE
           WHEN excluded.customer != '' AND excluded.customer != '-' AND excluded.customer NOT GLOB '[0-9]*' THEN excluded.customer
           WHEN work_orders.customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer') OR work_orders.customer GLOB '[0-9]*' THEN ''
@@ -668,9 +673,9 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
         if (Array.isArray(st.expenses) && st.expenses.length > 0) {
           const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
           if (!expCountRow || expCountRow.cnt === 0) {
-            const insExp = db.prepare("INSERT INTO expenses (st_id, date, category, keterangan, amount, wo_number, receipt_path) VALUES (?, ?, ?, ?, ?, ?, ?)");
+            const insExp = db.prepare("INSERT INTO expenses (user_id, st_id, date, category, keterangan, amount, wo_number, receipt_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
             for (const ex of st.expenses) {
-              insExp.run(stId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null, ex.receipt_url || null);
+              insExp.run(userId, stId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null, ex.receipt_url || null);
             }
           } else {
             const updExpWo = db.prepare(`
@@ -728,9 +733,9 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
                 serial_number = COALESCE(NULLIF(?, ''), serial_number),
                 customer = CASE WHEN LENGTH(?) > 0 AND ? != '-' THEN ? ELSE customer END,
                 detail_checked_at = CURRENT_TIMESTAMP
-            WHERE wo_number = ?
+            WHERE user_id = ? AND wo_number = ?
           `);
-          const markCheckedStmt = db.prepare('UPDATE work_orders SET detail_checked_at = CURRENT_TIMESTAMP WHERE wo_number = ?');
+          const markCheckedStmt = db.prepare('UPDATE work_orders SET detail_checked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND wo_number = ?');
 
           await Promise.all(missingWos.map(async (m, idx) => {
             const cookie = pool[idx % pool.length];
@@ -747,11 +752,11 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
                 });
                 const d = parseWorkOrderDetailHtml(await dRes.text());
                 if (d.unit_model || d.serial_number || d.customer) {
-                  updMissingStmt.run(d.unit_model, d.serial_number, d.customer, d.customer, d.customer, m.wo_number);
+                  updMissingStmt.run(d.unit_model, d.serial_number, d.customer, d.customer, d.customer, userId, m.wo_number);
                   return;
                 }
               }
-              markCheckedStmt.run(m.wo_number);
+              markCheckedStmt.run(userId, m.wo_number);
             } catch {
               /* biarkan detail_checked_at null jika timeout jaringan */
             }
@@ -786,7 +791,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 
 async function handleSyncRequest(req, res) {
   try {
-    const userId = Number(req.body?.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
+    const userId = req.authUserId || DEFAULT_USER_ID;
     const { bp_login, bp_password, full } = req.body || {};
     const payload = await executeUserSync(userId, bp_login, bp_password, { forceFull: Boolean(full) });
     res.json(payload);
@@ -803,9 +808,10 @@ app.post('/api/sync', handleSyncRequest);
 
 // ==================== EXPENSES API ====================
 app.get('/api/expenses', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { st_id, date, unassigned } = req.query;
-  let q = 'SELECT * FROM expenses WHERE 1=1';
-  const params = [];
+  let q = 'SELECT * FROM expenses WHERE user_id = ?';
+  const params = [userId];
   if (unassigned === 'true' || unassigned === '1') {
     q += ' AND st_id IS NULL';
   } else if (st_id) {
@@ -861,9 +867,9 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   }
 
   db.prepare(`
-    INSERT INTO expenses (st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(parsedStId, parsedDailyPlanId, date, category, parseInt(amount) || 0, keterangan || '', wo_number || '', receipt_path);
+    INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(userId, parsedStId, parsedDailyPlanId, date, category, parseInt(amount) || 0, keterangan || '', wo_number || '', receipt_path);
 
   res.json({ success: true });
 });
@@ -871,19 +877,26 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
 // Multi-Day / Multi-WO Split Expense Add
 app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
   try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
     const { st_id, category, splits_json, keterangan } = req.body;
     const splits = JSON.parse(splits_json); // array of { date, amount, wo_number, keterangan, daily_plan_id }
     const receipt_path = req.file ? `/uploads/${req.file.filename}` : '';
     const parsedStId = (st_id && st_id !== 'null' && st_id !== 'undefined' && st_id !== '') ? parseInt(st_id) : null;
 
+    if (parsedStId) {
+      const ownedSt = db.prepare('SELECT id FROM surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
+      if (!ownedSt) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+    }
+
     const stmt = db.prepare(`
-      INSERT INTO expenses (st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_shared_split)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_shared_split)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
     `);
 
     for (const item of splits) {
       const itemStId = (item.st_id === null || item.is_non_st) ? null : parsedStId;
       stmt.run(
+        userId,
         itemStId,
         itemStId ? (item.daily_plan_id || null) : null,
         item.date,
@@ -904,12 +917,13 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
 // Bulk assign / link unassigned expenses to ST
 app.post('/api/expenses/assign-to-st', (req, res) => {
   try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
     const { st_id, expense_ids } = req.body;
     if (!st_id || !Array.isArray(expense_ids) || expense_ids.length === 0) {
       return res.status(400).json({ error: 'Data tidak lengkap (st_id dan expense_ids diperlukan).' });
     }
 
-    const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(st_id);
+    const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
     if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan' });
 
     // Dapatkan semua daily_plan yang ada pada ST ini
@@ -925,14 +939,14 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
     const updateExp = db.prepare(`
       UPDATE expenses 
       SET st_id = ?, daily_plan_id = ?
-      WHERE id = ?
+      WHERE id = ? AND user_id = ?
     `);
 
-    const getExp = db.prepare('SELECT * FROM expenses WHERE id = ?');
+    const getExp = db.prepare('SELECT * FROM expenses WHERE id = ? AND user_id = ?');
 
     let updatedCount = 0;
     for (const expId of expense_ids) {
-      const exp = getExp.get(expId);
+      const exp = getExp.get(expId, userId);
       if (!exp) continue;
 
       const planId = planMap.get(exp.date);
@@ -942,7 +956,7 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
         });
       }
 
-      updateExp.run(st_id, planId, expId);
+      updateExp.run(st_id, planId, expId, userId);
       updatedCount++;
     }
 
@@ -967,15 +981,18 @@ function deleteReceiptFile(receiptPath) {
 }
 
 app.delete('/api/expenses/:id', (req, res) => {
-  const existing = db.prepare('SELECT receipt_path FROM expenses WHERE id = ?').get(req.params.id);
-  db.prepare('DELETE FROM expenses WHERE id = ?').run(req.params.id);
-  if (existing?.receipt_path) {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const existing = db.prepare('SELECT receipt_path FROM expenses WHERE id = ? AND user_id = ?').get(req.params.id, userId);
+  if (!existing) return res.status(404).json({ error: 'Pengeluaran tidak ditemukan' });
+  db.prepare('DELETE FROM expenses WHERE id = ? AND user_id = ?').run(req.params.id, userId);
+  if (existing.receipt_path) {
     deleteReceiptFile(existing.receipt_path);
   }
   res.json({ success: true });
 });
 
 app.post('/api/expenses/bulk-delete', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { ids } = req.body;
   if (!Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ error: 'Daftar ID pengeluaran tidak valid' });
@@ -988,8 +1005,8 @@ app.post('/api/expenses/bulk-delete', (req, res) => {
   try {
     db.exec('BEGIN IMMEDIATE');
     const placeholders = cleanIds.map(() => '?').join(',');
-    const rows = db.prepare(`SELECT receipt_path FROM expenses WHERE id IN (${placeholders})`).all(...cleanIds);
-    const result = db.prepare(`DELETE FROM expenses WHERE id IN (${placeholders})`).run(...cleanIds);
+    const rows = db.prepare(`SELECT receipt_path FROM expenses WHERE user_id = ? AND id IN (${placeholders})`).all(userId, ...cleanIds);
+    const result = db.prepare(`DELETE FROM expenses WHERE user_id = ? AND id IN (${placeholders})`).run(userId, ...cleanIds);
     db.exec('COMMIT');
     rows.forEach(r => deleteReceiptFile(r.receipt_path));
     res.json({ success: true, deletedCount: result.changes });
@@ -1001,10 +1018,11 @@ app.post('/api/expenses/bulk-delete', (req, res) => {
 
 // Update single expense (Bisa ganti ST, WO, Tanggal, Kategori, Nominal, dll)
 app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { category, amount, keterangan, wo_number, date, st_id } = req.body;
   const expenseId = req.params.id;
 
-  const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(expenseId);
+  const existing = db.prepare('SELECT * FROM expenses WHERE id = ? AND user_id = ?').get(expenseId, userId);
   if (!existing) return res.status(404).json({ error: 'Pengeluaran tidak ditemukan' });
 
   const receipt_path = req.file
@@ -1025,6 +1043,8 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   let targetDailyPlanId = null;
 
   if (targetStId && newDate) {
+    const targetSt = db.prepare('SELECT id FROM surat_tugas WHERE id = ? AND user_id = ?').get(targetStId, userId);
+    if (!targetSt) return res.status(404).json({ error: 'Surat Tugas tujuan tidak ditemukan' });
     let matchedPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(targetStId, newDate);
     if (!matchedPlan) {
       // Buat daily_plan otomatis pada ST tujuan jika belum ada
@@ -1055,7 +1075,10 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
 
 // ==================== SUMMARY & WO ANALYSIS ====================
 app.get('/api/st/:id/analysis', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const stId = req.params.id;
+  const st = db.prepare('SELECT id FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
 
   // Breakdown by WO
   const woSummary = db.prepare(`
@@ -1083,8 +1106,9 @@ app.get('/api/st/:id/analysis', (req, res) => {
 
 // ==================== EKSPOR CSV / EXCEL ====================
 app.get('/api/st/:id/export-csv', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const stId = req.params.id;
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(stId);
+  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).send('ST not found');
 
   const expenses = db.prepare(`
@@ -1111,8 +1135,9 @@ app.get('/api/st/:id/export-csv', (req, res) => {
 
 // Cek kelengkapan data deklarasi (khusus ST dengan wo_required)
 app.get('/api/st/:id/check-completeness', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const stId = Number(req.params.id);
-  const st = db.prepare('SELECT id, wo_required FROM surat_tugas WHERE id = ?').get(stId);
+  const st = db.prepare('SELECT id, wo_required FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
   if (st.wo_required === 0 || st.wo_required === false) {
     return res.json({ missingWo: [], missingReceipt: [] });
@@ -1130,8 +1155,9 @@ app.get('/api/st/:id/check-completeness', (req, res) => {
 
 // Trigger deklarasi otomatis ke Bitrix24 (masuk antrean background)
 app.post('/api/st/:id/declare', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const stId = Number(req.params.id);
-  const st = db.prepare('SELECT id, status FROM surat_tugas WHERE id = ?').get(stId);
+  const st = db.prepare('SELECT id, status FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
 
   const stStatus = (st.status || '').toUpperCase();
@@ -1146,9 +1172,9 @@ app.post('/api/st/:id/declare', (req, res) => {
            w.job_description AS wo_job_description, w.unit_model AS wo_unit_model,
            w.serial_number AS wo_serial_number, w.customer AS wo_customer
     FROM expenses e
-    LEFT JOIN work_orders w ON e.wo_number = w.wo_number
+    LEFT JOIN work_orders w ON e.wo_number = w.wo_number AND w.user_id = ?
     WHERE e.st_id = ?
-  `).all(stId);
+  `).all(userId, stId);
   const missingKet = exps.filter(e => {
     const woDetail = [e.wo_job_description, e.wo_unit_model, e.wo_serial_number].filter(Boolean).join(' ');
     const woContext = [woDetail, e.wo_customer].filter(Boolean).join(' - ');
@@ -1160,7 +1186,6 @@ app.post('/api/st/:id/declare', (req, res) => {
     });
   }
 
-  const userId = req.authUserId || DEFAULT_USER_ID;
   const autoSubmit = Boolean(req.body?.autoSubmit);
   try {
     const jobInfo = enqueueDeclarationJob(stId, userId, autoSubmit);
@@ -1172,7 +1197,8 @@ app.post('/api/st/:id/declare', (req, res) => {
 
 // Cek status job deklarasi
 app.get('/api/jobs/:jobId', (req, res) => {
-  const job = getJobStatus(Number(req.params.jobId));
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const job = getJobStatus(Number(req.params.jobId), userId);
   if (!job) return res.status(404).json({ error: 'Job tidak ditemukan.' });
   res.json(job);
 });

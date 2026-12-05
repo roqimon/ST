@@ -66,17 +66,20 @@ export function initDatabase() {
 
     CREATE TABLE IF NOT EXISTS work_orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      wo_number TEXT UNIQUE NOT NULL,
+      user_id INTEGER DEFAULT 1,
+      wo_number TEXT NOT NULL,
       customer TEXT,
       unit_model TEXT,
       serial_number TEXT,
       job_description TEXT,
       status TEXT DEFAULT 'ACTIVE',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(user_id, wo_number)
     );
 
     CREATE TABLE IF NOT EXISTS expenses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER DEFAULT 1,
       st_id INTEGER,
       daily_plan_id INTEGER,
       date DATE NOT NULL,
@@ -143,6 +146,57 @@ export function initDatabase() {
   }
   if (!woColumns.includes('detail_checked_at')) {
     db.exec('ALTER TABLE work_orders ADD COLUMN detail_checked_at DATETIME;');
+  }
+  if (!woColumns.includes('bp_created_at')) {
+    db.exec("ALTER TABLE work_orders ADD COLUMN bp_created_at TEXT DEFAULT '';");
+  }
+
+  // Migrasi work_orders dari UNIQUE(wo_number) global menjadi UNIQUE(user_id, wo_number) agar multi-akun tidak saling menimpa WO
+  const woSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'work_orders'").get();
+  if (woSchema && woSchema.sql && /wo_number\s+TEXT\s+UNIQUE/i.test(woSchema.sql)) {
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE work_orders_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER DEFAULT 1,
+          wo_number TEXT NOT NULL,
+          customer TEXT,
+          unit_model TEXT,
+          serial_number TEXT,
+          job_description TEXT,
+          status TEXT DEFAULT 'ACTIVE',
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          bp_created_at TEXT DEFAULT '',
+          detail_checked_at DATETIME,
+          UNIQUE(user_id, wo_number)
+        );
+        INSERT INTO work_orders_new (id, user_id, wo_number, customer, unit_model, serial_number, job_description, status, created_at, bp_created_at, detail_checked_at)
+        SELECT id, COALESCE(user_id, 1), wo_number, customer, unit_model, serial_number, job_description, status, created_at, COALESCE(bp_created_at, ''), detail_checked_at
+        FROM work_orders;
+        DROP TABLE work_orders;
+        ALTER TABLE work_orders_new RENAME TO work_orders;
+      `);
+      db.exec('COMMIT;');
+      console.log('[Database] Migrated work_orders to UNIQUE(user_id, wo_number).');
+    } catch (migErr) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw migErr;
+    }
+  }
+
+  // Auto-migration columns for expenses table (isolasi multi-akun)
+  const expColumns = db.prepare('PRAGMA table_info(expenses)').all().map(c => c.name);
+  if (!expColumns.includes('user_id')) {
+    db.exec('ALTER TABLE expenses ADD COLUMN user_id INTEGER;');
+    db.exec(`
+      UPDATE expenses
+      SET user_id = COALESCE(
+        (SELECT st.user_id FROM surat_tugas st WHERE st.id = expenses.st_id),
+        1
+      )
+      WHERE user_id IS NULL;
+    `);
   }
 
   // Auto-migration columns for deklarasi_jobs table

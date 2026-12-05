@@ -75,7 +75,10 @@ export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
   };
 }
 
-export function getJobStatus(jobId) {
+export function getJobStatus(jobId, userId = null) {
+  if (userId !== null && userId !== undefined) {
+    return db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ? AND user_id = ?').get(jobId, userId);
+  }
   return db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ?').get(jobId);
 }
 
@@ -108,10 +111,10 @@ async function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
           SELECT e.*, wo.job_description AS wo_job_description, wo.unit_model AS wo_unit_model,
                  wo.serial_number AS wo_serial_number, wo.customer AS wo_customer
           FROM expenses e
-          LEFT JOIN work_orders wo ON wo.wo_number = e.wo_number
+          LEFT JOIN work_orders wo ON wo.wo_number = e.wo_number AND wo.user_id = ?
           WHERE e.st_id = ?
           ORDER BY e.date ASC, e.id ASC
-        `).all(job.st_id);
+        `).all(job.user_id, job.st_id);
 
         const autoSubmit = Boolean(job.auto_submit);
 

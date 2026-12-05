@@ -38,10 +38,15 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
   window.getStUser = () => {
     try { return JSON.parse(localStorage.getItem('st_user') || 'null'); } catch { return null; }
   };
-  window.logoutStUser = () => {
+  function clearAccountCache() {
     localStorage.removeItem('st_user');
     localStorage.removeItem('st_token');
     localStorage.removeItem('st_last_sync');
+    localStorage.removeItem('st_selected_id');
+    localStorage.removeItem('st_active_page');
+  }
+  window.logoutStUser = () => {
+    clearAccountCache();
     location.reload();
   };
   window.fetch = async (input, init = {}) => {
@@ -57,8 +62,7 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
     const res = await origFetch(input, init);
     if (url.startsWith('/api/') && url !== '/api/auth/login' && res.status === 401) {
       const hadSession = Boolean(localStorage.getItem('st_user') || localStorage.getItem('st_token'));
-      localStorage.removeItem('st_user');
-      localStorage.removeItem('st_token');
+      clearAccountCache();
       if (hadSession) {
         location.reload();
       }
@@ -133,6 +137,7 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
             btn.textContent = 'Masuk';
             return;
           }
+          clearAccountCache();
           localStorage.setItem('st_user', JSON.stringify(data.user));
           if (data.token) localStorage.setItem('st_token', data.token);
           location.reload();
