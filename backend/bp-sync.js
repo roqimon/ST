@@ -16,9 +16,9 @@ const LOGIN_ACTION_URL = `${BASE_URL}/workorder/lists.php?login=yes`;
 function cleanCustomerName(raw) {
   if (!raw) return '';
   let val = String(raw).replace(/&amp;/g, '&').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!val || val === '-' || val === '—') return '';
+  if (!val || val === '-' || val === '—' || /^\d+$/.test(val)) return '';
   val = val.replace(/^\d+\s*-\s*/, '').trim();
-  if (!val || val === '-' || val === '—') return '';
+  if (!val || val === '-' || val === '—' || /^\d+$/.test(val)) return '';
   return val;
 }
 
@@ -490,7 +490,45 @@ export function extractBitrixUserId(html) {
   return m ? m[1] : null;
 }
 
-async function createSessionPool(username, password, primaryCookie, size = 5) {
+const SESSION_POOL_TTL_MS = 20 * 60 * 1000;
+const sessionPoolCache = new Map();
+
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+function extractMaxDashboardPage(html) {
+  if (!html) return 1;
+  let maxPage = 1;
+  for (const m of html.matchAll(/PAGEN_1=(\d+)/g)) {
+    const p = Number(m[1]);
+    if (p > maxPage && p <= 200) maxPage = p;
+  }
+  return maxPage;
+}
+
+async function fetchPageHtml(url, cookie, referer = LIST_WO_URL, timeoutMs = 25000) {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      'User-Agent': BROWSER_UA,
+      'Cookie': cookie,
+      'Referer': referer
+    }
+  });
+  return res.text();
+}
+
+async function createSessionPool(username, password, primaryCookie, size = 8) {
+  const cacheKey = username ? username.trim().toLowerCase() : '';
+  if (cacheKey) {
+    const cached = sessionPoolCache.get(cacheKey);
+    if (cached && (Date.now() - cached.createdAt) < SESSION_POOL_TTL_MS && cached.pool.length >= size) {
+      if (primaryCookie && !cached.pool.includes(primaryCookie)) {
+        return [primaryCookie, ...cached.pool.slice(0, size - 1)];
+      }
+      return cached.pool.slice(0, size);
+    }
+  }
+
   const pool = primaryCookie ? [primaryCookie] : [];
   if (!username || !password || size <= pool.length) return pool;
   const needed = size - pool.length;
@@ -500,21 +538,56 @@ async function createSessionPool(username, password, primaryCookie, size = 5) {
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value) pool.push(r.value);
   }
+  if (cacheKey && pool.length > 0) {
+    sessionPoolCache.set(cacheKey, { pool, createdAt: Date.now() });
+  }
   return pool;
 }
 
 export async function syncBitrixData(username, password, existingCookies = null, options = {}) {
   let cookies = existingCookies;
   let newCookiesGenerated = false;
+  const cacheKey = username ? username.trim().toLowerCase() : '';
 
   const tryFetchData = async (activeCookie) => {
-    const poolSize = options.sessionPoolSize ?? 5;
-    const sessionPool = await createSessionPool(username, password, activeCookie, poolSize);
+    const poolSize = options.sessionPoolSize ?? 8;
+    const knownCompleteWoSet = options.knownCompleteWoSet instanceof Set ? options.knownCompleteWoSet : null;
+    const knownStMap = options.knownStMap instanceof Map ? options.knownStMap : null;
 
-    // 1. Ambil halaman dashboardwo.php menggunakan Multi-Session Pool agar bebas PHP session lock
+    const cachedEntry = cacheKey ? sessionPoolCache.get(cacheKey) : null;
+    const hasWarmPool = Boolean(cachedEntry && (Date.now() - cachedEntry.createdAt) < SESSION_POOL_TTL_MS && cachedEntry.pool.length >= poolSize);
+
+    // 1. Jalankan page 1 dashboardwo + pembuatan sessionPool (+ lists.php & list_deklarasidinas.php jika pool hangat) secara paralel
+    const sessionPoolPromise = createSessionPool(username, password, activeCookie, poolSize);
+    let page1Promise;
+    let listWoPromise;
+    let listStPromise;
+
+    if (hasWarmPool) {
+      const warmPool = await sessionPoolPromise;
+      page1Promise = fetchPageHtml(DASHBOARD_WO_URL, warmPool[0], LIST_WO_URL, 25000).catch(() => '');
+      listWoPromise = fetchPageHtml(LIST_WO_URL, warmPool[1 % warmPool.length], LIST_WO_URL, 15000).catch(() => '');
+      listStPromise = options.skipSt
+        ? Promise.resolve('')
+        : fetchPageHtml(LIST_ST_URL, warmPool[2 % warmPool.length], LIST_WO_URL, 20000).catch(() => '');
+    } else {
+      page1Promise = fetchPageHtml(DASHBOARD_WO_URL, activeCookie, LIST_WO_URL, 25000).catch(() => '');
+      listWoPromise = Promise.resolve('');
+      listStPromise = Promise.resolve('');
+    }
+
+    const [sessionPool, page1Html, initialListWoHtml, initialListStHtml] = await Promise.all([
+      sessionPoolPromise,
+      page1Promise,
+      listWoPromise,
+      listStPromise
+    ]);
+
+    const maxPages = options.maxWoPages ?? (options.skipDetails ? 5 : 50);
+    const maxPageFound = Math.min(maxPages, extractMaxDashboardPage(page1Html));
+
     const woMap = new Map();
     let bitrixUserId = null;
-    const maxPages = options.maxWoPages ?? (options.skipDetails ? 5 : 50);
     const woDateMap = new Map();
     const extractWoDates = (html) => {
       const rowRegex = /<tr[^>]*class="[^"]*main-grid-row[^"]*"[^>]*>([\s\S]*?)<\/tr>/g;
@@ -530,41 +603,64 @@ export async function syncBitrixData(username, password, existingCookies = null,
       }
     };
 
-    const dashBatch = Math.max(1, sessionPool.length);
-    for (let startPage = 1; startPage <= maxPages; startPage += dashBatch) {
-      const batchPages = [];
-      for (let p = startPage; p < startPage + dashBatch && p <= maxPages; p++) {
-        batchPages.push(p);
-      }
-      const htmlList = await Promise.all(batchPages.map((p, idx) => {
-        const url = p === 1 ? DASHBOARD_WO_URL : `${DASHBOARD_WO_URL}?PAGEN_1=${p}`;
-        const cookie = sessionPool[idx % sessionPool.length];
-        return fetch(url, {
-          signal: AbortSignal.timeout(25000),
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Cookie': cookie,
-            'Referer': LIST_WO_URL
-          }
-        }).then(r => r.text()).catch(() => '');
-      }));
-
-      let totalAddedInBatch = 0;
-      let lastPageCount = 0;
-      for (const html of htmlList) {
-        if (!html) continue;
-        if (!bitrixUserId) bitrixUserId = extractBitrixUserId(html);
-        extractWoDates(html);
-        const pageWos = parseWorkOrderHtml(html);
-        lastPageCount = pageWos.length;
-        for (const w of pageWos) {
-          if (!woMap.has(w.wo_number)) {
-            woMap.set(w.wo_number, w);
-            totalAddedInBatch++;
-          }
+    const ingestWoHtml = (html, preferOverwrite = true) => {
+      if (!html) return 0;
+      if (!bitrixUserId) bitrixUserId = extractBitrixUserId(html);
+      extractWoDates(html);
+      const pageWos = parseWorkOrderHtml(html);
+      for (const w of pageWos) {
+        if (!woMap.has(w.wo_number)) {
+          woMap.set(w.wo_number, w);
+        } else if (preferOverwrite) {
+          const prev = woMap.get(w.wo_number);
+          woMap.set(w.wo_number, {
+            ...prev,
+            ...w,
+            customer: w.customer || prev.customer,
+            unit_model: w.unit_model || prev.unit_model,
+          });
         }
       }
-      if (totalAddedInBatch === 0 || lastPageCount < 100) break;
+      return pageWos.length;
+    };
+
+    // Validasi page 1 dulu (akan melempar AUTH_EXPIRED jika cookie mati)
+    ingestWoHtml(page1Html);
+
+    // Tarik seluruh halaman dashboardwo (2..maxPageFound) secara paralel penuh agar 0 WO terlewat
+    const targetPages = [];
+    for (let p = 2; p <= maxPageFound; p++) targetPages.push(p);
+
+    const coldListWoPromise = hasWarmPool
+      ? Promise.resolve(initialListWoHtml)
+      : fetchPageHtml(LIST_WO_URL, sessionPool[0], LIST_WO_URL, 15000).catch(() => '');
+    const coldListStPromise = (hasWarmPool || options.skipSt)
+      ? Promise.resolve(initialListStHtml)
+      : fetchPageHtml(LIST_ST_URL, sessionPool[1 % sessionPool.length], LIST_WO_URL, 20000).catch(() => '');
+
+    const dashBatch = Math.max(1, sessionPool.length);
+    const fetchedDashHtmls = [];
+    for (let i = 0; i < targetPages.length; i += dashBatch) {
+      const batch = targetPages.slice(i, i + dashBatch);
+      const batchHtmls = await Promise.all(batch.map((p, idx) => {
+        const cookie = sessionPool[idx % sessionPool.length];
+        return fetchPageHtml(`${DASHBOARD_WO_URL}?PAGEN_1=${p}`, cookie, LIST_WO_URL, 25000).catch(() => '');
+      }));
+      fetchedDashHtmls.push(...batchHtmls);
+    }
+
+    const [listWoHtml, stHtml] = await Promise.all([coldListWoPromise, coldListStPromise]);
+
+    for (const html of fetchedDashHtmls) {
+      ingestWoHtml(html, true);
+    }
+    // Gabungkan lists.php (punya WO super baru) tanpa menimpa customer/unit_model dari dashboardwo
+    if (listWoHtml) {
+      try {
+        ingestWoHtml(listWoHtml, false);
+      } catch {
+        // Abaikan jika lists.php tidak valid
+      }
     }
 
     // Pre-sort berdasarkan Task ID terbaru (urutan pembuatan task di Bitrix) agar top N tidak meleset
@@ -581,35 +677,34 @@ export async function syncBitrixData(username, password, existingCookies = null,
       .filter(w => w.status === 'ACTIVE' || recentSet.has(w.wo_number))
       .map(w => ({ ...w, bp_created_at: woDateMap.get(w.wo_number) || '' }));
 
-    // 1b. Ambil detail WO (Material -> unit_model, Serial Number, Customer Name, Task created) via worker per session
+    // 1b. Ambil detail WO hanya untuk WO baru/belum lengkap di DB (skip yang sudah lengkap)
     if (!options.skipDetails) {
       const maxDetails = options.maxDetailFetch ?? recentLimit;
-      const wosToFetch = workOrders.slice(0, maxDetails);
-      await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
-        for (let i = workerIdx; i < wosToFetch.length; i += sessionPool.length) {
-          const wo = wosToFetch[i];
-          if (!wo.detail_path) continue;
-          try {
-            const detailUrl = wo.detail_path.startsWith('http') ? wo.detail_path : `${BASE_URL}${wo.detail_path}`;
-            const detailRes = await fetch(detailUrl, {
-              signal: AbortSignal.timeout(15000),
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Cookie': cookie,
-                'Referer': LIST_WO_URL
-              }
-            });
-            const detailHtml = await detailRes.text();
-            const detail = parseWorkOrderDetailHtml(detailHtml);
-            if (detail.unit_model) wo.unit_model = detail.unit_model;
-            if (detail.serial_number) wo.serial_number = detail.serial_number;
-            if (detail.customer) wo.customer = detail.customer;
-            if (detail.task_created_at) wo.bp_created_at = detail.task_created_at;
-          } catch {
-            // Abaikan error per-item agar sinkronisasi WO lain tetap berjalan
+      const candidates = workOrders.slice(0, maxDetails);
+      const wosToFetch = knownCompleteWoSet
+        ? candidates.filter(wo => !knownCompleteWoSet.has(wo.wo_number))
+        : candidates;
+
+      if (wosToFetch.length > 0) {
+        await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
+          for (let i = workerIdx; i < wosToFetch.length; i += sessionPool.length) {
+            const wo = wosToFetch[i];
+            if (!wo.detail_path) continue;
+            try {
+              const detailUrl = wo.detail_path.startsWith('http') ? wo.detail_path : `${BASE_URL}${wo.detail_path}`;
+              const detailHtml = await fetchPageHtml(detailUrl, cookie, LIST_WO_URL, 15000);
+              const detail = parseWorkOrderDetailHtml(detailHtml);
+              if (detail.unit_model) wo.unit_model = detail.unit_model;
+              if (detail.serial_number) wo.serial_number = detail.serial_number;
+              if (detail.customer) wo.customer = detail.customer;
+              if (detail.task_created_at) wo.bp_created_at = detail.task_created_at;
+              wo.detail_fetched = true;
+            } catch {
+              // Abaikan error per-item agar sinkronisasi WO lain tetap berjalan
+            }
           }
-        }
-      }));
+        }));
+      }
     }
 
     // Re-sort final berdasarkan tanggal Task Create terbaru (DESC), fallback ke Task ID
@@ -621,54 +716,50 @@ export async function syncBitrixData(username, password, existingCookies = null,
     });
 
     if (options.skipSt) {
-      return { workOrders, stList: [], employeeProfile: null };
+      return { workOrders, stList: [], employeeProfile: null, sessionPool };
     }
 
-    // 2. Ambil ST ESS (Deklarasi Dinas) menggunakan activeCookie utama
-    const fetchHeaders = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      'Cookie': activeCookie,
-      'Referer': LIST_WO_URL
-    };
-    const listStRes = await fetch(LIST_ST_URL, { signal: AbortSignal.timeout(20000), headers: fetchHeaders });
-    const stHtml = await listStRes.text();
+    // 2. Parse ST ESS (Deklarasi Dinas) yang sudah ditarik paralel di atas
     const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
-    const pengajuanProfile = null;
     console.log(`[BP Sync] deklarasi=${deklarasiList.length}`);
 
-    // Fokus hanya pada list_deklarasidinas.php (sumber paling valid)
     const stList = deklarasiList.filter(st => Boolean(st.st_number));
-    const finalEmployeeProfile = employeeProfile || pengajuanProfile;
+    const finalEmployeeProfile = employeeProfile || null;
 
-    // 2b. Tarik rincian pengeluaran untuk ST via worker per session agar bebas PHP session lock
+    // 2b. Tarik rincian pengeluaran hanya untuk ST aktif/berubah/baru (skip ST DECLARED/CLOSED yang sudah tersimpan)
     if (!options.skipDetails) {
-      const declaredWithPath = stList.filter(s => s.detail_path);
-      await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
-        for (let i = workerIdx; i < declaredWithPath.length; i += sessionPool.length) {
-          const st = declaredWithPath[i];
-          try {
-            const detailUrl = st.detail_path.startsWith('http') ? st.detail_path : `${BASE_URL}${st.detail_path}`;
-            const dRes = await fetch(detailUrl, {
-              signal: AbortSignal.timeout(12000),
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Cookie': cookie,
-                'Referer': LIST_ST_URL
-              }
-            });
-            const dHtml = await dRes.text();
-            const detail = parseSuratTugasDetailHtml(dHtml);
-            st.expenses = detail.expenses;
-            st.wo_required = detail.woRequired ? 1 : 0;
-            if (detail.totalAdvance > 0) st.advance_money = detail.totalAdvance;
-          } catch {
-            // Abaikan error per-ST agar sync tetap lancar
-          }
+      const declaredWithPath = stList.filter((s) => {
+        if (!s.detail_path) return false;
+        if (!knownStMap) return true;
+        const known = knownStMap.get(s.st_number);
+        if (!known) return true;
+        const isImmutable = s.status === 'DECLARED' || s.status === 'CLOSED';
+        if (isImmutable && known.status === s.status && known.woRequired !== null) {
+          return false;
         }
-      }));
+        return true;
+      });
+
+      if (declaredWithPath.length > 0) {
+        await Promise.all(sessionPool.map(async (cookie, workerIdx) => {
+          for (let i = workerIdx; i < declaredWithPath.length; i += sessionPool.length) {
+            const st = declaredWithPath[i];
+            try {
+              const detailUrl = st.detail_path.startsWith('http') ? st.detail_path : `${BASE_URL}${st.detail_path}`;
+              const dHtml = await fetchPageHtml(detailUrl, cookie, LIST_ST_URL, 12000);
+              const detail = parseSuratTugasDetailHtml(dHtml);
+              st.expenses = detail.expenses;
+              st.wo_required = detail.woRequired ? 1 : 0;
+              if (detail.totalAdvance > 0) st.advance_money = detail.totalAdvance;
+            } catch {
+              // Abaikan error per-ST agar sync tetap lancar
+            }
+          }
+        }));
+      }
     }
 
-    return { workOrders, stList, employeeProfile: finalEmployeeProfile };
+    return { workOrders, stList, employeeProfile: finalEmployeeProfile, sessionPool };
   };
 
   // Coba gunakan cookie lama jika ada
@@ -683,6 +774,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
       };
     } catch (err) {
       if (err.message !== 'AUTH_EXPIRED') throw err;
+      if (cacheKey) sessionPoolCache.delete(cacheKey);
       // Jika expired, lanjutkan ke re-login otomatis di bawah
     }
   }
@@ -701,6 +793,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
     };
   } catch (err) {
     if (err.message === 'AUTH_EXPIRED') {
+      if (cacheKey) sessionPoolCache.delete(cacheKey);
       throw new Error('Kredensial akun apps.binapertiwi salah atau akses ditolak.');
     }
     throw err;

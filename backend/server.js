@@ -469,7 +469,7 @@ app.post('/api/user/bp-account', (req, res) => {
 // SYNC DATA (WO & SURAT TUGAS & PROFIL) FROM apps.binapertiwi.co.id
 const syncInFlight = new Map();
 
-async function executeUserSync(userId, overrideLogin, overridePassword) {
+async function executeUserSync(userId, overrideLogin, overridePassword, syncOptions = {}) {
   if (syncInFlight.has(userId)) {
     return syncInFlight.get(userId);
   }
@@ -493,8 +493,44 @@ async function executeUserSync(userId, overrideLogin, overridePassword) {
       throw err;
     }
 
-    // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies
-    const result = await syncBitrixData(bp_login, bp_password, user?.bp_cookies || null);
+    // Siapkan metadata DB agar sync hanya menarik WO/ST yang baru atau belum lengkap
+    const existingWoCountRow = db.prepare('SELECT COUNT(*) AS cnt FROM work_orders WHERE user_id = ?').get(userId);
+    const existingWoCount = Number(existingWoCountRow?.cnt || 0);
+    const completeWoRows = db.prepare(`
+      SELECT wo_number FROM work_orders
+      WHERE user_id = ?
+        AND (
+          (unit_model IS NOT NULL AND unit_model != ''
+           AND serial_number IS NOT NULL AND serial_number != ''
+           AND customer IS NOT NULL AND customer != '' AND customer NOT GLOB '[0-9]*'
+           AND customer NOT IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer')
+           AND bp_created_at IS NOT NULL AND bp_created_at != '')
+          OR (detail_checked_at IS NOT NULL AND detail_checked_at >= datetime('now', '-7 days') AND customer NOT GLOB '[0-9]*')
+        )
+    `).all(userId);
+    const knownCompleteWoSet = new Set(completeWoRows.map(r => r.wo_number));
+
+    const existingStRows = db.prepare(`
+      SELECT st_number, status, wo_required,
+             (SELECT COUNT(*) FROM expenses e WHERE e.st_id = surat_tugas.id) AS exp_cnt
+      FROM surat_tugas
+      WHERE user_id = ?
+    `).all(userId);
+    const knownStMap = new Map(
+      existingStRows.map(r => [r.st_number, {
+        status: r.status,
+        woRequired: r.wo_required,
+        hasExpenses: Number(r.exp_cnt || 0) > 0
+      }])
+    );
+
+    // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies + Incremental Fetch
+    const result = await syncBitrixData(bp_login, bp_password, user?.bp_cookies || null, {
+      existingWoCount,
+      knownCompleteWoSet,
+      knownStMap,
+      forceFull: Boolean(syncOptions.forceFull),
+    });
 
     // Simpan session cookie terbaru jika ada pembaruan sesi login
     if (result.cookies && result.cookies !== user?.bp_cookies) {
@@ -519,63 +555,25 @@ async function executeUserSync(userId, overrideLogin, overridePassword) {
       );
     }
 
-    // 2. Upsert data WO ke SQLite
+    // 2. Upsert data WO + ST ke SQLite dalam 1 transaksi agar tidak ratusan fsync terpisah
     const upsertWoStmt = db.prepare(`
-      INSERT INTO work_orders (user_id, wo_number, customer, unit_model, serial_number, job_description, status, bp_created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO work_orders (user_id, wo_number, customer, unit_model, serial_number, job_description, status, bp_created_at, detail_checked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(wo_number) DO UPDATE SET
         user_id = excluded.user_id,
         customer = CASE
-          WHEN excluded.customer != '' AND excluded.customer != '-' THEN excluded.customer
-          WHEN work_orders.customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer') THEN ''
+          WHEN excluded.customer != '' AND excluded.customer != '-' AND excluded.customer NOT GLOB '[0-9]*' THEN excluded.customer
+          WHEN work_orders.customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer') OR work_orders.customer GLOB '[0-9]*' THEN ''
           ELSE work_orders.customer
         END,
         unit_model = CASE WHEN excluded.unit_model != '' THEN excluded.unit_model ELSE work_orders.unit_model END,
         serial_number = CASE WHEN excluded.serial_number != '' THEN excluded.serial_number ELSE work_orders.serial_number END,
         job_description = excluded.job_description,
         status = excluded.status,
-        bp_created_at = CASE WHEN excluded.bp_created_at != '' THEN excluded.bp_created_at ELSE work_orders.bp_created_at END
+        bp_created_at = CASE WHEN excluded.bp_created_at != '' THEN excluded.bp_created_at ELSE work_orders.bp_created_at END,
+        detail_checked_at = COALESCE(excluded.detail_checked_at, work_orders.detail_checked_at)
     `);
 
-    let woCount = 0;
-    for (const wo of result.workOrders) {
-      upsertWoStmt.run(userId, wo.wo_number, wo.customer, wo.unit_model, wo.serial_number || '', wo.job_description, wo.status, wo.bp_created_at || '');
-      woCount++;
-    }
-
-    // 2b. Lengkapi WO lama milik user yang unit_model atau customer-nya masih kosong/placeholder via FIND=<wo_number> (dibatasi agar sync tetap cepat)
-    const missingWos = db.prepare(`
-      SELECT wo_number FROM work_orders
-      WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime'
-        AND (unit_model IS NULL OR LENGTH(unit_model) = 0 OR customer IS NULL OR customer = '' OR customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer'))
-      ORDER BY id DESC LIMIT 20
-    `).all(userId);
-    if (missingWos.length > 0 && result.cookies) {
-      const { parseWorkOrderHtml, parseWorkOrderDetailHtml } = await import('./bp-sync.js');
-      for (const m of missingWos) {
-        try {
-          const fRes = await fetch(`https://apps.binapertiwi.co.id/workorder/lists.php?apply_filter=Y&FIND=${encodeURIComponent(m.wo_number)}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': result.cookies },
-            signal: AbortSignal.timeout(12000)
-          });
-          const found = parseWorkOrderHtml(await fRes.text()).find(w => w.wo_number === m.wo_number);
-          if (found?.detail_path) {
-            const dRes = await fetch(`https://apps.binapertiwi.co.id${found.detail_path}`, {
-              headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': result.cookies },
-              signal: AbortSignal.timeout(12000)
-            });
-            const d = parseWorkOrderDetailHtml(await dRes.text());
-            if (d.unit_model || d.serial_number || d.customer) {
-              db.prepare(`UPDATE work_orders SET unit_model = COALESCE(NULLIF(?, ''), unit_model), serial_number = COALESCE(NULLIF(?, ''), serial_number), customer = CASE WHEN LENGTH(?) > 0 AND ? != '-' THEN ? ELSE customer END WHERE wo_number = ?`)
-                .run(d.unit_model, d.serial_number, d.customer, d.customer, d.customer, m.wo_number);
-            }
-          }
-        } catch { /* abaikan error per item */ }
-      }
-    }
-
-    // 3. Upsert data Surat Tugas dari ESS ke SQLite
-    let stCount = 0;
     const checkStStmt = db.prepare('SELECT id FROM surat_tugas WHERE st_number = ? AND user_id = ?');
     const insertStStmt = db.prepare(`
       INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, status, ess_form_id, wo_required)
@@ -583,7 +581,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword) {
     `);
     const updateStStmt = db.prepare(`
       UPDATE surat_tugas 
-      SET title = ?, start_date = ?, end_date = ?, status = ?, ess_form_id = ?, wo_required = ?
+      SET title = ?, start_date = ?, end_date = ?, status = ?, ess_form_id = COALESCE(?, ess_form_id), wo_required = COALESCE(?, wo_required)
       WHERE id = ?
     `);
     const insertDailyStmt = db.prepare(`
@@ -591,97 +589,177 @@ async function executeUserSync(userId, overrideLogin, overridePassword) {
       VALUES (?, ?, ?)
     `);
 
-    // Hapus data lama yang salah ter-sync sebagai nomor deklarasi (BP/HC/DKL/...)
-    // serta ST milik user ini yang sudah tidak ada di daftar terbaru hasil Sync BP
-    const syncedStNumbers = new Set(result.stList.map(s => s.st_number).filter(Boolean));
-    const existingUserSts = db.prepare("SELECT id, st_number FROM surat_tugas WHERE user_id = ?").all(userId);
-    for (const row of existingUserSts) {
-      const isStaleDkl = row.st_number && row.st_number.startsWith('BP/HC/DKL/');
-      const isRemovedFromBp = syncedStNumbers.size > 0 && !syncedStNumbers.has(row.st_number);
-      if (isStaleDkl || isRemovedFromBp) {
-        db.prepare("DELETE FROM expenses WHERE st_id = ?").run(row.id);
-        db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
-        db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
-        db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
-      }
-    }
+    let woCount = 0;
+    let stCount = 0;
+    const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
-    for (const st of result.stList) {
-      if (!st.st_number || !st.start_date || !st.end_date) continue;
-      const existing = checkStStmt.get(st.st_number, userId);
-      let stId;
-      const woReqVal = st.wo_required !== undefined ? st.wo_required : 1;
-      if (existing) {
-        stId = existing.id;
-        updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.ess_form_id || null, woReqVal, stId);
-        if (st.advance_money > 0) {
-          db.prepare("UPDATE surat_tugas SET advance_money = ? WHERE id = ?").run(st.advance_money, stId);
-        }
-      } else {
-        const resSt = insertStStmt.run(
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      for (const wo of result.workOrders) {
+        upsertWoStmt.run(
           userId,
-          st.st_number,
-          st.title,
-          st.advance_money || 0,
-          st.start_date,
-          st.end_date,
-          st.status || 'ACTIVE',
-          st.ess_form_id || null,
-          woReqVal
+          wo.wo_number,
+          wo.customer,
+          wo.unit_model,
+          wo.serial_number || '',
+          wo.job_description,
+          wo.status,
+          wo.bp_created_at || '',
+          wo.detail_fetched ? nowIso : null
         );
-        stId = resSt.lastInsertRowid;
+        woCount++;
       }
 
-      // Generate hari-hari rencana dinas untuk ST jika belum ada
-      try {
-        const curr = new Date(st.start_date);
-        const end = new Date(st.end_date);
-        while (curr <= end) {
-          const dStr = curr.toISOString().split('T')[0];
-          insertDailyStmt.run(stId, dStr, 0);
-          curr.setDate(curr.getDate() + 1);
+      // 3. Upsert data Surat Tugas dari ESS ke SQLite
+      const syncedStNumbers = new Set(result.stList.map(s => s.st_number).filter(Boolean));
+      const existingUserSts = db.prepare("SELECT id, st_number FROM surat_tugas WHERE user_id = ?").all(userId);
+      for (const row of existingUserSts) {
+        const isStaleDkl = row.st_number && row.st_number.startsWith('BP/HC/DKL/');
+        const isRemovedFromBp = syncedStNumbers.size > 0 && !syncedStNumbers.has(row.st_number);
+        if (isStaleDkl || isRemovedFromBp) {
+          db.prepare("DELETE FROM expenses WHERE st_id = ?").run(row.id);
+          db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
+          db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
+          db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
         }
-      } catch (e) {}
+      }
 
-      // Auto-link pengeluaran non-ST yang masuk dalam rentang tanggal ST ini
-      autoLinkUnassignedExpensesToSt(stId);
-
-      // Simpan atau perbarui rincian pengeluaran hasil sync dari portal BP
-      if (Array.isArray(st.expenses) && st.expenses.length > 0) {
-        const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
-        if (!expCountRow || expCountRow.cnt === 0) {
-          const insExp = db.prepare("INSERT INTO expenses (st_id, date, category, keterangan, amount, wo_number, receipt_path) VALUES (?, ?, ?, ?, ?, ?, ?)");
-          for (const ex of st.expenses) {
-            insExp.run(stId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null, ex.receipt_url || null);
+      for (const st of result.stList) {
+        if (!st.st_number || !st.start_date || !st.end_date) continue;
+        const existing = checkStStmt.get(st.st_number, userId);
+        let stId;
+        const woReqVal = st.wo_required !== undefined ? st.wo_required : null;
+        if (existing) {
+          stId = existing.id;
+          updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.ess_form_id || null, woReqVal, stId);
+          if (st.advance_money > 0) {
+            db.prepare("UPDATE surat_tugas SET advance_money = ? WHERE id = ?").run(st.advance_money, stId);
           }
         } else {
-          // Backfill wo_number & receipt_path yang masih kosong di expenses & daily_plans jika di PPNet sudah ada
-          const updExpWo = db.prepare(`
-            UPDATE expenses SET wo_number = ?
-            WHERE st_id = ? AND date = ? AND amount = ? AND (wo_number IS NULL OR wo_number = '')
-          `);
-          const updExpReceipt = db.prepare(`
-            UPDATE expenses SET receipt_path = ?
-            WHERE st_id = ? AND date = ? AND amount = ? AND (receipt_path IS NULL OR receipt_path = '')
-          `);
-          const updPlanWo = db.prepare(`
-            UPDATE daily_plans SET wo_number = ?
-            WHERE st_id = ? AND date = ? AND (wo_number IS NULL OR wo_number = '')
-          `);
-          for (const ex of st.expenses) {
-            const exDate = ex.date || st.start_date;
-            if (ex.wo_number) {
-              updExpWo.run(ex.wo_number, stId, exDate, ex.amount);
-              updPlanWo.run(ex.wo_number, stId, exDate);
+          const resSt = insertStStmt.run(
+            userId,
+            st.st_number,
+            st.title,
+            st.advance_money || 0,
+            st.start_date,
+            st.end_date,
+            st.status || 'ACTIVE',
+            st.ess_form_id || null,
+            woReqVal !== null ? woReqVal : 1
+          );
+          stId = resSt.lastInsertRowid;
+        }
+
+        // Generate hari-hari rencana dinas untuk ST jika belum ada
+        try {
+          const curr = new Date(st.start_date);
+          const end = new Date(st.end_date);
+          while (curr <= end) {
+            const dStr = curr.toISOString().split('T')[0];
+            insertDailyStmt.run(stId, dStr, 0);
+            curr.setDate(curr.getDate() + 1);
+          }
+        } catch (e) {}
+
+        // Auto-link pengeluaran non-ST yang masuk dalam rentang tanggal ST ini
+        autoLinkUnassignedExpensesToSt(stId);
+
+        // Simpan atau perbarui rincian pengeluaran hasil sync dari portal BP
+        if (Array.isArray(st.expenses) && st.expenses.length > 0) {
+          const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
+          if (!expCountRow || expCountRow.cnt === 0) {
+            const insExp = db.prepare("INSERT INTO expenses (st_id, date, category, keterangan, amount, wo_number, receipt_path) VALUES (?, ?, ?, ?, ?, ?, ?)");
+            for (const ex of st.expenses) {
+              insExp.run(stId, ex.date || st.start_date, ex.category || 'Lainnya', ex.description, ex.amount, ex.wo_number || null, ex.receipt_url || null);
             }
-            if (ex.receipt_url) {
-              updExpReceipt.run(ex.receipt_url, stId, exDate, ex.amount);
+          } else {
+            const updExpWo = db.prepare(`
+              UPDATE expenses SET wo_number = ?
+              WHERE st_id = ? AND date = ? AND amount = ? AND (wo_number IS NULL OR wo_number = '')
+            `);
+            const updExpReceipt = db.prepare(`
+              UPDATE expenses SET receipt_path = ?
+              WHERE st_id = ? AND date = ? AND amount = ? AND (receipt_path IS NULL OR receipt_path = '')
+            `);
+            const updPlanWo = db.prepare(`
+              UPDATE daily_plans SET wo_number = ?
+              WHERE st_id = ? AND date = ? AND (wo_number IS NULL OR wo_number = '')
+            `);
+            for (const ex of st.expenses) {
+              const exDate = ex.date || st.start_date;
+              if (ex.wo_number) {
+                updExpWo.run(ex.wo_number, stId, exDate, ex.amount);
+                updPlanWo.run(ex.wo_number, stId, exDate);
+              }
+              if (ex.receipt_url) {
+                updExpReceipt.run(ex.receipt_url, stId, exDate, ex.amount);
+              }
             }
           }
         }
+
+        stCount++;
       }
 
-      stCount++;
+      db.exec('COMMIT;');
+    } catch (txErr) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw txErr;
+    }
+
+    // 2b. Backfill paralel maks 5 WO lama secara non-blocking di background agar respons sync langsung cepat
+    const missingWos = db.prepare(`
+      SELECT wo_number FROM work_orders
+      WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime'
+        AND (detail_checked_at IS NULL OR detail_checked_at < datetime('now', '-7 days'))
+        AND (unit_model IS NULL OR LENGTH(unit_model) = 0 OR customer IS NULL OR customer = '' OR customer GLOB '[0-9]*' OR customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer'))
+      ORDER BY id DESC LIMIT 5
+    `).all(userId);
+    const pool = (Array.isArray(result.sessionPool) && result.sessionPool.length > 0)
+      ? result.sessionPool
+      : (result.cookies ? [result.cookies] : []);
+    if (missingWos.length > 0 && pool.length > 0) {
+      setImmediate(async () => {
+        try {
+          const { parseWorkOrderHtml, parseWorkOrderDetailHtml } = await import('./bp-sync.js');
+          const updMissingStmt = db.prepare(`
+            UPDATE work_orders
+            SET unit_model = COALESCE(NULLIF(?, ''), unit_model),
+                serial_number = COALESCE(NULLIF(?, ''), serial_number),
+                customer = CASE WHEN LENGTH(?) > 0 AND ? != '-' THEN ? ELSE customer END,
+                detail_checked_at = CURRENT_TIMESTAMP
+            WHERE wo_number = ?
+          `);
+          const markCheckedStmt = db.prepare('UPDATE work_orders SET detail_checked_at = CURRENT_TIMESTAMP WHERE wo_number = ?');
+
+          await Promise.all(missingWos.map(async (m, idx) => {
+            const cookie = pool[idx % pool.length];
+            try {
+              const fRes = await fetch(`https://apps.binapertiwi.co.id/workorder/lists.php?apply_filter=Y&FIND=${encodeURIComponent(m.wo_number)}`, {
+                headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': cookie },
+                signal: AbortSignal.timeout(10000)
+              });
+              const found = parseWorkOrderHtml(await fRes.text()).find(w => w.wo_number === m.wo_number);
+              if (found?.detail_path) {
+                const dRes = await fetch(`https://apps.binapertiwi.co.id${found.detail_path}`, {
+                  headers: { 'User-Agent': 'Mozilla/5.0', 'Cookie': cookie },
+                  signal: AbortSignal.timeout(10000)
+                });
+                const d = parseWorkOrderDetailHtml(await dRes.text());
+                if (d.unit_model || d.serial_number || d.customer) {
+                  updMissingStmt.run(d.unit_model, d.serial_number, d.customer, d.customer, d.customer, m.wo_number);
+                  return;
+                }
+              }
+              markCheckedStmt.run(m.wo_number);
+            } catch {
+              /* biarkan detail_checked_at null jika timeout jaringan */
+            }
+          }));
+        } catch (bgErr) {
+          console.warn('[WO Backfill] Background error:', bgErr.message);
+        }
+      });
     }
 
     // Ambil daftar WO & ST terbaru (urut berdasarkan tanggal Task Create terbaru)
@@ -709,8 +787,8 @@ async function executeUserSync(userId, overrideLogin, overridePassword) {
 async function handleSyncRequest(req, res) {
   try {
     const userId = Number(req.body?.user_id || req.headers['x-user-id'] || DEFAULT_USER_ID);
-    const { bp_login, bp_password } = req.body || {};
-    const payload = await executeUserSync(userId, bp_login, bp_password);
+    const { bp_login, bp_password, full } = req.body || {};
+    const payload = await executeUserSync(userId, bp_login, bp_password, { forceFull: Boolean(full) });
     res.json(payload);
   } catch (err) {
     console.error('[BP Sync Error]', err.message);
@@ -1138,7 +1216,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 
     for (const user of users) {
       try {
-        const data = await executeUserSync(user.id);
+        const data = await executeUserSync(user.id, undefined, undefined, { forceFull: true });
         console.log(`[Auto-Sync 24h] User ${user.username}: ${data.synced_wo_count || 0} WO, ${data.synced_st_count || 0} ST`);
       } catch (err) {
         console.error(`[Auto-Sync 24h] Error user ${user.username}:`, err.message);

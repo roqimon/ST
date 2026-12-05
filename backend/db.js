@@ -141,6 +141,9 @@ export function initDatabase() {
   if (!woColumns.includes('user_id')) {
     db.exec('ALTER TABLE work_orders ADD COLUMN user_id INTEGER DEFAULT 1;');
   }
+  if (!woColumns.includes('detail_checked_at')) {
+    db.exec('ALTER TABLE work_orders ADD COLUMN detail_checked_at DATETIME;');
+  }
 
   // Auto-migration columns for deklarasi_jobs table
   const jobColumns = db.prepare('PRAGMA table_info(deklarasi_jobs)').all().map(c => c.name);
