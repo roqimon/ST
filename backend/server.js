@@ -96,7 +96,7 @@ app.use((req, res, next) => {
 });
 const PORT = Number(process.env.PORT || 3005);
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3005,http://127.0.0.1:3005,https://st.bisabaca.web.id,https://st.bpservice.web.id')
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3005,http://127.0.0.1:3005,https://st.bpservice.web.id')
   .split(',')
   .map(s => s.trim())
   .filter(Boolean);

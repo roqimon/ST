@@ -71,7 +71,7 @@ Aplikasi **Deklarasi ST Bina Pertiwi (`ST-BP`)** adalah aplikasi web mobile-firs
 - **CORS Allowed Origins:** Diambil dari `process.env.ALLOWED_ORIGINS` atau default:
   - `http://localhost:3005`
   - `http://127.0.0.1:3005`
-  - `https://st.bisabaca.web.id`
+  - `https://st.bpservice.web.id`
   - `https://st.bpservice.web.id`
   - Request tanpa header `origin` (misal mobile/same-origin/curl) diizinkan.
 
