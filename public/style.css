@@ -1655,14 +1655,77 @@ body {
   font-weight: 800;
 }
 
+.pengajuan-tags-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pengajuan-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bp-orange-light);
+  border: 1px solid var(--bp-orange-border);
+  color: var(--bp-orange-dark);
+  font-size: 11.5px;
+  font-weight: 750;
+  padding: 4px 8px 4px 10px;
+  border-radius: 999px;
+  max-width: 100%;
+  line-height: 1.25;
+}
+
+.pengajuan-tag-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pengajuan-tag-remove {
+  border: 0;
+  background: rgba(194, 65, 12, 0.14);
+  color: var(--bp-orange-dark);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.pengajuan-add-tag-btn {
+  height: 40px;
+  padding: 0 11px;
+  border-radius: 12px;
+  border: 1px solid var(--bp-orange-border);
+  background: var(--bp-orange-light);
+  color: var(--bp-orange-dark);
+  font-size: 11.5px;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pengajuan-add-tag-btn:active {
+  transform: scale(0.97);
+}
+
 .pengajuan-autocomplete-menu {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  min-width: 100%;
-  width: max-content;
-  max-width: min(320px, calc(100vw - 48px));
-  max-height: 210px;
+  right: 0;
+  max-height: 220px;
   overflow-y: auto;
   background: #ffffff;
   border: 1px solid var(--line);

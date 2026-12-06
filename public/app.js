@@ -6220,6 +6220,9 @@ let pengajuanOccupiedRanges = [];
 let pengajuanDraftStorageKey = 'st_pengajuan_draft_v1';
 let pengajuanUpdManualOverride = false;
 let pengajuanLocationEntries = [];
+let pengajuanCustomerEntries = [];
+let pengajuanLokasiTags = [];
+let pengajuanCustomerTags = [];
 
 function isDateInPengajuanOccupied(iso) {
   return pengajuanOccupiedRanges.find((r) => iso >= r.start_date && iso <= r.end_date) || null;
@@ -6246,38 +6249,61 @@ function renderPengajuanProfileAndSchema() {
   if (nameEl) nameEl.textContent = fullname;
   if (metaEl) metaEl.textContent = [nrp ? `NRP ${nrp}` : '', dept].filter(Boolean).join(' • ') || '-';
 
-  // Populate suggestion datalists
-  const custDl = document.getElementById('pengajuan-customer-list');
-  if (custDl) {
-    const customers = Array.from(new Set([
-      ...(allMasterWos || []).map((w) => w.customer),
-      ...(cachedPengajuanList || []).map((p) => p.customer)
-    ].map((s) => (s || '').trim()).filter(Boolean))).slice(0, 40);
-    custDl.innerHTML = customers.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('');
-  }
-  const lokDl = document.getElementById('pengajuan-lokasi-list');
-  const lokEntryMap = new Map();
-  const normalizeCityLabel = (raw) => {
+  const normalizeEntityLabel = (raw) => {
     const clean = String(raw || '').replace(/\s+/g, ' ').trim();
     if (!clean) return '';
-    // Jika semua huruf kapital atau semua huruf kecil, rapikan menjadi Title Case
     if (clean === clean.toUpperCase() || clean === clean.toLowerCase()) {
       return clean.replace(/\b\w+/g, (w) => {
-        if (/^(pt|cv|ud|ntb|ntt|dki|diy)$/i.test(w)) return w.toUpperCase();
+        if (/^(pt|cv|ud|fa|pd|tbk|ntb|ntt|dki|diy|pln|bca|bri|bni)$/i.test(w)) return w.toUpperCase();
         return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
       });
     }
     return clean;
   };
-  const registerLoc = (rawLoc, isSingleCity, recencyIdx) => {
+
+  // 1. Customer autocomplete (lengkap dengan PT/CV/UD)
+  const custDl = document.getElementById('pengajuan-customer-list');
+  const custMap = new Map();
+  const registerCustomer = (rawCust, recencyIdx) => {
+    const label = normalizeCustomerFullName(rawCust);
+    if (!label || label.length < 2) return;
+    const canon = stripCustomerEntityPrefix(label).toLowerCase();
+    if (!canon) return;
+    const hasEntity = /^(PT|CV|UD|FA|PD|KOPERASI|YAYASAN|PERUM)\b/i.test(label);
+    const prev = custMap.get(canon);
+    if (prev) {
+      prev.count += 1;
+      prev.bestOrder = Math.min(prev.bestOrder, recencyIdx);
+      if (hasEntity && !/^(PT|CV|UD|FA|PD|KOPERASI|YAYASAN|PERUM)\b/i.test(prev.label)) {
+        prev.label = label;
+      }
+    } else {
+      custMap.set(canon, { label, count: 1, bestOrder: recencyIdx });
+    }
+  };
+  (cachedPengajuanList || []).forEach((p, idx) => {
+    splitCustomerList(p.customer).forEach((c) => registerCustomer(c, idx));
+  });
+  (allMasterWos || []).forEach((w, idx) => {
+    splitCustomerList(w.customer).forEach((c) => registerCustomer(c, idx + 1000));
+  });
+  pengajuanCustomerEntries = Array.from(custMap.values())
+    .sort((a, b) => (b.count - a.count) || (a.bestOrder - b.bestOrder) || a.label.localeCompare(b.label));
+  if (custDl) {
+    custDl.innerHTML = pengajuanCustomerEntries.slice(0, 80).map((c) => `<option value="${escapeHtml(c.label)}"></option>`).join('');
+  }
+
+  // 2. Lokasi tujuan autocomplete (tanpa chip rekomendasi)
+  const lokDl = document.getElementById('pengajuan-lokasi-list');
+  const lokEntryMap = new Map();
+  const registerLoc = (rawLoc, recencyIdx) => {
     const clean = String(rawLoc || '').replace(/\s+/g, ' ').trim();
     if (clean.length < 2) return;
     const key = clean.toLowerCase();
-    const formatted = normalizeCityLabel(clean);
+    const formatted = normalizeEntityLabel(clean);
     const prev = lokEntryMap.get(key);
     if (prev) {
       prev.count += 1;
-      prev.isSingleCity = prev.isSingleCity || isSingleCity;
       if (clean !== clean.toUpperCase() && clean !== clean.toLowerCase()) {
         prev.label = clean;
       }
@@ -6286,7 +6312,6 @@ function renderPengajuanProfileAndSchema() {
       lokEntryMap.set(key, {
         label: formatted,
         count: 1,
-        isSingleCity,
         bestOrder: recencyIdx,
       });
     }
@@ -6296,20 +6321,18 @@ function renderPengajuanProfileAndSchema() {
     if (!raw) return;
     const parts = raw.split(/[,;/]+/).map((s) => s.trim()).filter((s) => s.length >= 2);
     if (parts.length > 1) {
-      registerLoc(raw, false, idx);
-      parts.forEach((part) => registerLoc(part, true, idx));
+      parts.forEach((part) => registerLoc(part, idx));
     } else {
-      registerLoc(raw, true, idx);
+      registerLoc(raw, idx);
     }
   });
   pengajuanLocationEntries = Array.from(lokEntryMap.values())
     .sort((a, b) => (b.count - a.count) || (a.bestOrder - b.bestOrder) || a.label.localeCompare(b.label))
-    .slice(0, 50);
+    .slice(0, 60);
 
   if (lokDl) {
     lokDl.innerHTML = pengajuanLocationEntries.map((e) => `<option value="${escapeHtml(e.label)}"></option>`).join('');
   }
-  renderPengajuanLocationRecommendations();
 
   // Auto-fill No. HP tersimpan di localStorage
   const nohpInp = document.getElementById('pengajuan-nohp');
@@ -6369,7 +6392,15 @@ function openLuxSelectSheet(selectId, title) {
   if (!optsWrap) return;
 
   if (titleEl) titleEl.textContent = title || 'Pilih Opsi';
-  const validOpts = Array.from(sel.options).filter((o) => Boolean(o.value));
+  let validOpts = Array.from(sel.options).filter((o) => Boolean(o.value));
+  if (selectId === 'pengajuan-detail-transport') {
+    const jenis = document.getElementById('pengajuan-jenis-transport')?.value || '';
+    if (jenis === 'Pesawat') {
+      validOpts = validOpts.filter((o) => o.dataset.jenis === 'Pesawat' || o.value === 'Pesawat');
+    } else if (jenis === 'Non Pesawat') {
+      validOpts = validOpts.filter((o) => o.dataset.jenis !== 'Pesawat' && o.value !== 'Pesawat');
+    }
+  }
   if (searchWrap && searchInp) {
     searchInp.value = '';
     searchWrap.style.display = validOpts.length > 6 ? 'block' : 'none';
@@ -6503,71 +6534,140 @@ function recalculatePengajuanAutoUpd({ force = false } = {}) {
   computePengajuanRincianTotal();
 }
 
-function syncPengajuanLocationChipsActive() {
-  const curVal = (document.getElementById('pengajuan-lokasi')?.value || '').trim().toLowerCase();
-  document.querySelectorAll('#pengajuan-lokasi-chips .pengajuan-lokasi-chip').forEach((chip) => {
-    const match = (chip.dataset.lokasi || '').trim().toLowerCase() === curVal;
-    chip.classList.toggle('active', Boolean(curVal) && match);
-  });
+function stripCustomerEntityPrefix(name) {
+  return String(name || '')
+    .replace(/^(?:PT\.?|CV\.?|UD\.?|FA\.?|PD\.?)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-function renderPengajuanLocationRecommendations() {
-  const wrap = document.getElementById('pengajuan-lokasi-chips');
-  if (!wrap) return;
-  const recs = (pengajuanLocationEntries || [])
-    .filter((e) => e.isSingleCity)
-    .slice(0, 6);
-  const fallbackRecs = recs.length > 0 ? recs : (pengajuanLocationEntries || []).slice(0, 6);
-
-  if (fallbackRecs.length === 0) {
-    wrap.style.display = 'none';
-    wrap.innerHTML = '';
-    return;
+function normalizeCustomerFullName(raw) {
+  let clean = String(raw || '')
+    .replace(/^(?:\d+\s*[-–]\s*|[-–]\s*)+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  // Rapikan spasi setelah PT. / CV. / UD.
+  clean = clean.replace(/^(PT|CV|UD|FA|PD)\.?\s+/i, (_, ent) => `${ent.toUpperCase()} `);
+  const hasKnownPrefix = /^(PT|CV|UD|FA|PD|KOPERASI|YAYASAN|PERUM|TN\.?|NY\.?|BPK\.?|IBU|BANK|DESA|BALAI|BEND\.?|DINAS|PEMDA|ONE TIME)\b/i.test(clean);
+  if (!hasKnownPrefix) {
+    const looksLikeCompany = /\b(TBK|PERSERO|SUKSES|MAKMUR|JAYA|ABADI|MANDIRI|SENTOSA|PERKASA|PRATAMA|SEJAHTERA|NUSANTARA|UTAMA|GROUP|INDONESIA|ENERGY|MINING|PLANTATION|AGRO|SAWIT|TRANS|LOGISTIK|KARYA|TEKNIK|MITRA|SINERGIA?|PRIMA|PERDANA|LESTARI|GEMILANG|BARAMULTI|HINDOLI|PETROSEA|INDOFOOD|KONVERTA|BRAHMA|KALIMANTAN|SAPTAINDRA|TRACTORS|KOMATSU|ASTRA|TRIATRA|UNITED|PUTRA|DJUANDA|ARTHA)\b/i.test(clean);
+    if (looksLikeCompany) clean = `PT ${clean}`;
   }
+  return clean;
+}
 
-  wrap.style.display = 'flex';
-  wrap.innerHTML = `<span style="font-size:10.5px; font-weight:750; color:#64748b; align-self:center;">Rekomendasi:</span>` +
-    fallbackRecs.map((e) => (
-      `<button type="button" class="pengajuan-preset-chip pengajuan-lokasi-chip" data-lokasi="${escapeHtml(e.label)}">${escapeHtml(e.label)}</button>`
-    )).join('');
+function splitCustomerList(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return [];
+  // Pisahkan dengan ';' atau ',' kecuali koma yang diikuti gelar/Tbk (misal ", TBK" atau ", ST")
+  return s
+    .split(/\s*;\s*|,(?=\s*(?:PT\.?|CV\.?|UD\.?|FA\.?|PD\.?|KOPERASI|YAYASAN|PERUM|TN\.?|NY\.?|BANK|DESA|BALAI)\b)/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
 
-  wrap.querySelectorAll('.pengajuan-lokasi-chip').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      const inp = document.getElementById('pengajuan-lokasi');
-      if (inp) {
-        inp.value = chip.dataset.lokasi || '';
-        syncPengajuanLocationChipsActive();
-        hidePengajuanLokasiAutocomplete();
-        savePengajuanFormToLocalDraft();
+function renderPengajuanMultiTags(type) {
+  const isLokasi = type === 'lokasi';
+  const tags = isLokasi ? pengajuanLokasiTags : pengajuanCustomerTags;
+  const wrap = document.getElementById(isLokasi ? 'pengajuan-lokasi-tags' : 'pengajuan-customer-tags');
+  const inp = document.getElementById(isLokasi ? 'pengajuan-lokasi' : 'pengajuan-customer');
+
+  if (wrap) {
+    if (tags.length === 0) {
+      wrap.style.display = 'none';
+      wrap.innerHTML = '';
+    } else {
+      wrap.style.display = 'flex';
+      wrap.innerHTML = tags.map((t, idx) => `
+        <span class="pengajuan-tag-pill">
+          <span>${escapeHtml(t)}</span>
+          <button type="button" class="pengajuan-tag-remove" data-tag-idx="${idx}" aria-label="Hapus ${escapeHtml(t)}">&times;</button>
+        </span>
+      `).join('');
+      wrap.querySelectorAll('.pengajuan-tag-remove').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.tagIdx);
+          if (Number.isInteger(idx) && idx >= 0 && idx < tags.length) {
+            tags.splice(idx, 1);
+            renderPengajuanMultiTags(type);
+            savePengajuanFormToLocalDraft();
+          }
+        });
+      });
+    }
+  }
+  if (inp) {
+    inp.placeholder = isLokasi
+      ? (tags.length > 0 ? 'Tambah kota / jobsite lain...' : 'Ketik / pilih kota tujuan...')
+      : (tags.length > 0 ? 'Tambah PT / CV customer lain...' : 'Ketik / pilih PT, CV, atau perusahaan...');
+  }
+}
+
+function addPengajuanMultiTag(type, rawVal) {
+  const isLokasi = type === 'lokasi';
+  const tags = isLokasi ? pengajuanLokasiTags : pengajuanCustomerTags;
+  const parts = isLokasi
+    ? String(rawVal || '').split(/[,;/]+/).map((s) => s.trim()).filter(Boolean)
+    : splitCustomerList(rawVal).map(normalizeCustomerFullName).filter(Boolean);
+
+  let added = false;
+  parts.forEach((p) => {
+    if (!tags.some((t) => t.toLowerCase() === p.toLowerCase())) {
+      tags.push(p);
+      added = true;
+    }
+  });
+  if (added) {
+    renderPengajuanMultiTags(type);
+  }
+  return added;
+}
+
+function getPengajuanMultiFieldValue(type) {
+  const isLokasi = type === 'lokasi';
+  const tags = isLokasi ? pengajuanLokasiTags : pengajuanCustomerTags;
+  const inp = document.getElementById(isLokasi ? 'pengajuan-lokasi' : 'pengajuan-customer');
+  const pending = (inp?.value || '').trim();
+  const combined = [...tags];
+  if (pending) {
+    const parts = isLokasi
+      ? pending.split(/[,;/]+/).map((s) => s.trim()).filter(Boolean)
+      : splitCustomerList(pending).map(normalizeCustomerFullName).filter(Boolean);
+    parts.forEach((p) => {
+      if (!combined.some((t) => t.toLowerCase() === p.toLowerCase())) {
+        combined.push(p);
       }
     });
-  });
-  syncPengajuanLocationChipsActive();
+  }
+  return combined.join(', ');
 }
 
-function hidePengajuanLokasiAutocomplete() {
-  const menu = document.getElementById('pengajuan-lokasi-autocomplete');
+function hidePengajuanAutocomplete(menuId) {
+  const menu = document.getElementById(menuId);
   if (menu) menu.style.display = 'none';
 }
 
-function renderPengajuanLokasiAutocomplete(rawInput = '') {
-  const menu = document.getElementById('pengajuan-lokasi-autocomplete');
-  const inp = document.getElementById('pengajuan-lokasi');
+function renderPengajuanAutocomplete({ type, rawInput = '' }) {
+  const isLokasi = type === 'lokasi';
+  const menu = document.getElementById(isLokasi ? 'pengajuan-lokasi-autocomplete' : 'pengajuan-customer-autocomplete');
+  const inp = document.getElementById(isLokasi ? 'pengajuan-lokasi' : 'pengajuan-customer');
   if (!menu || !inp) return;
 
-  const entries = pengajuanLocationEntries || [];
+  const tags = isLokasi ? pengajuanLokasiTags : pengajuanCustomerTags;
+  const selectedLower = new Set(tags.map((t) => t.toLowerCase()));
+  const entries = (isLokasi ? pengajuanLocationEntries : pengajuanCustomerEntries)
+    .filter((e) => !selectedLower.has(e.label.toLowerCase()));
+
   if (entries.length === 0) {
     menu.style.display = 'none';
     return;
   }
 
-  const lastCommaIdx = rawInput.lastIndexOf(',');
-  const prefix = lastCommaIdx >= 0 ? rawInput.slice(0, lastCommaIdx + 1).replace(/\s*$/, ' ') : '';
-  const term = (lastCommaIdx >= 0 ? rawInput.slice(lastCommaIdx + 1) : rawInput).trim().toLowerCase();
-
+  const term = rawInput.trim().toLowerCase();
   const matches = term
-    ? entries.filter((e) => e.label.toLowerCase().includes(term)).slice(0, 10)
-    : entries.slice(0, 8);
+    ? entries.filter((e) => e.label.toLowerCase().includes(term)).slice(0, 12)
+    : entries.slice(0, 10);
 
   if (matches.length === 0) {
     menu.style.display = 'none';
@@ -6579,15 +6679,16 @@ function renderPengajuanLokasiAutocomplete(rawInput = '') {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pengajuan-autocomplete-item';
+    const badgeText = isLokasi ? `${entry.count}x` : ((entry.label.match(/^(PT|CV|UD|FA|PD)\b/i)?.[1] || 'CUST').toUpperCase());
     btn.innerHTML = `
       <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(entry.label)}</span>
-      <span class="pengajuan-autocomplete-count">${entry.count}x</span>
+      <span class="pengajuan-autocomplete-count">${escapeHtml(badgeText)}</span>
     `;
     btn.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      inp.value = prefix ? `${prefix}${entry.label}` : entry.label;
-      syncPengajuanLocationChipsActive();
-      hidePengajuanLokasiAutocomplete();
+      addPengajuanMultiTag(type, entry.label);
+      inp.value = '';
+      hidePengajuanAutocomplete(menu.id);
       savePengajuanFormToLocalDraft();
     });
     menu.appendChild(btn);
@@ -6672,13 +6773,18 @@ function savePengajuanFormToLocalDraft() {
 }
 
 function computePengajuanRincianTotal() {
-  const ketUm = document.getElementById('pengajuan-ket-uang-muka')?.value || 'Tanpa Uang Muka';
+  const ketUm = document.getElementById('pengajuan-ket-uang-muka')?.value || 'Dengan Uang Muka';
   const pill = document.getElementById('pengajuan-rincian-total-pill');
   const totalAmtEl = document.getElementById('pengajuan-rincian-total-amount');
   const breakdownEl = document.getElementById('pengajuan-rincian-breakdown');
 
   if (ketUm !== 'Dengan Uang Muka') {
-    if (pill) pill.textContent = 'Tanpa Uang Muka';
+    if (pill) {
+      pill.textContent = '🚫 Tanpa Uang Muka (Rp 0)';
+      pill.style.background = '#e2e8f0';
+      pill.style.color = '#1e293b';
+      pill.style.border = '1px solid #cbd5e1';
+    }
     if (totalAmtEl) totalAmtEl.textContent = 'Rp 0';
     if (breakdownEl) breakdownEl.textContent = 'UPD otomatis mengikuti akomodasi & durasi ST';
     return 0;
@@ -6696,7 +6802,12 @@ function computePengajuanRincianTotal() {
   const makan = num('pengajuan-biaya-makan');
 
   const total = upd + taxi + atax + bbm + hotelTotal + tiket + makan;
-  if (pill) pill.textContent = `Total: ${fmtRp(total)}`;
+  if (pill) {
+    pill.textContent = `💰 Total: ${fmtRp(total)}`;
+    pill.style.background = 'var(--bp-orange-light)';
+    pill.style.color = 'var(--bp-orange-dark)';
+    pill.style.border = '1px solid var(--bp-orange-border)';
+  }
   if (totalAmtEl) totalAmtEl.textContent = fmtRp(total);
 
   if (breakdownEl) {
@@ -6716,20 +6827,33 @@ function computePengajuanRincianTotal() {
 }
 
 function setPengajuanUangMukaMode(mode) {
-  const isDengan = mode === 'Dengan Uang Muka';
+  const isDengan = mode !== 'Tanpa Uang Muka';
   const hidden = document.getElementById('pengajuan-ket-uang-muka');
   if (hidden) hidden.value = isDengan ? 'Dengan Uang Muka' : 'Tanpa Uang Muka';
   const wrap = document.getElementById('pengajuan-rincian-wrap');
   if (wrap) wrap.style.display = isDengan ? 'block' : 'none';
+  const tanpaBanner = document.getElementById('pengajuan-tanpa-um-banner');
+  if (tanpaBanner) tanpaBanner.style.display = isDengan ? 'none' : 'block';
+
   const btnTanpa = document.getElementById('btn-um-tanpa');
   const btnDengan = document.getElementById('btn-um-dengan');
-  if (btnTanpa && btnDengan) {
-    btnTanpa.style.background = !isDengan ? '#fff' : 'transparent';
-    btnTanpa.style.color = !isDengan ? '#0f172a' : '#64748b';
-    btnTanpa.style.boxShadow = !isDengan ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
-    btnDengan.style.background = isDengan ? '#fff' : 'transparent';
-    btnDengan.style.color = isDengan ? 'var(--bp-orange-dark)' : '#64748b';
-    btnDengan.style.boxShadow = isDengan ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+  if (btnDengan) {
+    btnDengan.classList.toggle('active', isDengan);
+    btnDengan.style.background = isDengan ? 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)' : '#f8fafc';
+    btnDengan.style.borderColor = isDengan ? '#ea580c' : '#e2e8f0';
+    btnDengan.style.color = isDengan ? '#ffffff' : '#64748b';
+    btnDengan.style.boxShadow = isDengan ? '0 4px 12px rgba(234,88,12,0.22)' : 'none';
+    const chk = btnDengan.querySelector('.um-check');
+    if (chk) chk.style.display = isDengan ? 'inline' : 'none';
+  }
+  if (btnTanpa) {
+    btnTanpa.classList.toggle('active', !isDengan);
+    btnTanpa.style.background = !isDengan ? 'linear-gradient(135deg, #334155 0%, #1e293b 100%)' : '#f8fafc';
+    btnTanpa.style.borderColor = !isDengan ? '#1e293b' : '#e2e8f0';
+    btnTanpa.style.color = !isDengan ? '#ffffff' : '#64748b';
+    btnTanpa.style.boxShadow = !isDengan ? '0 4px 12px rgba(30,41,59,0.20)' : 'none';
+    const chk = btnTanpa.querySelector('.um-check');
+    if (chk) chk.style.display = !isDengan ? 'inline' : 'none';
   }
   if (isDengan) {
     const curUpd = parseAmountShorthand(document.getElementById('pengajuan-biaya-upd')?.value || '0') || 0;
@@ -6743,7 +6867,7 @@ function setPengajuanUangMukaMode(mode) {
 function collectPengajuanFormValues() {
   const start = document.getElementById('pengajuan-start-date')?.value || '';
   const end = document.getElementById('pengajuan-end-date')?.value || start;
-  const ketUm = document.getElementById('pengajuan-ket-uang-muka')?.value || 'Tanpa Uang Muka';
+  const ketUm = document.getElementById('pengajuan-ket-uang-muka')?.value || 'Dengan Uang Muka';
   const num = (id) => parseAmountShorthand(document.getElementById(id)?.value || '0') || 0;
   const hotelHari = Math.max(0, parseInt(document.getElementById('pengajuan-biaya-hotel-hari')?.value || '0', 10) || 0);
   const rincian = {
@@ -6772,8 +6896,8 @@ function collectPengajuanFormValues() {
     start_date: start,
     end_date: end,
     keperluan: (document.getElementById('pengajuan-keperluan')?.value || '').trim(),
-    customer: (document.getElementById('pengajuan-customer')?.value || '').trim(),
-    lokasi: (document.getElementById('pengajuan-lokasi')?.value || '').trim(),
+    customer: getPengajuanMultiFieldValue('customer'),
+    lokasi: getPengajuanMultiFieldValue('lokasi'),
     wo_number: (document.getElementById('pengajuan-wo-number')?.value || '').trim(),
     advance_money: advAmt,
     notes: '',
@@ -6799,12 +6923,11 @@ function applySelectedWoToPengajuan(wo) {
   const unitInfo = [wo.unit_model, wo.serial_number].filter(Boolean).join(' - ');
   if (subEl) subEl.textContent = [wo.customer, unitInfo].filter(Boolean).join(' | ') || 'Work Order tertaut';
 
-  const custInp = document.getElementById('pengajuan-customer');
   const kepInp = document.getElementById('pengajuan-keperluan');
   const staySel = document.getElementById('pengajuan-stay');
   const statusPerjSel = document.getElementById('pengajuan-status-perjalanan');
-  if (custInp && !custInp.value.trim() && wo.customer) {
-    custInp.value = wo.customer;
+  if (wo.customer) {
+    addPengajuanMultiTag('customer', wo.customer);
   }
   if (kepInp && !kepInp.value.trim()) {
     kepInp.value = [wo.job_description, unitInfo].filter(Boolean).join(' ');
@@ -6822,6 +6945,8 @@ function resetPengajuanFormFields(clearSavedDraft = true) {
   document.getElementById('pengajuan-keperluan').value = '';
   document.getElementById('pengajuan-customer').value = '';
   document.getElementById('pengajuan-lokasi').value = '';
+  pengajuanLokasiTags = [];
+  pengajuanCustomerTags = [];
   pengajuanUpdManualOverride = false;
   ['pengajuan-wilayah', 'pengajuan-stay', 'pengajuan-activity', 'pengajuan-status-perjalanan', 'pengajuan-jenis-transport', 'pengajuan-detail-transport'].forEach((id) => {
     const el = document.getElementById(id);
@@ -6831,9 +6956,11 @@ function resetPengajuanFormFields(clearSavedDraft = true) {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
-  setPengajuanUangMukaMode('Tanpa Uang Muka');
-  syncPengajuanLocationChipsActive();
-  hidePengajuanLokasiAutocomplete();
+  setPengajuanUangMukaMode('Dengan Uang Muka');
+  renderPengajuanMultiTags('lokasi');
+  renderPengajuanMultiTags('customer');
+  hidePengajuanAutocomplete('pengajuan-lokasi-autocomplete');
+  hidePengajuanAutocomplete('pengajuan-customer-autocomplete');
   applySelectedWoToPengajuan(null);
   const fb = document.getElementById('pengajuan-form-feedback');
   if (fb) fb.style.display = 'none';
@@ -6890,10 +7017,11 @@ window.openPengajuanForm = async function(draftItem = null) {
     }
     if (sourceData.end_date) document.getElementById('pengajuan-end-date').value = sourceData.end_date;
     if (sourceData.keperluan) document.getElementById('pengajuan-keperluan').value = sourceData.keperluan;
-    if (sourceData.customer) document.getElementById('pengajuan-customer').value = sourceData.customer;
+    if (sourceData.customer) {
+      addPengajuanMultiTag('customer', sourceData.customer);
+    }
     if (sourceData.lokasi) {
-      document.getElementById('pengajuan-lokasi').value = sourceData.lokasi;
-      syncPengajuanLocationChipsActive();
+      addPengajuanMultiTag('lokasi', sourceData.lokasi);
     }
     if (sourceData.wo_number) {
       const matchedWo = (allMasterWos || []).find((w) => w.wo_number === sourceData.wo_number) || { wo_number: sourceData.wo_number };
@@ -6910,7 +7038,19 @@ window.openPengajuanForm = async function(draftItem = null) {
       if (extraVals.activity) document.getElementById('pengajuan-activity').value = extraVals.activity;
       if (extraVals.statusPerjalanan) document.getElementById('pengajuan-status-perjalanan').value = extraVals.statusPerjalanan;
       if (extraVals.jenistransportasi) document.getElementById('pengajuan-jenis-transport').value = extraVals.jenistransportasi;
-      if (extraVals.detailtransportasi) document.getElementById('pengajuan-detail-transport').value = extraVals.detailtransportasi;
+      if (extraVals.detailtransportasi) {
+        const detSel = document.getElementById('pengajuan-detail-transport');
+        if (detSel) {
+          const exists = Array.from(detSel.options).some((o) => o.value === extraVals.detailtransportasi);
+          if (!exists) {
+            const opt = document.createElement('option');
+            opt.value = extraVals.detailtransportasi;
+            opt.textContent = extraVals.detailtransportasi;
+            detSel.appendChild(opt);
+          }
+          detSel.value = extraVals.detailtransportasi;
+        }
+      }
       const r = extraVals.rincian || {};
       const setRp = (id, v) => {
         const el = document.getElementById(id);
@@ -7040,20 +7180,41 @@ function initPengajuanModule() {
     applySelectedWoToPengajuan(null);
   });
 
-  const lokasiInp = document.getElementById('pengajuan-lokasi');
-  if (lokasiInp) {
-    lokasiInp.addEventListener('focus', () => {
-      renderPengajuanLokasiAutocomplete(lokasiInp.value);
-    });
-    lokasiInp.addEventListener('input', () => {
-      syncPengajuanLocationChipsActive();
-      renderPengajuanLokasiAutocomplete(lokasiInp.value);
+  const bindMultiField = (type, inputId, menuId, addBtnId) => {
+    const inp = document.getElementById(inputId);
+    const addBtn = document.getElementById(addBtnId);
+    if (!inp) return;
+    const commitInput = () => {
+      if (!inp.value.trim()) return;
+      addPengajuanMultiTag(type, inp.value);
+      inp.value = '';
+      hidePengajuanAutocomplete(menuId);
+      savePengajuanFormToLocalDraft();
+    };
+    inp.addEventListener('focus', () => renderPengajuanAutocomplete({ type, rawInput: inp.value }));
+    inp.addEventListener('input', () => {
+      if (type === 'lokasi' && inp.value.includes(',')) {
+        const parts = inp.value.split(',');
+        const trailing = parts.pop();
+        parts.forEach((p) => { if (p.trim()) addPengajuanMultiTag(type, p); });
+        inp.value = trailing || '';
+      }
+      renderPengajuanAutocomplete({ type, rawInput: inp.value });
       savePengajuanFormToLocalDraft();
     });
-    lokasiInp.addEventListener('blur', () => {
-      setTimeout(hidePengajuanLokasiAutocomplete, 120);
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitInput();
+      }
     });
-  }
+    inp.addEventListener('blur', () => {
+      setTimeout(() => hidePengajuanAutocomplete(menuId), 120);
+    });
+    addBtn?.addEventListener('click', commitInput);
+  };
+  bindMultiField('lokasi', 'pengajuan-lokasi', 'pengajuan-lokasi-autocomplete', 'btn-pengajuan-add-lokasi');
+  bindMultiField('customer', 'pengajuan-customer', 'pengajuan-customer-autocomplete', 'btn-pengajuan-add-customer');
 
   document.getElementById('btn-um-tanpa')?.addEventListener('click', () => {
     setPengajuanUangMukaMode('Tanpa Uang Muka');
@@ -7086,9 +7247,22 @@ function initPengajuanModule() {
   document.getElementById('pengajuan-jenis-transport')?.addEventListener('change', (e) => {
     const det = document.getElementById('pengajuan-detail-transport');
     if (det) {
-      if (e.target.value === 'Pesawat' && !det.value.trim()) det.value = 'Pesawat';
-      else if (e.target.value === 'Non Pesawat' && det.value.trim() === 'Pesawat') det.value = '';
+      if (e.target.value === 'Pesawat') det.value = 'Pesawat';
+      else if (e.target.value === 'Non Pesawat' && det.value === 'Pesawat') det.value = '';
     }
+    syncLuxSelectTriggers();
+    savePengajuanFormToLocalDraft();
+  });
+
+  document.getElementById('pengajuan-detail-transport')?.addEventListener('change', (e) => {
+    const jenisSel = document.getElementById('pengajuan-jenis-transport');
+    if (jenisSel && e.target.value) {
+      const targetJenis = e.target.value === 'Pesawat' ? 'Pesawat' : 'Non Pesawat';
+      if (jenisSel.value !== targetJenis) {
+        jenisSel.value = targetJenis;
+      }
+    }
+    syncLuxSelectTriggers();
     savePengajuanFormToLocalDraft();
   });
 
@@ -7108,9 +7282,7 @@ function initPengajuanModule() {
     });
   });
 
-  ['pengajuan-keperluan', 'pengajuan-customer', 'pengajuan-detail-transport'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('input', savePengajuanFormToLocalDraft);
-  });
+  document.getElementById('pengajuan-keperluan')?.addEventListener('input', savePengajuanFormToLocalDraft);
   document.getElementById('pengajuan-activity')?.addEventListener('change', () => {
     pengajuanUpdManualOverride = false;
     recalculatePengajuanAutoUpd({ force: true });

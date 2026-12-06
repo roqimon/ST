@@ -322,18 +322,25 @@
           <input type="text" id="pengajuan-keperluan" class="form-control" placeholder="Contoh: Periodic Service / Trouble Unit" style="height:40px; border-radius:12px; font-size:13px; font-weight:650;" />
         </div>
 
-        <div id="pengajuan-lokasi-chips" style="display:none; flex-wrap:wrap; gap:6px; margin-bottom:8px;"></div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
-          <div style="position:relative;">
-            <label class="form-label" for="pengajuan-lokasi" style="font-size:11.5px; font-weight:750; color:#475569; margin-bottom:4px; display:block;">Lokasi Tujuan *</label>
-            <input type="text" id="pengajuan-lokasi" list="pengajuan-lokasi-list" autocomplete="off" class="form-control" placeholder="Kota / jobsite" style="height:40px; border-radius:12px; font-size:12.5px; font-weight:650;" />
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="form-label" for="pengajuan-lokasi" style="font-size:11.5px; font-weight:750; color:#475569; margin-bottom:4px; display:block;">Lokasi Tujuan * <span style="font-weight:600; color:#94a3b8;">(bisa lebih dari 1)</span></label>
+          <div id="pengajuan-lokasi-tags" class="pengajuan-tags-wrap" style="display:none;"></div>
+          <div style="position:relative; display:flex; gap:6px; align-items:center;">
+            <input type="text" id="pengajuan-lokasi" list="pengajuan-lokasi-list" autocomplete="off" class="form-control" placeholder="Ketik / pilih kota tujuan..." style="height:40px; border-radius:12px; font-size:12.5px; font-weight:650; flex:1;" />
+            <button type="button" id="btn-pengajuan-add-lokasi" class="pengajuan-add-tag-btn" title="Tambah lokasi">+ Tambah</button>
             <datalist id="pengajuan-lokasi-list"></datalist>
             <div id="pengajuan-lokasi-autocomplete" class="pengajuan-autocomplete-menu" style="display:none;"></div>
           </div>
-          <div>
-            <label class="form-label" for="pengajuan-customer" style="font-size:11.5px; font-weight:750; color:#475569; margin-bottom:4px; display:block;">Customer</label>
-            <input type="text" id="pengajuan-customer" list="pengajuan-customer-list" class="form-control" placeholder="Nama perusahaan" style="height:40px; border-radius:12px; font-size:12.5px; font-weight:650;" />
+        </div>
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="form-label" for="pengajuan-customer" style="font-size:11.5px; font-weight:750; color:#475569; margin-bottom:4px; display:block;">Customer <span style="font-weight:600; color:#94a3b8;">(PT / CV lengkap, bisa lebih dari 1)</span></label>
+          <div id="pengajuan-customer-tags" class="pengajuan-tags-wrap" style="display:none;"></div>
+          <div style="position:relative; display:flex; gap:6px; align-items:center;">
+            <input type="text" id="pengajuan-customer" list="pengajuan-customer-list" autocomplete="off" class="form-control" placeholder="Ketik / pilih PT, CV, atau perusahaan..." style="height:40px; border-radius:12px; font-size:12.5px; font-weight:650; flex:1;" />
+            <button type="button" id="btn-pengajuan-add-customer" class="pengajuan-add-tag-btn" title="Tambah customer">+ Tambah</button>
             <datalist id="pengajuan-customer-list"></datalist>
+            <div id="pengajuan-customer-autocomplete" class="pengajuan-autocomplete-menu" style="display:none;"></div>
           </div>
         </div>
 
@@ -422,16 +429,21 @@
             </select>
           </div>
           <div>
-            <label class="form-label" for="pengajuan-detail-transport" style="font-size:11px; font-weight:750; color:#475569; margin-bottom:4px; display:block;">Detail Transportasi *</label>
-            <input type="text" id="pengajuan-detail-transport" list="pengajuan-detail-transport-list" class="form-control" placeholder="Mobil / Travel / Pesawat" style="height:42px; border-radius:13px; font-size:12px; font-weight:650;" />
-            <datalist id="pengajuan-detail-transport-list">
-              <option value="Mobil Dinas"></option>
-              <option value="Travel"></option>
-              <option value="Kereta Api"></option>
-              <option value="Kapal Laut"></option>
-              <option value="Pesawat"></option>
-              <option value="Kendaraan Pribadi"></option>
-            </datalist>
+            <label class="form-label" style="font-size:11px; font-weight:750; color:#475569; margin-bottom:4px; display:block;">Detail Transportasi *</label>
+            <button type="button" class="pengajuan-lux-trigger" data-lux-select="pengajuan-detail-transport" data-lux-title="Pilih Detail Transportasi" data-lux-placeholder="Pilih Transportasi">
+              <span class="pengajuan-lux-val">Pilih Transportasi</span>
+              <span class="pengajuan-lux-chevron"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
+            </button>
+            <select id="pengajuan-detail-transport" style="display:none;">
+              <option value="">-- Pilih Detail --</option>
+              <option value="Mobil Dinas" data-jenis="Non Pesawat">🚗 Mobil Dinas</option>
+              <option value="Travel" data-jenis="Non Pesawat">🚐 Travel</option>
+              <option value="Kereta Api" data-jenis="Non Pesawat">🚆 Kereta Api</option>
+              <option value="Kapal Laut" data-jenis="Non Pesawat">⛴️ Kapal Laut</option>
+              <option value="Bus" data-jenis="Non Pesawat">🚌 Bus</option>
+              <option value="Kendaraan Pribadi" data-jenis="Non Pesawat">🚙 Kendaraan Pribadi</option>
+              <option value="Pesawat" data-jenis="Pesawat">✈️ Pesawat</option>
+            </select>
           </div>
         </div>
       </div>
@@ -440,22 +452,34 @@
       <div class="pengajuan-card">
         <div class="pengajuan-section-title" style="margin-bottom:8px;">
           <span>3. Keterangan Uang Muka</span>
-          <span id="pengajuan-rincian-total-pill" style="font-size:11px; text-transform:none; letter-spacing:0; background:#f1f5f9; color:#334155; padding:2px 8px; border-radius:999px; font-weight:800;">Total: Rp 0</span>
+          <span id="pengajuan-rincian-total-pill" style="font-size:11px; text-transform:none; letter-spacing:0; background:var(--bp-orange-light); color:var(--bp-orange-dark); border:1px solid var(--bp-orange-border); padding:3px 9px; border-radius:999px; font-weight:800;">💰 Total: Rp 0</span>
         </div>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; background:#f1f5f9; padding:4px; border-radius:12px;">
-          <button type="button" id="btn-um-tanpa" class="pengajuan-um-btn active" data-um="Tanpa Uang Muka"
-                  style="border:0; background:#fff; color:#0f172a; font-size:12px; font-weight:800; padding:8px 6px; border-radius:9px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.08);">
-            Tanpa Uang Muka
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <button type="button" id="btn-um-dengan" class="pengajuan-um-btn active" data-um="Dengan Uang Muka"
+                  style="border:1.5px solid #ea580c; background:linear-gradient(135deg, #f97316 0%, #ea580c 100%); color:#ffffff; padding:10px 8px; border-radius:13px; cursor:pointer; text-align:left; box-shadow:0 4px 12px rgba(234,88,12,0.22); transition:all 0.15s ease;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:4px;">
+              <span style="font-size:12px; font-weight:850;">💰 Dengan Uang Muka</span>
+              <span class="um-check" style="font-size:11px; font-weight:900;">✓</span>
+            </div>
+            <div class="um-sub" style="font-size:10px; font-weight:600; opacity:0.92; margin-top:2px;">Ajukan kas &amp; UPD awal</div>
           </button>
-          <button type="button" id="btn-um-dengan" class="pengajuan-um-btn" data-um="Dengan Uang Muka"
-                  style="border:0; background:transparent; color:#64748b; font-size:12px; font-weight:750; padding:8px 6px; border-radius:9px; cursor:pointer;">
-            Dengan Uang Muka
+          <button type="button" id="btn-um-tanpa" class="pengajuan-um-btn" data-um="Tanpa Uang Muka"
+                  style="border:1.5px solid #e2e8f0; background:#f8fafc; color:#64748b; padding:10px 8px; border-radius:13px; cursor:pointer; text-align:left; transition:all 0.15s ease;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:4px;">
+              <span style="font-size:12px; font-weight:800;">🚫 Tanpa Uang Muka</span>
+              <span class="um-check" style="font-size:11px; font-weight:900; display:none;">✓</span>
+            </div>
+            <div class="um-sub" style="font-size:10px; font-weight:600; opacity:0.85; margin-top:2px;">Klaim setelah dinas</div>
           </button>
         </div>
-        <input type="hidden" id="pengajuan-ket-uang-muka" value="Tanpa Uang Muka" />
+        <input type="hidden" id="pengajuan-ket-uang-muka" value="Dengan Uang Muka" />
 
-        <div id="pengajuan-rincian-wrap" style="display:none; margin-top:12px; padding-top:10px; border-top:1px solid #f1f5f9;">
+        <div id="pengajuan-tanpa-um-banner" style="display:none; margin-top:10px; padding:10px 12px; border-radius:12px; background:#f1f5f9; border:1px solid #cbd5e1; color:#334155; font-size:11.5px; font-weight:700; line-height:1.4;">
+          🚫 <strong>Tanpa Uang Muka (Rp 0)</strong> &mdash; Tidak ada dana yang diajukan di awal. Pilih <strong>Dengan Uang Muka</strong> jika ingin mengajukan UPD / biaya perjalanan.
+        </div>
+
+        <div id="pengajuan-rincian-wrap" style="display:block; margin-top:12px; padding-top:10px; border-top:1px solid #f1f5f9;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span style="font-size:11.5px; font-weight:800; color:#0f172a;">Rincian Biaya (Rp)</span>
             <button type="button" id="btn-pengajuan-auto-upd" style="border:1px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-size:10.5px; font-weight:800; padding:3px 8px; border-radius:8px; cursor:pointer;">⚡ Hitung UPD</button>
