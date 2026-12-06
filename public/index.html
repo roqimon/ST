@@ -51,7 +51,7 @@
   <!-- Top Bar -->
   <header class="top-bar">
     <div class="brand-wrap">
-      <img src="bp_logo.png" alt="Bina Pertiwi" style="height:26px; width:auto; object-fit:contain;" />
+      <img src="bp_logo.png?v=20261206" alt="Bina Pertiwi" class="brand-logo" />
     </div>
     <div class="top-actions">
       <button type="button" class="top-pill-btn" id="btn-st-list" title="Daftar Surat Tugas">📋 ST</button>
@@ -109,77 +109,6 @@
           <div class="label">Terpakai</div>
           <div class="val" id="st-usage-label">Rp 0</div>
         </div>
-      </div>
-    </section>
-
-    <!-- KOMPONEN CATAT CEPAT (MOBILE-FIRST) -->
-    <section class="card home-quick-card">
-      <div class="quick-card-head">
-        <strong class="quick-card-title">Catat cepat</strong>
-        <span class="quick-card-badge">Input Cepat</span>
-      </div>
-
-      <!-- Pilihan Kategori Cepat (Ikon) -->
-      <div id="quick-cat-grid" style="display:grid; grid-template-columns: repeat(3, 1fr); gap:6px; margin-bottom:10px;">
-        <button type="button" class="cat-btn" data-cat="Airport Tax"><span class="cat-icon">📦</span><span>Airport Tax</span></button>
-        <button type="button" class="cat-btn" data-cat="Ticket"><span class="cat-icon">🎫</span><span>Ticket</span></button>
-        <button type="button" class="cat-btn" data-cat="Taxi"><span class="cat-icon">🚕</span><span>Taxi</span></button>
-        <button type="button" class="cat-btn" data-cat="Hotel"><span class="cat-icon">🏨</span><span>Hotel</span></button>
-        <button type="button" class="cat-btn" data-cat="Fuel"><span class="cat-icon">⛽</span><span>Fuel</span></button>
-        <button type="button" class="cat-btn" data-cat="Upah Perjalanan Dinas"><span class="cat-icon">💼</span><span>UPD</span></button>
-      </div>
-
-      <!-- Quick Nominal Input Bar -->
-      <div class="quick-nominal-row">
-        <div class="quick-nominal-box">
-          <span class="quick-currency-prefix">Rp</span>
-          <input type="text" id="quick-input-text" class="form-control quick-nominal-input" inputmode="numeric" placeholder="0" autocomplete="off" />
-        </div>
-        <button type="button" id="btn-quick-unit-rb" class="quick-unit-chip">RB</button>
-        <button type="button" id="btn-quick-unit-jt" class="quick-unit-chip">JT</button>
-      </div>
-
-      <!-- Row Pemilihan Tanggal & No WO Cepat -->
-      <div class="quick-meta-grid">
-        <div>
-          <label class="quick-meta-label"><span>📅 Tanggal</span></label>
-          <button type="button" id="btn-open-date-picker" class="quick-meta-btn">
-            <span id="quick-date-label" class="quick-meta-val">Pilih Tanggal</span>
-            <span style="font-size:10px; color:var(--muted); flex-shrink:0;">▼</span>
-          </button>
-          <input type="hidden" id="quick-input-date" value="" />
-        </div>
-        <div>
-          <label class="quick-meta-label"><span>🏢 Beban WO</span></label>
-          <button type="button" id="btn-open-wo-picker" class="quick-meta-btn">
-            <span id="quick-wo-label" class="quick-meta-val">-</span>
-            <span style="font-size:10px; color:var(--muted); flex-shrink:0;">▼</span>
-          </button>
-          <input type="hidden" id="quick-input-wo" value="" />
-        </div>
-      </div>
-
-      <div id="quick-date-warning" style="display:none; margin-bottom:8px; padding:6px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#b45309; font-size:11px; font-weight:700; line-height:1.35;">
-        ⚠️ Tanggal ini di luar periode ST
-      </div>
-
-      <!-- Quick Live Preview Box -->
-      <div id="quick-preview-box" style="display: none; padding: 8px 12px; background: var(--bp-orange-light); border: 1px solid var(--bp-orange-border); border-radius: 10px; font-size: 11.5px; margin-bottom: 10px;">
-      </div>
-
-      <!-- 2 Tombol Utama: Foto Nota | Simpan -->
-      <input type="file" id="quick-receipt-camera" accept="image/*" capture="environment" style="display:none;" />
-      <input type="file" id="quick-receipt-gallery" accept="image/*" style="display:none;" />
-      <div class="quick-actions-row">
-        <button type="button" id="btn-quick-receipt" class="quick-action-btn quick-photo-btn">
-          <span style="font-size:16px; flex-shrink:0;">📷</span>
-          <span id="quick-receipt-label" style="min-width: 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Foto Nota</span>
-        </button>
-
-        <button type="button" id="btn-quick-save" class="quick-save-btn">
-          <span style="font-size:17px; line-height:1;">＋</span>
-          <span>Simpan</span>
-        </button>
       </div>
     </section>
 
@@ -1065,53 +994,53 @@
     </div>
 
     <div class="quick-capture-body">
-      <!-- Sumber Foto Awal (Tampil saat belum ada foto) -->
-      <div id="camera-source-actions" class="quick-source-grid">
-        <button type="button" id="btn-source-camera" class="quick-source-btn primary">
-          <span style="font-size:20px; line-height:1;">📷</span>
-          <span>Foto Struk</span>
-        </button>
-        <button type="button" id="btn-source-gallery" class="quick-source-btn secondary">
-          <span style="font-size:20px; line-height:1;">🖼️</span>
-          <span>Dari Galeri</span>
-        </button>
-      </div>
-
       <!-- Hidden Real Inputs -->
       <input type="file" id="camera-file-capture" accept="image/*" capture="environment" style="display:none;" />
       <input type="file" id="camera-file-gallery" accept="image/*,application/pdf" style="display:none;" />
 
-      <!-- Preview Ringkas + Status AI (Tampil setelah ada foto) -->
+      <!-- Preview Ringkas + Status Baca Nota (Tampil di atas setelah ada foto) -->
       <div id="camera-preview-box" class="quick-preview-card" style="display:none;">
         <img id="camera-img-preview" src="" alt="Preview nota" class="quick-preview-thumb" />
         <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;">
-          <div id="camera-file-name" style="font-size:11px; color:var(--muted); font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
-          <div id="camera-ai-status" class="quick-ai-status" style="display:none;"></div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
-            <button type="button" id="btn-retake-camera" class="quick-mini-btn">📷 Foto Ulang</button>
-            <button type="button" id="btn-regallery-camera" class="quick-mini-btn">🖼️ Galeri</button>
-            <button type="button" id="btn-clear-camera-file" class="quick-mini-btn danger">Hapus</button>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+            <div id="camera-file-name" style="font-size:11px; color:var(--muted); font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
+            <button type="button" id="btn-clear-camera-file" class="quick-mini-btn danger" style="flex-shrink:0;">Hapus</button>
           </div>
+          <div id="camera-ai-status" class="quick-ai-status" style="display:none;"></div>
         </div>
       </div>
 
-      <!-- Chip Saran AI (Jika user sudah edit manual sebelum AI selesai) -->
-      <div id="camera-ai-hints" class="quick-ai-hints" style="display:none;"></div>
+      <!-- 2 Kolom Atas: Tanggal Nota + Nomor WO -->
+      <div class="quick-two-col" style="margin-bottom:10px;">
+        <div class="form-group" style="margin-bottom:0; min-width:0;">
+          <label class="form-label quick-field-label">
+            <span style="white-space:nowrap;">📅 Tanggal Nota</span>
+            <span id="camera-date-badge" class="quick-date-badge" style="display:none;"></span>
+          </label>
+          <button type="button" id="btn-camera-open-date" class="soft-picker-btn quick-compact-picker">
+            <span id="camera-date-label" style="font-size:12px; font-weight:750; color:#1e293b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Pilih Tanggal</span>
+            <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
+          </button>
+          <input type="hidden" id="camera-date-select" value="" />
+        </div>
 
-      <!-- Nominal (Besar & Mudah Diedit) -->
-      <div class="form-group" style="margin-bottom:10px;">
-        <label class="form-label quick-field-label" for="camera-amount-input">
-          <span>💰 Jumlah Pengeluaran (Rp)</span>
-          <span id="camera-amount-ai-pill" class="quick-ai-pill" style="display:none;">✨ AI</span>
-        </label>
-        <input type="text" id="camera-amount-input" class="form-control quick-amount-field" inputmode="text" placeholder="0 (atau ketik 150k)" autocomplete="off" />
+        <div class="form-group" style="margin-bottom:0; min-width:0;">
+          <label class="form-label quick-field-label">
+            <span style="white-space:nowrap;">🔧 Nomor WO</span>
+          </label>
+          <button type="button" id="btn-trigger-camera-wo" class="soft-picker-btn quick-compact-picker">
+            <span id="camera-wo-label" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:750; font-size:12px;">-</span>
+            <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
+          </button>
+          <input type="hidden" id="camera-wo-input" value="" />
+        </div>
       </div>
 
       <!-- Kategori 3x2 Ringkas -->
       <div class="form-group" style="margin-bottom:10px;">
         <label class="form-label quick-field-label">
           <span>🏷️ Kategori</span>
-          <span id="camera-cat-ai-pill" class="quick-ai-pill" style="display:none;">✨ AI</span>
+          <span id="camera-cat-ai-pill" class="quick-ai-pill" style="display:none;">✨ Otomatis</span>
         </label>
         <div class="category-grid quick-cat-grid" id="camera-cat-grid">
           <div class="cat-btn selected" data-cat="Fuel"><span class="cat-icon">⛽</span>Fuel</div>
@@ -1124,45 +1053,44 @@
         <input type="hidden" id="camera-cat-select" value="Fuel" />
       </div>
 
-      <!-- 2 Kolom: Tanggal Nota + Nomor WO -->
-      <div class="quick-two-col">
-        <div class="form-group" style="margin-bottom:0; min-width:0;">
-          <label class="form-label quick-field-label">
-            <span>📅 Tanggal Nota</span>
-            <span id="camera-date-badge" style="display:none; font-size:9.5px; font-weight:800; padding:1px 6px; border-radius:6px; white-space:nowrap;"></span>
-          </label>
-          <button type="button" id="btn-camera-open-date" class="soft-picker-btn quick-compact-picker">
-            <span id="camera-date-label" style="font-size:12px; font-weight:750; color:#1e293b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Pilih Tanggal</span>
-            <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
-          </button>
-          <input type="hidden" id="camera-date-select" value="" />
-        </div>
+      <!-- Chip Saran Nota (Jika user sudah edit manual sebelum baca selesai) -->
+      <div id="camera-ai-hints" class="quick-ai-hints" style="display:none;"></div>
 
-        <div class="form-group" style="margin-bottom:0; min-width:0;">
-          <label class="form-label quick-field-label">
-            <span>🔧 Nomor WO</span>
-            <span style="font-size:10px; color:var(--bp-orange); font-weight:750;">Opsional</span>
-          </label>
-          <button type="button" id="btn-trigger-camera-wo" class="soft-picker-btn quick-compact-picker">
-            <span id="camera-wo-label" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:750; font-size:12px;">-</span>
-            <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
-          </button>
-          <input type="hidden" id="camera-wo-input" value="" />
-        </div>
+      <!-- Nominal (Di bagian bawah, dekat jempol) -->
+      <div class="form-group" style="margin-bottom:10px;">
+        <label class="form-label quick-field-label" for="camera-amount-input">
+          <span>💰 Jumlah Pengeluaran (Rp)</span>
+          <span id="camera-amount-ai-pill" class="quick-ai-pill" style="display:none;">✨ Otomatis</span>
+        </label>
+        <input type="text" id="camera-amount-input" class="form-control quick-amount-field" inputmode="text" placeholder="Contoh: 150k atau 1jt" autocomplete="off" />
       </div>
 
-      <!-- Keterangan Ringkas -->
-      <div class="form-group" style="margin-top:10px; margin-bottom:2px;">
+      <!-- Keterangan Ringkas (Di bawah jumlah pengeluaran, kosong default) -->
+      <div class="form-group" style="margin-bottom:2px;">
         <label class="form-label quick-field-label" for="camera-notes-input">
           <span>📝 Keterangan</span>
+          <span style="font-size:10px; color:var(--muted); font-weight:650;">Opsional</span>
         </label>
-        <input type="text" id="camera-notes-input" list="expense-notes-suggestions" class="form-control" placeholder="Nama SPBU / hotel / rute (opsional)" style="height:40px; border-radius:11px; border:1px solid var(--line); padding:0 12px; font-size:13px;" />
+        <input type="text" id="camera-notes-input" list="expense-notes-suggestions" class="form-control" placeholder="Kosongkan untuk pakai keterangan otomatis WO" style="height:38px; border-radius:11px; border:1px solid var(--line); padding:0 12px; font-size:12.5px;" />
       </div>
     </div>
 
-    <div class="btn-row quick-capture-footer">
-      <button type="button" class="btn-secondary" id="btn-cancel-camera" style="height:44px; border-radius:12px; font-weight:750;">Batal</button>
-      <button type="button" class="btn-primary" id="btn-save-camera" style="height:44px; border-radius:12px; font-weight:800; background:var(--btn-gradient);">💾 Simpan</button>
+    <!-- Zona Jempol Paling Bawah: Sumber Foto + Tombol Simpan -->
+    <div class="quick-capture-footer">
+      <div id="camera-source-actions" class="quick-source-grid" style="margin-bottom:8px;">
+        <button type="button" id="btn-source-camera" class="quick-source-btn primary">
+          <span style="font-size:18px; line-height:1;">📷</span>
+          <span id="btn-source-camera-label">Foto Struk</span>
+        </button>
+        <button type="button" id="btn-source-gallery" class="quick-source-btn secondary">
+          <span style="font-size:18px; line-height:1;">🖼️</span>
+          <span id="btn-source-gallery-label">Dari Galeri</span>
+        </button>
+      </div>
+      <div class="btn-row" style="gap:10px;">
+        <button type="button" class="btn-secondary" id="btn-cancel-camera" style="height:44px; border-radius:12px; font-weight:750;">Batal</button>
+        <button type="button" class="btn-primary" id="btn-save-camera" style="height:44px; border-radius:12px; font-weight:800; background:var(--btn-gradient);">💾 Simpan</button>
+      </div>
     </div>
   </div>
 </div>
@@ -1674,27 +1602,6 @@
         ✓ Tautkan ke ST Aktif
       </button>
     </div>
-  </div>
-</div>
-
-<!-- MODAL PILIH SUMBER FOTO NOTA (KAMERA / GALERI) -->
-<div class="modal-backdrop" id="modal-quick-receipt-source" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); align-items:center; justify-content:center; padding:16px; z-index: 1200;">
-  <div class="modal-sheet" style="max-width: 360px;">
-    <div style="text-align:center; margin-bottom:14px;">
-      <div style="font-size:28px; margin-bottom:4px;">📷</div>
-      <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">Pilih Sumber Foto Nota</h3>
-    </div>
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;">
-      <button type="button" id="btn-quick-source-camera" style="padding:14px 10px; border-radius:14px; border:1.5px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-weight:800; font-size:13px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px;">
-        <span style="font-size:22px;">📷</span>
-        <span>Kamera</span>
-      </button>
-      <button type="button" id="btn-quick-source-gallery" style="padding:14px 10px; border-radius:14px; border:1px solid var(--line); background:#f8fafc; color:#334155; font-weight:800; font-size:13px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px;">
-        <span style="font-size:22px;">🖼️</span>
-        <span>Galeri</span>
-      </button>
-    </div>
-    <button type="button" id="btn-close-quick-receipt-source" class="btn-secondary" style="width:100%; height:40px; border-radius:12px; font-weight:750;">Batal</button>
   </div>
 </div>
 

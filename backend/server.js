@@ -2143,7 +2143,7 @@ app.post('/api/receipts/scan', async (req, res) => {
     if (!aiRes.ok) {
       const errBody = await aiRes.text().catch(() => '');
       console.warn(`[ReceiptScan] Upstream HTTP ${aiRes.status}:`, errBody.slice(0, 200));
-      return res.status(502).json({ error: 'Layanan AI scan nota sedang sibuk. Silakan isi manual.' });
+      return res.status(502).json({ error: 'Gagal memindai nota saat ini. Silakan isi manual.' });
     }
 
     const data = await aiRes.json();
@@ -2152,7 +2152,7 @@ app.post('/api/receipts/scan', async (req, res) => {
     const jsonMatch = stripped.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       console.warn('[ReceiptScan] Empty/non-JSON AI content:', { finishReason: data?.choices?.[0]?.finish_reason, rawText: rawText.slice(0, 120) });
-      return res.status(422).json({ error: 'Nota belum terbaca jelas oleh AI. Silakan isi manual.' });
+      return res.status(422).json({ error: 'Nota tidak terbaca jelas. Silakan isi manual.' });
     }
     const parsed = JSON.parse(jsonMatch[0]);
 

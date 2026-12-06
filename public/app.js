@@ -982,9 +982,10 @@ async function loadStDetail(stId) {
     // Populate dropdowns in modals
     populateDateDropdowns();
 
-    // Default semua tanggal terbuka untuk ST yang terkunci (close / on progress)
-    if (locked) {
+    // Default semua tanggal terbuka saat memuat ST baru (hari kosong tetap tampil ringkas 1 baris)
+    if (window.__lastAutoExpandedStId !== currentSt.id || locked) {
       expandedDayIds = new Set(currentDays.map(d => d.id));
+      window.__lastAutoExpandedStId = currentSt.id;
     }
 
     // Render 2-Level Hierarchy
@@ -1680,29 +1681,50 @@ function renderStHierarchy() {
     ? currentDays.filter(day => allExpenses.some(e => e.date === day.date))
     : currentDays;
 
-  if (visibleDays.length > 0) {
-    const allExpanded = visibleDays.every(d => expandedDayIds.has(d.id));
+  const dayHasContent = (day) => {
+    const dayExps = allExpenses.filter(e => e.date === day.date);
+    const hasUpdExp = dayExps.some(e => {
+      const desc = (e.description || '').toUpperCase();
+      const cat = (e.category || '').toUpperCase();
+      return desc.includes('UPD') || desc.includes('UPAH PERJALANAN DINAS') || cat.includes('UPD') || cat.includes('UPAH PERJALANAN DINAS');
+    });
+    const skipPlanUpd = locked || hasUpdExp;
+    return dayExps.length > 0 || (!skipPlanUpd && (day.upd_amount || 0) > 0);
+  };
+
+  const unifiedList = visibleDays.length > 0 ? document.createElement('div') : null;
+  if (unifiedList) {
+    unifiedList.className = 'st-days-unified';
+    const expandableDays = visibleDays.filter(dayHasContent);
+    const allExpanded = expandableDays.length > 0 && expandableDays.every(d => expandedDayIds.has(d.id));
     const unlockBtnHtml = onProgress
-      ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
-          ${locked ? '🔓 Unlock Revisi' : '🔒 Kunci Kembali'}
+      ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:8px; padding:4px 8px; font-size:10.5px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
+          ${locked ? '🔓 Unlock' : '🔒 Kunci'}
         </button>`
       : '';
-    const toggleAllBtnHtml = `<button type="button" onclick="toggleAllDayAccordions(${!allExpanded})" style="background:#ffffff; border:1px solid var(--line); border-radius:10px; padding:5px 10px; font-size:11px; font-weight:750; color:var(--bp-orange-dark); cursor:pointer;">
-        ${allExpanded ? '▲ Tutup Semua' : '▼ Buka Semua'}
-      </button>`;
-    const toolbar = document.createElement('div');
-    toolbar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:0 2px;';
-    toolbar.innerHTML = `
-      <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📅 ${onProgress ? 'On Progress' : (finished ? 'Histori Pengeluaran' : 'Rincian Harian')} (${visibleDays.length} Hari)</span>
+    const toggleAllBtnHtml = expandableDays.length > 0
+      ? `<button type="button" class="st-days-unified-action" onclick="toggleAllDayAccordions(${!allExpanded})">
+          ${allExpanded ? 'Tutup Semua' : 'Buka Semua'}
+        </button>`
+      : '';
+    const headTitle = onProgress ? 'Dalam Proses' : (finished ? 'Riwayat Transaksi' : 'Aktivitas Harian');
+    const unifiedHead = document.createElement('div');
+    unifiedHead.className = 'st-days-unified-head';
+    unifiedHead.innerHTML = `
+      <div class="st-days-unified-title-wrap">
+        <span class="st-days-unified-title">${headTitle}</span>
+        <span class="st-days-unified-count">${visibleDays.length} Hari</span>
+      </div>
       <div style="display:flex; align-items:center; gap:6px;">
         ${unlockBtnHtml}
         ${toggleAllBtnHtml}
       </div>
     `;
-    container.appendChild(toolbar);
+    unifiedList.appendChild(unifiedHead);
+    container.appendChild(unifiedList);
   }
 
-  visibleDays.forEach((day, idx) => {
+  visibleDays.forEach((day) => {
     const d = new Date(day.date);
     const dayExps = allExpenses.filter(e => e.date === day.date);
 
@@ -1717,24 +1739,31 @@ function renderStHierarchy() {
     let dayTotal = skipDailyPlanUpd ? 0 : (day.upd_amount || 0);
     dayExps.forEach(e => dayTotal += e.amount);
 
-    const isExpanded = expandedDayIds.has(day.id);
+    const hasContent = dayExps.length > 0 || (!skipDailyPlanUpd && (day.upd_amount || 0) > 0);
+    const isExpanded = hasContent && expandedDayIds.has(day.id);
 
-    // Date Group Accordion Card
+    // Date Row inside Unified Timeline Panel
     const card = document.createElement('div');
-    card.className = `date-group ${isExpanded ? 'expanded' : ''}`;
+    card.className = `date-group ${hasContent ? 'has-tx' : 'date-group--empty'} ${isExpanded ? 'expanded' : ''}`;
 
-    // 1. Level 1: Tanggal Header (KLIK UNTUK EXPAND / COLLAPSE)
+    // 1. Level 1: Tanggal Header (Expandable hanya jika ada transaksi/UPD; hari kosong tetap ringkas 1 baris)
     const header = document.createElement('div');
     header.className = 'date-group-header';
-    header.onclick = () => toggleDayAccordion(day.id);
+    if (hasContent) {
+      header.onclick = () => toggleDayAccordion(day.id);
+    }
 
     const addIconBtnHtml = !locked
-      ? `<button type="button" title="Tambah Nota / Pengeluaran" onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.id})" style="width:26px; height:26px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#2563eb; font-size:15px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-left:8px;">+</button>`
+      ? `<button type="button" title="Tambah Nota / Pengeluaran" onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.id})" style="width:24px; height:24px; border-radius:7px; border:1px solid #cbd5e1; background:#f8fafc; color:var(--bp-orange); font-size:14px; font-weight:750; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-left:8px;">+</button>`
+      : '';
+
+    const chevronHtml = hasContent
+      ? '<span class="date-chevron">▶</span>'
       : '';
 
     header.innerHTML = `
       <div class="date-header-left">
-        <span class="date-chevron">▶</span>
+        ${chevronHtml}
         <div class="date-badge">${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]}</div>
       </div>
       <div class="date-right-box" style="display:flex; align-items:center;">
@@ -1744,122 +1773,119 @@ function renderStHierarchy() {
     `;
     card.appendChild(header);
 
-    // Collapsible Body
-    const collapseBody = document.createElement('div');
-    collapseBody.className = 'date-collapse-body';
+    if (hasContent) {
+      // Collapsible Body
+      const collapseBody = document.createElement('div');
+      collapseBody.className = 'date-collapse-body';
 
-    // 2. Level 2: List Pengeluaran pada Hari Ini (Termasuk UPD)
-    const txList = document.createElement('div');
-    txList.className = 'tx-list';
+      // 2. Level 2: List Pengeluaran pada Hari Ini (Termasuk UPD)
+      const txList = document.createElement('div');
+      txList.className = 'tx-list';
 
-    // Item UPD (Harian) - WO melekat pada baris UPD ini (lewati jika sudah ada UPD di expenses / ST sudah close)
-    if (day.upd_amount > 0 && !skipDailyPlanUpd) {
-      const updRow = document.createElement('div');
-      updRow.className = 'tx-item';
-      updRow.title = 'Klik untuk mengatur WO atau tarif UPD hari ini';
-      updRow.onclick = (e) => {
-        e.stopPropagation();
-        openEditDayWoModal(day.id);
-      };
+      // Item UPD (Harian) - WO melekat pada baris UPD ini (lewati jika sudah ada UPD di expenses / ST sudah close)
+      if (day.upd_amount > 0 && !skipDailyPlanUpd) {
+        const updRow = document.createElement('div');
+        updRow.className = 'tx-item';
+        updRow.title = 'Klik untuk mengatur WO atau tarif UPD hari ini';
+        updRow.onclick = (e) => {
+          e.stopPropagation();
+          openEditDayWoModal(day.id);
+        };
 
-      const updWoChip = day.wo_number 
-        ? `<span class="wo-chip" style="background:#e0f2fe; color:#0369a1; border-color:#bae6fd;">WO #${day.wo_number}</span>`
-        : `<span class="wo-chip" style="background:#f1f5f9; color:#64748b; border:1px dashed #cbd5e1;">+ Atur WO</span>`;
+        const updWoChip = day.wo_number
+          ? `<span class="wo-chip" style="background:#e0f2fe; color:#0369a1; border-color:#bae6fd;">WO #${day.wo_number}</span>`
+          : `<span class="wo-chip" style="background:#f1f5f9; color:#64748b; border:1px dashed #cbd5e1;">+ Atur WO</span>`;
 
-      updRow.innerHTML = `
-        <div class="tx-left">
-          <div class="tx-icon-box" style="background:var(--bp-orange-soft); color:var(--bp-orange-dark);">💼</div>
-          <div>
-            <div class="tx-name" style="display:flex; align-items:center; gap:6px;">
-              <span>UPD (Uang Perjalanan Dinas)</span>
-            </div>
-            <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
-              ${updWoChip}
-              <span>${day.job_description || (day.upd_amount === 132500 ? 'Menginap' : 'Lokal')}</span>
+        updRow.innerHTML = `
+          <div class="tx-left">
+            <div class="tx-icon-box" style="background:var(--bp-orange-soft); color:var(--bp-orange-dark);">💼</div>
+            <div>
+              <div class="tx-name" style="display:flex; align-items:center; gap:6px;">
+                <span>UPD (Uang Perjalanan Dinas)</span>
+              </div>
+              <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
+                ${updWoChip}
+                <span>${day.job_description || (day.upd_amount === 132500 ? 'Menginap' : 'Lokal')}</span>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="tx-right">
-          <div class="tx-val">${fmtRp(day.upd_amount)}</div>
-          <span class="tag-auto" style="cursor:pointer;" title="Klik untuk edit">✏️ Edit</span>
-        </div>
-      `;
-      txList.appendChild(updRow);
-    }
-
-    // Item-Item Pengeluaran Riil (WO melekat langsung pada masing-masing item pengeluaran)
-    dayExps.forEach(exp => {
-      const isSelected = selectedExpenseIds.has(exp.id);
-      const row = document.createElement('div');
-      row.className = 'tx-item';
-      if (isBulkSelectMode && isSelected) {
-        row.style.background = '#eff6ff';
-        row.style.borderColor = '#93c5fd';
+          <div class="tx-right">
+            <div class="tx-val">${fmtRp(day.upd_amount)}</div>
+            <span class="tag-auto" style="cursor:pointer;" title="Klik untuk edit">✏️ Edit</span>
+          </div>
+        `;
+        txList.appendChild(updRow);
       }
-      row.title = isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau menghapus pengeluaran ini';
-      attachLongPressBulkSelect(row, exp.id);
-      row.onclick = (e) => {
-        e.stopPropagation();
-        if (row._longPressTriggered) {
-          row._longPressTriggered = false;
-          return;
+
+      // Item-Item Pengeluaran Riil (WO melekat langsung pada masing-masing item pengeluaran)
+      dayExps.forEach(exp => {
+        const isSelected = selectedExpenseIds.has(exp.id);
+        const row = document.createElement('div');
+        row.className = 'tx-item';
+        if (isBulkSelectMode && isSelected) {
+          row.style.background = '#eff6ff';
+          row.style.borderColor = '#93c5fd';
         }
-        if (isBulkSelectMode) {
-          if (selectedExpenseIds.has(exp.id)) selectedExpenseIds.delete(exp.id);
-          else selectedExpenseIds.add(exp.id);
-          updateBulkActionBar();
-          renderStHierarchy();
-          return;
-        }
-        openEditExpenseModal(exp);
-      };
+        row.title = isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau menghapus pengeluaran ini';
+        attachLongPressBulkSelect(row, exp.id);
+        row.onclick = (e) => {
+          e.stopPropagation();
+          if (row._longPressTriggered) {
+            row._longPressTriggered = false;
+            return;
+          }
+          if (isBulkSelectMode) {
+            if (selectedExpenseIds.has(exp.id)) selectedExpenseIds.delete(exp.id);
+            else selectedExpenseIds.add(exp.id);
+            updateBulkActionBar();
+            renderStHierarchy();
+            return;
+          }
+          openEditExpenseModal(exp);
+        };
 
-      const icon = catIcons[exp.category] || '🧾';
-      const receiptHtml = exp.receipt_path 
-        ? `<a href="${exp.receipt_path}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>` 
-        : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
+        const icon = catIcons[exp.category] || '🧾';
+        const receiptHtml = exp.receipt_path
+          ? `<a href="${exp.receipt_path}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>`
+          : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
 
-      const expWoChip = exp.wo_number 
-        ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>`
-        : `<span class="wo-chip" style="background:#f8fafc; color:#94a3b8; border:1px dashed #cbd5e1;">Tanpa WO</span>`;
+        const expWoChip = exp.wo_number
+          ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>`
+          : `<span class="wo-chip" style="background:#f8fafc; color:#94a3b8; border:1px dashed #cbd5e1;">Tanpa WO</span>`;
 
-      const checkboxHtml = isBulkSelectMode
-        ? `<input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation();" onchange="if(this.checked) selectedExpenseIds.add(${exp.id}); else selectedExpenseIds.delete(${exp.id}); updateBulkActionBar(); renderStHierarchy();" style="width:18px; height:18px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
-        : '';
+        const checkboxHtml = isBulkSelectMode
+          ? `<input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation();" onchange="if(this.checked) selectedExpenseIds.add(${exp.id}); else selectedExpenseIds.delete(${exp.id}); updateBulkActionBar(); renderStHierarchy();" style="width:18px; height:18px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
+          : '';
 
-      row.innerHTML = `
-        <div class="tx-left">
-          ${checkboxHtml}
-          <div class="tx-icon-box">${icon}</div>
-          <div>
-            <div class="tx-name">${escapeHtml(exp.category)}</div>
-            <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
-              ${expWoChip}
-              <span>${escapeHtml(exp.keterangan || '-')}</span>
+        const ketHtml = exp.keterangan && exp.keterangan.trim()
+          ? `<span>${escapeHtml(exp.keterangan)}</span>`
+          : '';
+
+        row.innerHTML = `
+          <div class="tx-left">
+            ${checkboxHtml}
+            <div class="tx-icon-box">${icon}</div>
+            <div>
+              <div class="tx-name">${escapeHtml(exp.category)}</div>
+              <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
+                ${expWoChip}
+                ${ketHtml}
+              </div>
             </div>
           </div>
-        </div>
-        <div class="tx-right">
-          <div class="tx-val">${fmtRp(exp.amount)}</div>
-          <div>${receiptHtml}</div>
-        </div>
-      `;
-      txList.appendChild(row);
-    });
+          <div class="tx-right">
+            <div class="tx-val">${fmtRp(exp.amount)}</div>
+            <div>${receiptHtml}</div>
+          </div>
+        `;
+        txList.appendChild(row);
+      });
 
-    if (dayExps.length === 0 && (!day.upd_amount || day.upd_amount === 0)) {
-      txList.innerHTML = `
-        <div style="padding:14px; text-align:center; color:var(--muted); font-size:12px;">
-          Belum ada transaksi di tanggal ini.
-        </div>
-      `;
+      collapseBody.appendChild(txList);
+      card.appendChild(collapseBody);
     }
 
-    // Tombol tambah pengeluaran sudah dipindahkan ke ikon '+' yang clean di samping header tanggal
-
-    collapseBody.appendChild(txList);
-    card.appendChild(collapseBody);
-    container.appendChild(card);
+    (unifiedList || container).appendChild(card);
   });
 
   // ==================== SEKSI NON-ST (STAGING / DI LUAR PERIODE ST) ====================
@@ -2396,10 +2422,15 @@ function updateEditWoTriggerCard(woNumber) {
 
 let activeWoPickerTarget = 'edit-day'; // 'edit-day', 'manual', 'edit-expense', 'split-day-*', 'header-search'
 let woPickerReturnModalId = null;
+let woPickerOriginPage = 'home';
 
 async function openWoPickerFor(target, returnModalId = null) {
   activeWoPickerTarget = target;
   woPickerReturnModalId = returnModalId;
+  if (typeof window.getCurrentInlinePage === 'function') {
+    const curPage = window.getCurrentInlinePage();
+    if (curPage && curPage !== 'wo') woPickerOriginPage = curPage;
+  }
   if (returnModalId) {
     closeModal(returnModalId);
   }
@@ -2425,18 +2456,18 @@ async function openWoPickerFor(target, returnModalId = null) {
 
 function closeWoPickerAndReturn() {
   if (activeWoPickerTarget === 'pengajuan') {
-    showInlinePage('pengajuan');
+    showInlinePage('pengajuan', { preserveScroll: true });
     return;
   }
   if (activeWoPickerTarget && activeWoPickerTarget.startsWith('lembur-row-')) {
-    showInlinePage('lembur');
+    showInlinePage('lembur', { preserveScroll: true });
     return;
   }
   if (activeWoPickerTarget && (activeWoPickerTarget === 'split-all' || activeWoPickerTarget.startsWith('split-day-'))) {
-    showInlinePage('split');
+    showInlinePage('split', { preserveScroll: true });
     return;
   }
-  showInlinePage('home');
+  showInlinePage(woPickerOriginPage || 'home', { preserveScroll: true });
   if (woPickerReturnModalId) {
     const modalToRestore = woPickerReturnModalId;
     woPickerReturnModalId = null;
@@ -2793,8 +2824,8 @@ function setupEventListeners() {
     const parsed = parseTextToExpense(text);
     const activeCat = selectedQuickCategory || '⚠️ Pilih Kategori';
     const catColor = selectedQuickCategory ? '#15803d' : '#b45309';
-    const dateVal = document.getElementById('quick-input-date').value;
-    const woVal = document.getElementById('quick-input-wo').value;
+    const dateVal = document.getElementById('quick-input-date')?.value || getTodayDateStr();
+    const woVal = document.getElementById('quick-input-wo')?.value || '';
     const day = currentDays.find(d => d.date === dateVal);
     const finalWo = woVal || (day ? day.wo_number : '-');
 
@@ -3064,16 +3095,18 @@ function setupEventListeners() {
   const resetCameraFilePreview = () => {
     selectedCameraFile = null;
     cameraScanSeq += 1;
-    const sourceActions = document.getElementById('camera-source-actions');
     const previewBox = document.getElementById('camera-preview-box');
     const aiStatusEl = document.getElementById('camera-ai-status');
     const hintsEl = document.getElementById('camera-ai-hints');
     const amountEl = document.getElementById('camera-amount-input');
-    if (sourceActions) sourceActions.style.display = 'grid';
+    const camLbl = document.getElementById('btn-source-camera-label');
+    const galLbl = document.getElementById('btn-source-gallery-label');
     if (previewBox) previewBox.style.display = 'none';
     if (aiStatusEl) { aiStatusEl.style.display = 'none'; aiStatusEl.textContent = ''; }
     if (hintsEl) { hintsEl.style.display = 'none'; hintsEl.innerHTML = ''; }
     if (amountEl) amountEl.classList.remove('ai-scanning');
+    if (camLbl) camLbl.textContent = 'Foto Struk';
+    if (galLbl) galLbl.textContent = 'Dari Galeri';
     document.getElementById('camera-file-capture').value = '';
     document.getElementById('camera-file-gallery').value = '';
   };
@@ -3106,8 +3139,8 @@ function setupEventListeners() {
 
   // Shortcut UPD: 79.500 (UPD Standar) & 132.500 (UPD FULL / Menginap)
   const applyQuickUpd = async (amount, label) => {
-    const dateVal = document.getElementById('quick-input-date').value || getTodayDateStr();
-    const woVal = document.getElementById('quick-input-wo').value;
+    const dateVal = document.getElementById('quick-input-date')?.value || getTodayDateStr();
+    const woVal = document.getElementById('quick-input-wo')?.value || '';
     const day = currentDays.find(d => d.date === dateVal);
     
     if (!currentSt) {
@@ -3167,8 +3200,8 @@ function setupEventListeners() {
 
     const parsed = parseTextToExpense(text);
 
-    const dateVal = document.getElementById('quick-input-date').value;
-    const woVal = document.getElementById('quick-input-wo').value;
+    const dateVal = document.getElementById('quick-input-date')?.value || getTodayDateStr();
+    const woVal = document.getElementById('quick-input-wo')?.value || '';
     const day = currentDays.find(d => d.date === dateVal);
     const assignedWo = woVal || (day ? day.wo_number : '');
 
@@ -3376,7 +3409,7 @@ function setupEventListeners() {
       return;
     }
 
-    setStatus('⏳ AI sedang membaca tanggal, kategori & nominal...');
+    setStatus('⏳ Sedang membaca nota...');
     amountInput?.classList.add('ai-scanning');
 
     try {
@@ -3406,7 +3439,7 @@ function setupEventListeners() {
           amountInput.value = rounded.toLocaleString('id-ID');
           setCameraAiPill('amount', true);
         } else if (amountInput && parseAmountShorthand(amountInput.value) !== rounded) {
-          appendCameraAiHint(`✨ Pakai Nominal AI: Rp ${rounded.toLocaleString('id-ID')}`, () => {
+          appendCameraAiHint(`✨ Pakai nominal nota: Rp ${rounded.toLocaleString('id-ID')}`, () => {
             amountInput.value = rounded.toLocaleString('id-ID');
             setCameraAiPill('amount', true);
           });
@@ -3419,7 +3452,7 @@ function setupEventListeners() {
           setCameraCategory(parsed.category);
           setCameraAiPill('cat', true);
         } else if (currentCat !== parsed.category) {
-          appendCameraAiHint(`✨ Pakai Kategori AI: ${parsed.category}`, () => {
+          appendCameraAiHint(`✨ Pakai kategori nota: ${parsed.category}`, () => {
             setCameraCategory(parsed.category);
             setCameraAiPill('cat', true);
           });
@@ -3432,16 +3465,14 @@ function setupEventListeners() {
           updateCameraDateLabel(parsed.receiptDate);
           syncCameraWoForDate(parsed.receiptDate);
         } else if (currentDate !== parsed.receiptDate) {
-          appendCameraAiHint(`✨ Pakai Tgl Nota: ${formatShortDate(parsed.receiptDate)}`, () => {
+          appendCameraAiHint(`✨ Pakai tanggal nota: ${formatShortDate(parsed.receiptDate)}`, () => {
             updateCameraDateLabel(parsed.receiptDate);
             syncCameraWoForDate(parsed.receiptDate);
           });
         }
       }
 
-      if (notesInput && parsed.merchant && !cameraUserTouched.notes) {
-        notesInput.value = String(parsed.merchant).trim().slice(0, 100);
-      }
+      // Biarkan Keterangan kosong default agar memakai fallback keterangan lengkap saat deklarasi jika tidak diisi manual
 
       if (!hasTotal && !hasCategory && !hasDate) {
         setStatus(`📷 Nota kurang jelas (${sourceName}). Silakan lengkapi manual.`);
@@ -3451,11 +3482,11 @@ function setupEventListeners() {
           hasTotal ? `Rp ${Math.round(total).toLocaleString('id-ID')}` : null,
           hasDate ? formatShortDate(parsed.receiptDate) : null,
         ].filter(Boolean);
-        setStatus(`✨ Terdeteksi AI: ${summaryParts.join(' • ')}`, 'success');
+        setStatus(`✨ Terbaca: ${summaryParts.join(' • ')}`, 'success');
       }
     } catch (err) {
       if (scanSeq !== cameraScanSeq) return;
-      setStatus(`📷 ${err?.message || `Gagal deteksi AI (${sourceName})`}. Silakan isi manual.`);
+      setStatus(`📷 ${err?.message || `Nota tidak terbaca (${sourceName})`}. Silakan isi manual.`);
     } finally {
       if (scanSeq === cameraScanSeq) {
         amountInput?.classList.remove('ai-scanning');
@@ -3469,11 +3500,13 @@ function setupEventListeners() {
     cameraScanSeq += 1;
     const currentSeq = cameraScanSeq;
 
-    const sourceActions = document.getElementById('camera-source-actions');
     const previewBox = document.getElementById('camera-preview-box');
     const imgPreview = document.getElementById('camera-img-preview');
-    if (sourceActions) sourceActions.style.display = 'none';
+    const camLbl = document.getElementById('btn-source-camera-label');
+    const galLbl = document.getElementById('btn-source-gallery-label');
     if (previewBox) previewBox.style.display = 'flex';
+    if (camLbl) camLbl.textContent = 'Foto Ulang';
+    if (galLbl) galLbl.textContent = 'Ganti Galeri';
     document.getElementById('camera-file-name').textContent = `Bukti (${sourceName}): ${file.name}`;
 
     if (file.type.startsWith('image/')) {
@@ -3592,7 +3625,7 @@ function setupEventListeners() {
     formData.append('date', dateVal);
     formData.append('category', categoryVal);
     formData.append('amount', amount);
-    formData.append('keterangan', notesVal || categoryVal);
+    formData.append('keterangan', notesVal);
     formData.append('wo_number', document.getElementById('camera-wo-input').value.trim() || (day ? day.wo_number : ''));
 
     if (saveBtn) {
@@ -3992,25 +4025,38 @@ function setupEventListeners() {
     });
   };
 
-  const showInlinePage = (pageName) => {
-    try { localStorage.setItem('st_active_page', pageName); } catch {}
-    const mainContent = document.querySelector('.main-content');
-    const reviewSec = document.getElementById('review-inline-section');
-    const stSec = document.getElementById('st-inline-section');
-    const pengajuanSec = document.getElementById('pengajuan-inline-section');
-    const lemburSec = document.getElementById('lembur-inline-section');
-    const woSec = document.getElementById('wo-inline-section');
-    const splitSec = document.getElementById('split-inline-section');
-    const settingsSec = document.getElementById('settings-inline-section');
+  let currentInlinePage = 'home';
+  const inlinePageScrollState = {};
 
-    if (mainContent) mainContent.style.display = 'none';
-    if (reviewSec) reviewSec.style.display = 'none';
-    if (stSec) stSec.style.display = 'none';
-    if (pengajuanSec) pengajuanSec.style.display = 'none';
-    if (lemburSec) lemburSec.style.display = 'none';
-    if (woSec) woSec.style.display = 'none';
-    if (splitSec) splitSec.style.display = 'none';
-    if (settingsSec) settingsSec.style.display = 'none';
+  const getInlineSectionConfig = () => ({
+    home: { el: document.querySelector('.main-content'), display: 'block' },
+    split: { el: document.getElementById('split-inline-section'), display: 'block' },
+    review: { el: document.getElementById('review-inline-section'), display: 'block' },
+    st: { el: document.getElementById('st-inline-section'), display: 'flex' },
+    pengajuan: { el: document.getElementById('pengajuan-inline-section'), display: 'block' },
+    lembur: { el: document.getElementById('lembur-inline-section'), display: 'block' },
+    wo: { el: document.getElementById('wo-inline-section'), display: 'flex' },
+    settings: { el: document.getElementById('settings-inline-section'), display: 'block' },
+  });
+
+  window.getCurrentInlinePage = () => currentInlinePage;
+
+  const showInlinePage = (pageName, options = {}) => {
+    const sections = getInlineSectionConfig();
+    const prevCfg = sections[currentInlinePage];
+    if (prevCfg?.el && prevCfg.el.style.display !== 'none') {
+      inlinePageScrollState[currentInlinePage] = {
+        scrollTop: prevCfg.el.scrollTop || 0,
+        windowY: window.scrollY || 0,
+      };
+    }
+
+    currentInlinePage = pageName;
+    try { localStorage.setItem('st_active_page', pageName); } catch {}
+
+    Object.values(sections).forEach((cfg) => {
+      if (cfg.el) cfg.el.style.display = 'none';
+    });
 
     document.getElementById('nav-tab-home')?.classList.toggle('active', pageName === 'home');
     document.getElementById('nav-tab-split')?.classList.toggle('active', pageName === 'split');
@@ -4024,31 +4070,21 @@ function setupEventListeners() {
           : null
     );
 
-    if (pageName === 'home' && mainContent) {
-      mainContent.style.display = 'block';
-      mainContent.scrollTop = 0;
-    } else if (pageName === 'split' && splitSec) {
-      splitSec.style.display = 'block';
-      splitSec.scrollTop = 0;
-    } else if (pageName === 'review' && reviewSec) {
-      reviewSec.style.display = 'block';
-      reviewSec.scrollTop = 0;
-    } else if (pageName === 'st' && stSec) {
-      stSec.style.display = 'flex';
-      stSec.scrollTop = 0;
-    } else if (pageName === 'pengajuan' && pengajuanSec) {
-      pengajuanSec.style.display = 'block';
-      pengajuanSec.scrollTop = 0;
-    } else if (pageName === 'lembur' && lemburSec) {
-      lemburSec.style.display = 'block';
-      lemburSec.scrollTop = 0;
-    } else if (pageName === 'wo' && woSec) {
-      woSec.style.display = 'flex';
-      woSec.scrollTop = 0;
-    } else if (pageName === 'settings' && settingsSec) {
-      renderSettingsPage();
-      settingsSec.style.display = 'block';
-      settingsSec.scrollTop = 0;
+    const targetCfg = sections[pageName];
+    if (!targetCfg?.el) return;
+    if (pageName === 'settings') renderSettingsPage();
+    targetCfg.el.style.display = targetCfg.display;
+
+    if (options.preserveScroll) {
+      const saved = inlinePageScrollState[pageName] || { scrollTop: 0, windowY: 0 };
+      targetCfg.el.scrollTop = saved.scrollTop;
+      if (saved.windowY > 0) window.scrollTo(0, saved.windowY);
+      requestAnimationFrame(() => {
+        targetCfg.el.scrollTop = saved.scrollTop;
+        if (saved.windowY > 0) window.scrollTo(0, saved.windowY);
+      });
+    } else {
+      targetCfg.el.scrollTop = 0;
     }
   };
   window.showInlinePage = showInlinePage;

@@ -220,9 +220,17 @@ body {
 .brand-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: 0;
   cursor: pointer;
+}
+
+.brand-logo {
+  height: 36px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .top-actions {
@@ -265,6 +273,9 @@ body {
   .top-pill-btn {
     padding: 0 8px;
     font-size: 11.5px;
+  }
+  .brand-logo {
+    height: 32px;
   }
 }
 
@@ -490,7 +501,141 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Date Group Accordion (Level 1) */
+/* Unified Continuous List for ST Daily Breakdown */
+.st-days-unified {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  margin: 0 16px 14px;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+}
+
+.st-days-unified-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 14px 6px;
+}
+
+.st-days-unified-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.st-days-unified-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+
+.st-days-unified-count {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bp-orange-light);
+  color: var(--bp-orange-dark);
+}
+
+.st-days-unified-action {
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  font-weight: 750;
+  color: var(--bp-orange);
+  cursor: pointer;
+  font-family: inherit;
+  border-radius: 8px;
+}
+
+.st-days-unified-action:hover {
+  background: var(--bp-orange-light);
+}
+
+.st-days-unified .date-group {
+  position: relative;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.st-days-unified .date-group.has-tx {
+  border-top: 2px solid #e2e8f0;
+}
+
+.st-days-unified .date-group.has-tx:first-of-type {
+  border-top: 2px solid #e2e8f0;
+}
+
+.st-days-unified .date-group.expanded {
+  box-shadow: none;
+}
+
+.st-days-unified .date-group-header {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  padding: 10px 14px;
+}
+
+.st-days-unified .date-header-left {
+  gap: 6px;
+}
+
+.st-days-unified .date-group-header:hover {
+  background: rgba(248, 250, 252, 0.85);
+}
+
+.st-days-unified .date-group--empty .date-group-header {
+  padding: 5px 14px;
+  min-height: 32px;
+  cursor: default;
+}
+
+.st-days-unified .date-group--empty .date-group-header:hover {
+  background: #fafbfc;
+}
+
+.st-days-unified .date-group--empty .date-badge {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.st-days-unified .date-group--empty .date-total {
+  font-size: 12px;
+  font-weight: 650;
+  color: #94a3b8;
+}
+
+.st-days-unified .tx-list {
+  position: relative;
+  z-index: 1;
+  padding: 0 14px 8px 14px;
+}
+
+.st-days-unified .tx-item {
+  padding: 7px 0;
+  border-bottom: none;
+}
+
+.st-days-unified .tx-icon-box {
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
+  border-radius: 9px;
+}
+
+/* Date Group Accordion (Standalone e.g. Non-ST Staging) */
 .date-group {
   background: #ffffff;
   border: 1px solid var(--line);
@@ -624,6 +769,8 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  flex: 1;
 }
 
 .tx-icon-box {
@@ -664,6 +811,9 @@ body {
 
 .tx-right {
   text-align: right;
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: 8px;
 }
 
 .tx-val {
@@ -1326,10 +1476,24 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 750;
   color: #475569;
   margin-bottom: 4px;
+  min-height: 18px;
+}
+
+.quick-date-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 78px;
+  flex-shrink: 1;
 }
 
 .quick-ai-pill {
@@ -1380,9 +1544,8 @@ body {
 }
 
 .quick-capture-footer {
-  gap: 10px;
-  margin-top: 10px;
-  padding-top: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
   flex-shrink: 0;
 }
