@@ -1655,76 +1655,118 @@ body {
   font-weight: 800;
 }
 
-.pengajuan-tags-wrap {
-  display: flex;
-  flex-wrap: wrap;
+.pengajuan-um-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
-  margin-bottom: 6px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 13px;
 }
 
-.pengajuan-tag-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.pengajuan-um-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 9px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.pengajuan-um-btn.active {
+  background: var(--btn-gradient);
+  color: #ffffff;
+  font-weight: 800;
+  border-color: var(--bp-orange);
+  box-shadow: 0 4px 12px var(--accent-glow-sm);
+}
+
+.pengajuan-rincian-summary {
+  margin-top: 12px;
+  padding: 11px 13px;
+  border-radius: 14px;
   background: var(--bp-orange-light);
   border: 1px solid var(--bp-orange-border);
-  color: var(--bp-orange-dark);
-  font-size: 11.5px;
-  font-weight: 750;
-  padding: 4px 8px 4px 10px;
-  border-radius: 999px;
-  max-width: 100%;
-  line-height: 1.25;
 }
 
-.pengajuan-tag-pill span {
+.pengajuan-rincian-summary-head {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--bp-orange-dark);
+  margin-bottom: 8px;
+}
+
+.pengajuan-rincian-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pengajuan-rincian-item-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #334155;
+}
+
+.pengajuan-rincian-item-label {
+  font-weight: 650;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.pengajuan-tag-remove {
-  border: 0;
-  background: rgba(194, 65, 12, 0.14);
-  color: var(--bp-orange-dark);
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  font-size: 13px;
+.pengajuan-rincian-item-val {
   font-weight: 800;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  padding: 0;
-}
-
-.pengajuan-add-tag-btn {
-  height: 40px;
-  padding: 0 11px;
-  border-radius: 12px;
-  border: 1px solid var(--bp-orange-border);
-  background: var(--bp-orange-light);
-  color: var(--bp-orange-dark);
-  font-size: 11.5px;
-  font-weight: 800;
-  font-family: inherit;
-  cursor: pointer;
+  color: #0f172a;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.pengajuan-add-tag-btn:active {
-  transform: scale(0.97);
+.pengajuan-rincian-empty {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.pengajuan-rincian-summary-total {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--bp-orange-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pengajuan-rincian-summary-total span {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--bp-orange-dark);
+}
+
+.pengajuan-rincian-summary-total strong {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--bp-orange-dark);
+  white-space: nowrap;
 }
 
 .pengajuan-autocomplete-menu {
   position: absolute;
   top: calc(100% + 4px);
-  left: 0;
-  right: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(330px, calc(100vw - 44px));
   max-height: 220px;
   overflow-y: auto;
   background: #ffffff;
