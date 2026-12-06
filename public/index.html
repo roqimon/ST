@@ -112,7 +112,7 @@
       </div>
     </section>
 
-    <!-- Bulk Action Bar (muncul saat mode bulk select aktif) -->
+    <!-- Bulk Action Bar (muncul saat mode bulk select aktif setelah tekan tahan >500ms pada item/header grup) -->
     <div id="bulk-action-bar" style="display:none; position:sticky; top:0; z-index:50; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; margin-bottom:10px; background:#eff6ff; border:1px solid #93c5fd; border-radius:12px; flex-wrap:wrap; box-shadow:0 4px 12px rgba(37,99,235,0.15);">
       <span id="bulk-selected-count" style="font-size:12px; font-weight:800; color:#1d4ed8;">0 dipilih</span>
       <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -158,7 +158,7 @@
       <button type="button" id="review-view-date" class="seg-tab" style="background:transparent; color:#475569;">📅 Per Tanggal</button>
     </div>
 
-    <!-- Bulk Action Bar (Muncul saat tekan tahan >300ms pada header grup) -->
+    <!-- Bulk Action Bar (Muncul saat tekan tahan >500ms pada item/header grup) -->
     <div id="review-bulk-actions" style="display:none; align-items:center; gap:6px; justify-content:flex-end; margin-bottom:10px;">
       <button type="button" id="btn-review-bulk-all" style="padding:6px 10px; border-radius:10px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:11.5px; font-weight:700; cursor:pointer;">Pilih Semua</button>
       <button type="button" id="btn-review-bulk-delete" style="padding:6px 12px; border-radius:10px; border:0; background:#ef4444; color:#fff; font-size:11.5px; font-weight:800; cursor:pointer;">🗑️ Hapus (0)</button>
@@ -1645,6 +1645,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261206_0740"></script>
+<script src="app.js?v=20261206_1645"></script>
 </body>
 </html>

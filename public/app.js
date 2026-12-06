@@ -1575,26 +1575,30 @@ function updateBulkActionBar() {
   }
 }
 
-function attachLongPressBulkSelect(row, expId) {
+const BULK_LONG_PRESS_MS = 550;
+
+function attachLongPress(el, { isDisabled, onTrigger, delay = BULK_LONG_PRESS_MS }) {
+  if (!el) return;
   let timer = null;
   let startX = 0;
   let startY = 0;
-  row.style.userSelect = 'none';
-  row.style.webkitUserSelect = 'none';
+  el.style.userSelect = 'none';
+  el.style.webkitUserSelect = 'none';
+  el.style.webkitTouchCallout = 'none';
 
   const start = (e) => {
-    if (isBulkSelectMode) return;
+    if (isDisabled && isDisabled()) return;
     if (e.type === 'mousedown' && e.button !== 0) return;
     if (e.touches && e.touches[0]) {
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
     }
-    row._longPressTriggered = false;
+    el._longPressTriggered = false;
     timer = setTimeout(() => {
-      row._longPressTriggered = true;
-      selectedExpenseIds.add(expId);
-      toggleBulkSelectMode(true);
-    }, 200);
+      timer = null;
+      el._longPressTriggered = true;
+      onTrigger();
+    }, delay);
   };
   const cancel = () => {
     if (timer) {
@@ -1610,15 +1614,26 @@ function attachLongPressBulkSelect(row, expId) {
       cancel();
     }
   };
-  row.addEventListener('mousedown', start);
-  row.addEventListener('mouseup', cancel);
-  row.addEventListener('mouseleave', cancel);
-  row.addEventListener('touchstart', start, { passive: true });
-  row.addEventListener('touchend', cancel);
-  row.addEventListener('touchcancel', cancel);
-  row.addEventListener('touchmove', handleTouchMove, { passive: true });
-  row.addEventListener('contextmenu', (e) => {
-    if (row._longPressTriggered || timer) e.preventDefault();
+
+  el.addEventListener('mousedown', start);
+  el.addEventListener('mouseup', cancel);
+  el.addEventListener('mouseleave', cancel);
+  el.addEventListener('touchstart', start, { passive: true });
+  el.addEventListener('touchend', cancel);
+  el.addEventListener('touchcancel', cancel);
+  el.addEventListener('touchmove', handleTouchMove, { passive: true });
+  el.addEventListener('contextmenu', (e) => {
+    if (el._longPressTriggered || timer) e.preventDefault();
+  });
+}
+
+function attachLongPressBulkSelect(row, expId) {
+  attachLongPress(row, {
+    isDisabled: () => isBulkSelectMode,
+    onTrigger: () => {
+      selectedExpenseIds.add(expId);
+      toggleBulkSelectMode(true);
+    }
   });
 }
 
@@ -4709,6 +4724,27 @@ function setupEventListeners() {
       if (delBtn) delBtn.textContent = `Hapus (${reviewSelectedIds.size})`;
     };
 
+    const enterReviewBulkMode = (initialKey) => {
+      reviewBulkMode = true;
+      reviewSelectedIds.clear();
+      if (initialKey !== undefined && initialKey !== null) {
+        reviewSelectedIds.add(initialKey);
+      }
+      updateReviewBulkUI();
+      renderReviewModal();
+    };
+
+    const cancelReviewBulkMode = () => {
+      if (!reviewBulkMode) return false;
+      reviewBulkMode = false;
+      reviewSelectedIds.clear();
+      updateReviewBulkUI();
+      renderReviewModal();
+      return true;
+    };
+    window.isReviewBulkModeActive = () => reviewBulkMode;
+    window.cancelReviewBulkMode = cancelReviewBulkMode;
+
     container.querySelectorAll('.review-item-row').forEach(row => {
       const expId = Number(row.dataset.expId);
       if (reviewBulkMode && expId) {
@@ -4726,50 +4762,9 @@ function setupEventListeners() {
         row.prepend(cb);
       }
       if (!reviewBulkMode && expId) {
-        let pressTimer = null;
-        let startX = 0;
-        let startY = 0;
-        row.style.userSelect = 'none';
-        row.style.webkitUserSelect = 'none';
-
-        const startPress = (e) => {
-          if (reviewBulkMode) return;
-          if (e.type === 'mousedown' && e.button !== 0) return;
-          if (e.touches && e.touches[0]) {
-            startX = e.touches[0].clientX;
-            startY = e.touches[0].clientY;
-          }
-          row._longPressTriggered = false;
-          pressTimer = setTimeout(() => {
-            row._longPressTriggered = true;
-            reviewBulkMode = true;
-            reviewSelectedIds.clear();
-            reviewSelectedIds.add(expId);
-            updateReviewBulkUI();
-            renderReviewModal();
-          }, 200);
-        };
-        const cancelPress = () => {
-          if (pressTimer) {
-            clearTimeout(pressTimer);
-            pressTimer = null;
-          }
-        };
-        const handleTouchMove = (e) => {
-          if (!pressTimer || !e.touches || !e.touches[0]) return;
-          if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) {
-            cancelPress();
-          }
-        };
-        row.addEventListener('mousedown', startPress);
-        row.addEventListener('mouseup', cancelPress);
-        row.addEventListener('mouseleave', cancelPress);
-        row.addEventListener('touchstart', startPress, { passive: true });
-        row.addEventListener('touchend', cancelPress);
-        row.addEventListener('touchcancel', cancelPress);
-        row.addEventListener('touchmove', handleTouchMove, { passive: true });
-        row.addEventListener('contextmenu', (e) => {
-          if (row._longPressTriggered || pressTimer) e.preventDefault();
+        attachLongPress(row, {
+          isDisabled: () => reviewBulkMode,
+          onTrigger: () => enterReviewBulkMode(expId)
         });
       }
       row.onclick = () => {
@@ -4804,44 +4799,9 @@ function setupEventListeners() {
         };
       }
       if (!reviewBulkMode) {
-        let pressTimer = null;
-        let startX = 0;
-        let startY = 0;
-        row.style.userSelect = 'none';
-        row.style.webkitUserSelect = 'none';
-        const startPress = (e) => {
-          if (reviewBulkMode) return;
-          if (e.type === 'mousedown' && e.button !== 0) return;
-          if (e.touches && e.touches[0]) {
-            startX = e.touches[0].clientX;
-            startY = e.touches[0].clientY;
-          }
-          row._longPressTriggered = false;
-          pressTimer = setTimeout(() => {
-            row._longPressTriggered = true;
-            reviewBulkMode = true;
-            reviewSelectedIds.clear();
-            reviewSelectedIds.add(updKey);
-            updateReviewBulkUI();
-            renderReviewModal();
-          }, 200);
-        };
-        const cancelPress = () => {
-          if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
-        };
-        const handleTouchMove = (e) => {
-          if (!pressTimer || !e.touches || !e.touches[0]) return;
-          if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) cancelPress();
-        };
-        row.addEventListener('mousedown', startPress);
-        row.addEventListener('mouseup', cancelPress);
-        row.addEventListener('mouseleave', cancelPress);
-        row.addEventListener('touchstart', startPress, { passive: true });
-        row.addEventListener('touchend', cancelPress);
-        row.addEventListener('touchcancel', cancelPress);
-        row.addEventListener('touchmove', handleTouchMove, { passive: true });
-        row.addEventListener('contextmenu', (e) => {
-          if (row._longPressTriggered || pressTimer) e.preventDefault();
+        attachLongPress(row, {
+          isDisabled: () => reviewBulkMode,
+          onTrigger: () => enterReviewBulkMode(updKey)
         });
       }
       row.onclick = () => {
@@ -4855,40 +4815,19 @@ function setupEventListeners() {
       };
     });
 
-    // Long-press (>300ms) pada header grup (kategori / tanggal) untuk masuk mode bulk
+    // Long-press (>500ms) pada header grup (kategori / tanggal) untuk masuk mode bulk
     container.querySelectorAll(':scope > div > div:first-child').forEach(headerEl => {
-      let pressTimer = null;
-      const startPress = () => {
-        if (reviewBulkMode) return;
-        pressTimer = setTimeout(() => {
-          reviewBulkMode = true;
-          reviewSelectedIds.clear();
-          updateReviewBulkUI();
-          renderReviewModal();
-        }, 350);
-      };
-      const cancelPress = () => {
-        if (pressTimer) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
-        }
-      };
-      headerEl.addEventListener('pointerdown', startPress);
-      headerEl.addEventListener('pointerup', cancelPress);
-      headerEl.addEventListener('pointerleave', cancelPress);
-      headerEl.addEventListener('pointercancel', cancelPress);
+      attachLongPress(headerEl, {
+        isDisabled: () => reviewBulkMode,
+        onTrigger: () => enterReviewBulkMode(null)
+      });
     });
 
     const bulkCancelBtn = document.getElementById('btn-review-bulk-cancel');
     const bulkAllBtn = document.getElementById('btn-review-bulk-all');
     const bulkDeleteBtn = document.getElementById('btn-review-bulk-delete');
     if (bulkCancelBtn) {
-      bulkCancelBtn.onclick = () => {
-        reviewBulkMode = false;
-        reviewSelectedIds.clear();
-        updateReviewBulkUI();
-        renderReviewModal();
-      };
+      bulkCancelBtn.onclick = () => cancelReviewBulkMode();
     }
     if (bulkAllBtn) {
       bulkAllBtn.onclick = () => {
@@ -7565,6 +7504,19 @@ if (!window.history.state || !window.history.state.rootGuard) {
   window.history.pushState({ appReady: true }, '');
 }
 
+function cancelActiveBulkChoice() {
+  if (openModalStack.length > 0) return false;
+  const activePage = typeof window.getCurrentInlinePage === 'function' ? window.getCurrentInlinePage() : 'home';
+  if (activePage === 'home' && isBulkSelectMode) {
+    window.toggleBulkSelectMode(false);
+    return true;
+  }
+  if (activePage === 'review' && typeof window.isReviewBulkModeActive === 'function' && window.isReviewBulkModeActive()) {
+    return Boolean(window.cancelReviewBulkMode?.());
+  }
+  return false;
+}
+
 // Global Popstate Handler: Back button / Edge-swipe gesture di Android & iOS
 window.addEventListener('popstate', () => {
   if (openModalStack.length > 0) {
@@ -7575,6 +7527,11 @@ window.addEventListener('popstate', () => {
       el.classList.remove('open');
       if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
     }
+    window.history.pushState({ appReady: true }, '');
+    return;
+  }
+
+  if (cancelActiveBulkChoice()) {
     window.history.pushState({ appReady: true }, '');
     return;
   }
@@ -7697,6 +7654,78 @@ function initGlobalModalSwipeGestures() {
       }
     });
   });
+
+  initBulkSwipeCancelGestures();
+}
+
+// Swipe ke kiri atau ke kanan saat mode bulk choice terbuka akan membatalkan (keluar mode bulk)
+function bindHorizontalSwipeCancel(containerEl, isBulkOpen, onCancel) {
+  if (!containerEl || containerEl.dataset.bulkSwipeBound === '1') return;
+  containerEl.dataset.bulkSwipeBound = '1';
+
+  let tracking = false;
+  let startX = 0;
+  let startY = 0;
+  let deltaX = 0;
+  let deltaY = 0;
+  let startTime = 0;
+
+  containerEl.addEventListener('touchstart', (e) => {
+    tracking = false;
+    if (openModalStack.length > 0) return;
+    if (!isBulkOpen() || !e.touches || e.touches.length !== 1) return;
+    if (e.target.closest('input:not([type="checkbox"]), textarea, select')) return;
+    tracking = true;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    deltaX = 0;
+    deltaY = 0;
+    startTime = Date.now();
+  }, { passive: true });
+
+  containerEl.addEventListener('touchmove', (e) => {
+    if (!tracking || !e.touches || e.touches.length !== 1) return;
+    deltaX = e.touches[0].clientX - startX;
+    deltaY = e.touches[0].clientY - startY;
+  }, { passive: true });
+
+  containerEl.addEventListener('touchcancel', () => {
+    tracking = false;
+  }, { passive: true });
+
+  containerEl.addEventListener('touchend', () => {
+    if (!tracking) return;
+    tracking = false;
+    if (!isBulkOpen()) return;
+    const elapsed = Date.now() - startTime;
+    const absX = Math.abs(deltaX);
+    const absY = Math.abs(deltaY);
+    if (absX > 60 && absX > absY * 1.3 && elapsed < 600) {
+      onCancel();
+    }
+  }, { passive: true });
+}
+
+function initBulkSwipeCancelGestures() {
+  const mainContent = document.querySelector('.main-content');
+  bindHorizontalSwipeCancel(
+    mainContent,
+    () => {
+      const activePage = typeof window.getCurrentInlinePage === 'function' ? window.getCurrentInlinePage() : 'home';
+      return activePage === 'home' && isBulkSelectMode;
+    },
+    () => window.toggleBulkSelectMode(false)
+  );
+
+  const reviewSection = document.getElementById('review-inline-section');
+  bindHorizontalSwipeCancel(
+    reviewSection,
+    () => {
+      const activePage = typeof window.getCurrentInlinePage === 'function' ? window.getCurrentInlinePage() : 'home';
+      return activePage === 'review' && Boolean(window.isReviewBulkModeActive?.());
+    },
+    () => window.cancelReviewBulkMode?.()
+  );
 }
 
 // ==================== UNASSIGNED STAGING LOGIC (KOTAK TAMPUNG & SMART SUGGESTION) ====================
@@ -7832,58 +7861,7 @@ function renderStagingItems() {
     if (!isMatchDate) {
       row.style.opacity = '0.6';
       row.style.cursor = 'not-allowed';
-      if (!reviewBulkMode && expId) {
-        let pressTimer = null;
-        let startX = 0;
-        let startY = 0;
-        row.style.userSelect = 'none';
-        row.style.webkitUserSelect = 'none';
-
-        const startPress = (e) => {
-          if (reviewBulkMode) return;
-          if (e.type === 'mousedown' && e.button !== 0) return;
-          if (e.touches && e.touches[0]) {
-            startX = e.touches[0].clientX;
-            startY = e.touches[0].clientY;
-          }
-          row._longPressTriggered = false;
-          pressTimer = setTimeout(() => {
-            row._longPressTriggered = true;
-            reviewBulkMode = true;
-            reviewSelectedIds.clear();
-            reviewSelectedIds.add(expId);
-            updateReviewBulkUI();
-            renderReviewModal();
-          }, 200);
-        };
-        const cancelPress = () => {
-          if (pressTimer) {
-            clearTimeout(pressTimer);
-            pressTimer = null;
-          }
-        };
-        const handleTouchMove = (e) => {
-          if (!pressTimer || !e.touches || !e.touches[0]) return;
-          if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) {
-            cancelPress();
-          }
-        };
-        row.addEventListener('mousedown', startPress);
-        row.addEventListener('mouseup', cancelPress);
-        row.addEventListener('mouseleave', cancelPress);
-        row.addEventListener('touchstart', startPress, { passive: true });
-        row.addEventListener('touchend', cancelPress);
-        row.addEventListener('touchcancel', cancelPress);
-        row.addEventListener('touchmove', handleTouchMove, { passive: true });
-        row.addEventListener('contextmenu', (e) => {
-          if (row._longPressTriggered || pressTimer) e.preventDefault();
-        });
-      }
       row.onclick = () => {
-        if (row._longPressTriggered) {
-          row._longPressTriggered = false;
-          return;
-        }
         alert('Tanggal nota di luar periode ST aktif. Silakan Extend Tanggal ST terlebih dahulu.');
       };
     }
