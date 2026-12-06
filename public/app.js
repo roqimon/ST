@@ -1,4 +1,24 @@
 // ST Deklarasi Mobile PWA - CashFlow Style Logic with ST-Level Hierarchy
+(function handleAuditKeyLogin() {
+  const params = new URLSearchParams(window.location.search);
+  const auditKey = params.get('audit_key');
+  if (!auditKey) return;
+  fetch('/api/auth/audit-login?key=' + encodeURIComponent(auditKey))
+    .then((r) => r.json())
+    .then((data) => {
+      if (data && data.success && data.token && data.user) {
+        localStorage.setItem('st_user', JSON.stringify(data.user));
+        localStorage.setItem('st_token', data.token);
+        params.delete('audit_key');
+        const qs = params.toString();
+        window.location.replace(window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
+      } else {
+        alert((data && data.error) || 'Audit key tidak valid atau sudah kedaluwarsa.');
+      }
+    })
+    .catch(() => {});
+})();
+
 // Kompresi foto nota sebelum upload agar simpan cepat namun tanggal/nominal tetap tajam terbaca
 async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
   if (!file || !file.type || !file.type.startsWith('image/')) return file;
@@ -737,8 +757,23 @@ async function loadStDetail(stId) {
     const remain = currentSt.advance_money - grandTotalExpense;
     const remainEl = document.getElementById('st-remain-val');
     remainEl.textContent = fmtRp(remain);
-    remainEl.className = remain >= 0 ? 'val remain' : 'val';
-    if (remain < 0) remainEl.style.color = 'var(--danger)';
+    remainEl.className = remain >= 0 ? 'balance-remain-val remain' : 'balance-remain-val';
+    remainEl.style.color = remain < 0 ? '#fecaca' : '';
+
+    const adv = Number(currentSt.advance_money) || 0;
+    const rawPct = adv > 0 ? Math.round((grandTotalExpense / adv) * 100) : 0;
+    const usageLabelEl = document.getElementById('st-usage-label');
+    const usagePctEl = document.getElementById('st-usage-pct');
+    const usageFillEl = document.getElementById('st-usage-fill');
+    if (usageLabelEl) usageLabelEl.textContent = fmtRp(grandTotalExpense);
+    if (usagePctEl) {
+      usagePctEl.textContent = `${rawPct}% terpakai`;
+      usagePctEl.style.color = remain < 0 ? '#fecaca' : '';
+    }
+    if (usageFillEl) {
+      usageFillEl.style.width = `${Math.max(0, Math.min(100, rawPct))}%`;
+      usageFillEl.style.background = remain < 0 ? '#fca5a5' : 'rgba(255, 255, 255, 0.92)';
+    }
 
     if (currentDays.length > 0) {
       const sortedDates = currentDays.map(d => d.date).sort();
@@ -813,9 +848,9 @@ async function loadStDetail(stId) {
           cell.disabled = true;
           cell.title = `Terpakai di ST ${conflict.st_number} (${fmtDmy(conflict.start_date)} - ${fmtDmy(conflict.end_date)})`;
         } else if (isStart || isEnd) {
-          style += 'background:#ea580c; color:#fff; box-shadow:0 2px 6px rgba(234,88,12,0.35);';
+          style += 'background:var(--bp-orange); color:#fff; box-shadow:0 2px 6px var(--accent-glow);';
         } else if (inRange) {
-          style += 'background:rgba(234,88,12,0.16); color:#ea580c;';
+          style += 'background:var(--bp-orange-soft); color:var(--bp-orange-dark);';
         } else {
           style += 'background:transparent; color:var(--text);';
         }
@@ -1086,7 +1121,7 @@ function renderInteractiveDatePicker() {
       let totalExpense = 0;
       dayExps.forEach(e => totalExpense += e.amount);
 
-      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> <span style="font-size:10px; background:#ffedd5; color:#c2410c; padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">Non-ST (Staging)</span>`;
+      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> <span style="font-size:10px; background:var(--bp-orange-soft); color:var(--bp-orange-dark); padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">Non-ST (Staging)</span>`;
       summaryTotal.textContent = fmtRp(totalExpense);
     }
   }
@@ -1126,7 +1161,7 @@ function renderInteractiveDatePicker() {
       cell.style.cssText = `
         height: 56px;
         border-radius: 14px;
-        border: ${isSelected ? '3px solid #f97316' : '1.5px solid #0284c7'};
+        border: ${isSelected ? '3px solid #fbbf24' : '1.5px solid #0284c7'};
         background: ${isSelected ? 'linear-gradient(135deg, #0369a1 0%, #0c4a6e 100%)' : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)'};
         color: #ffffff;
         display: flex;
@@ -1136,7 +1171,7 @@ function renderInteractiveDatePicker() {
         gap: 2px;
         cursor: pointer;
         transition: all 0.15s ease;
-        box-shadow: ${isSelected ? '0 0 0 3px rgba(249, 115, 22, 0.45), 0 4px 14px rgba(2, 132, 199, 0.5)' : '0 2px 6px rgba(2, 132, 199, 0.3)'};
+        box-shadow: ${isSelected ? '0 0 0 3px rgba(251, 191, 36, 0.45), 0 4px 14px rgba(2, 132, 199, 0.5)' : '0 2px 6px rgba(2, 132, 199, 0.3)'};
         position: relative;
         padding: 4px 2px;
       `;
@@ -1156,6 +1191,7 @@ function renderInteractiveDatePicker() {
           updateManualDateLabel(dStr);
           syncManualWoForDate(dStr);
         } else if (datePickerTarget === 'camera') {
+          if (typeof markCameraFieldTouched === 'function') markCameraFieldTouched('date');
           updateCameraDateLabel(dStr);
           syncCameraWoForDate(dStr);
         } else {
@@ -1194,6 +1230,7 @@ function renderInteractiveDatePicker() {
           updateManualDateLabel(dStr);
           syncManualWoForDate(dStr);
         } else if (datePickerTarget === 'camera') {
+          if (typeof markCameraFieldTouched === 'function') markCameraFieldTouched('date');
           updateCameraDateLabel(dStr);
           syncCameraWoForDate(dStr);
         } else {
@@ -1226,9 +1263,9 @@ function updateQuickUpdShortcutsUI() {
     btnFull.style.background = '#ffffff';
     btnFull.style.color = '#1e293b';
   } else if (currentUpd === 132500) {
-    btnFull.style.border = '2px solid #ea580c';
-    btnFull.style.background = '#fff7ed';
-    btnFull.style.color = '#c2410c';
+    btnFull.style.border = '2px solid var(--bp-orange)';
+    btnFull.style.background = 'var(--bp-orange-light)';
+    btnFull.style.color = 'var(--bp-orange-dark)';
 
     btnHalf.style.border = '1px solid #cbd5e1';
     btnHalf.style.background = '#ffffff';
@@ -1323,7 +1360,7 @@ function renderInteractiveWoPicker(filterKeyword = '') {
     border: 1.5px solid ${isDefaultSelected ? 'var(--bp-orange)' : 'var(--line)'};
     background: ${isDefaultSelected ? 'var(--bp-orange-light)' : '#ffffff'};
     cursor: pointer;
-    box-shadow: ${isDefaultSelected ? '0 4px 14px rgba(242, 92, 5, 0.12)' : '0 2px 6px rgba(0, 0, 0, 0.02)'};
+    box-shadow: ${isDefaultSelected ? '0 4px 14px var(--accent-glow-sm)' : '0 2px 6px rgba(0, 0, 0, 0.02)'};
   `;
   defaultCard.innerHTML = `
     <div style="display: flex; align-items: center; gap: 10px;">
@@ -1351,7 +1388,7 @@ function renderInteractiveWoPicker(filterKeyword = '') {
   // Opsi Tanpa WO (Overhead) di paling atas tepat di bawah search bar
   const isNoneSelected = selectedWoVal === 'NONE';
   const noneCard = document.createElement('div');
-  noneCard.style.cssText = `padding: 12px 14px; border-radius: 14px; border: 1.5px solid ${isNoneSelected ? 'var(--bp-orange)' : 'var(--line)'}; background: ${isNoneSelected ? '#fff7ed' : '#ffffff'}; cursor: pointer; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;`;
+  noneCard.style.cssText = `padding: 12px 14px; border-radius: 14px; border: 1.5px solid ${isNoneSelected ? 'var(--bp-orange)' : 'var(--line)'}; background: ${isNoneSelected ? 'var(--bp-orange-light)' : '#ffffff'}; cursor: pointer; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;`;
   noneCard.innerHTML = `
     <div style="display: flex; align-items: center; gap: 10px;">
       <div style="width: 36px; height: 36px; border-radius: 10px; background: ${isNoneSelected ? 'var(--bp-orange)' : '#f1f5f9'}; color: ${isNoneSelected ? '#fff' : '#64748b'}; display: flex; align-items: center; justify-content: center; font-size: 16px;">🚫</div>
@@ -1419,12 +1456,12 @@ function renderInteractiveWoPicker(filterKeyword = '') {
       border: 1.5px solid ${isSelected ? 'var(--bp-orange)' : 'var(--line)'};
       background: ${isSelected ? 'var(--bp-orange-light)' : '#ffffff'};
       cursor: pointer;
-      box-shadow: ${isSelected ? '0 4px 14px rgba(242, 92, 5, 0.12)' : '0 2px 6px rgba(0, 0, 0, 0.02)'};
+      box-shadow: ${isSelected ? '0 4px 14px var(--accent-glow-sm)' : '0 2px 6px rgba(0, 0, 0, 0.02)'};
     `;
 
     card.innerHTML = `
       <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;">
-        <div style="width: 38px; height: 38px; border-radius: 10px; background: ${isSelected ? 'var(--bp-orange)' : (isActive ? '#fff7ed' : '#f1f5f9')}; color: ${isSelected ? '#fff' : (isActive ? 'var(--bp-orange-dark)' : '#64748b')}; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0;">
+        <div style="width: 38px; height: 38px; border-radius: 10px; background: ${isSelected ? 'var(--bp-orange)' : (isActive ? 'var(--bp-orange-light)' : '#f1f5f9')}; color: ${isSelected ? '#fff' : (isActive ? 'var(--bp-orange-dark)' : '#64748b')}; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0;">
           🛠️
         </div>
         <div style="min-width: 0; flex: 1;">
@@ -1731,7 +1768,7 @@ function renderStHierarchy() {
 
       updRow.innerHTML = `
         <div class="tx-left">
-          <div class="tx-icon-box" style="background:#e0f2fe; color:#0284c7;">💼</div>
+          <div class="tx-icon-box" style="background:var(--bp-orange-soft); color:var(--bp-orange-dark);">💼</div>
           <div>
             <div class="tx-name" style="display:flex; align-items:center; gap:6px;">
               <span>UPD (Uang Perjalanan Dinas)</span>
@@ -1992,27 +2029,32 @@ function updateCameraDateLabel(dateStr) {
 
   if (badge) {
     const isStDay = currentDays.some(d => d.date === target);
-    const todayStr = getTodayDateStr();
+    const matchedOtherSt = !isStDay && Array.isArray(cachedStPickerList)
+      ? cachedStPickerList.find(st => st.start_date && st.end_date && target >= st.start_date && target <= st.end_date)
+      : null;
     if (isStDay) {
       badge.style.display = 'inline-block';
       badge.style.background = '#dbeafe';
       badge.style.color = '#1d4ed8';
       badge.textContent = 'ST Aktif';
-    } else if (target < todayStr) {
+    } else if (matchedOtherSt) {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#dcfce7';
+      badge.style.color = '#15803d';
+      badge.textContent = `ST ${matchedOtherSt.st_number || 'Lain'}`;
+    } else {
       badge.style.display = 'inline-block';
       badge.style.background = '#fef3c7';
       badge.style.color = '#b45309';
-      badge.textContent = 'Tanggal Lewat';
-    } else {
-      badge.style.display = 'inline-block';
-      badge.style.background = '#f1f5f9';
-      badge.style.color = '#475569';
-      badge.textContent = 'Luar ST';
+      badge.textContent = 'Non-ST';
     }
   }
 }
 
-function applySelectedWoToCamera(woNumber, woLabel) {
+function applySelectedWoToCamera(woNumber, woLabel, isManualPick = false) {
+  if (isManualPick && typeof markCameraFieldTouched === 'function') {
+    markCameraFieldTouched('wo');
+  }
   const inp = document.getElementById('camera-wo-input');
   const lbl = document.getElementById('camera-wo-label');
   if (inp) inp.value = woNumber || '';
@@ -2020,15 +2062,18 @@ function applySelectedWoToCamera(woNumber, woLabel) {
 }
 
 function syncCameraWoForDate(dateStr) {
+  if (typeof isCameraFieldTouched === 'function' && isCameraFieldTouched('wo')) {
+    return;
+  }
   const day = currentDays.find(d => d.date === dateStr);
   if (day && day.wo_number) {
     const matchingWo = (availableWoList || []).find(w => w.wo_number === day.wo_number);
     const label = matchingWo
       ? `${matchingWo.wo_number} - ${matchingWo.job_description || matchingWo.customer || ''}`
       : `WO: ${day.wo_number}${day.job_description ? ' - ' + day.job_description : ''}`;
-    applySelectedWoToCamera(day.wo_number, label);
+    applySelectedWoToCamera(day.wo_number, label, false);
   } else {
-    applySelectedWoToCamera('', 'Tanpa WO (Overhead / Perjalanan)');
+    applySelectedWoToCamera('', 'Tanpa WO (Overhead / Perjalanan)', false);
   }
 }
 
@@ -2452,7 +2497,7 @@ function renderFullWoPickerList(filterKeyword = '') {
     } else if (activeWoPickerTarget.startsWith('lembur-row-')) {
       applySelectedWoToLemburRow(Number(activeWoPickerTarget.replace('lembur-row-', '')), null);
     } else if (activeWoPickerTarget === 'camera') {
-      applySelectedWoToCamera('', '');
+      applySelectedWoToCamera('', '', true);
     } else if (activeWoPickerTarget === 'edit-expense') {
       updateEditExpWoCard('', true);
     } else if (activeWoPickerTarget === 'split-all') {
@@ -2504,13 +2549,13 @@ function renderFullWoPickerList(filterKeyword = '') {
       border: 1.5px solid ${isSelected ? 'var(--bp-orange)' : 'var(--line)'};
       background: ${isSelected ? 'var(--bp-orange-light)' : '#ffffff'};
       cursor: pointer;
-      box-shadow: ${isSelected ? '0 4px 14px rgba(242, 92, 5, 0.12)' : '0 2px 6px rgba(0, 0, 0, 0.02)'};
+      box-shadow: ${isSelected ? '0 4px 14px var(--accent-glow-sm)' : '0 2px 6px rgba(0, 0, 0, 0.02)'};
       transition: all 0.15s ease;
     `;
 
     card.innerHTML = `
       <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;">
-        <div style="width: 38px; height: 38px; border-radius: 10px; background: ${isSelected ? 'var(--bp-orange)' : (isActive ? '#fff7ed' : '#f1f5f9')}; color: ${isSelected ? '#fff' : (isActive ? 'var(--bp-orange-dark)' : '#64748b')}; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0;">
+        <div style="width: 38px; height: 38px; border-radius: 10px; background: ${isSelected ? 'var(--bp-orange)' : (isActive ? 'var(--bp-orange-light)' : '#f1f5f9')}; color: ${isSelected ? '#fff' : (isActive ? 'var(--bp-orange-dark)' : '#64748b')}; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0;">
           🛠️
         </div>
         <div style="min-width: 0; flex: 1;">
@@ -2544,7 +2589,7 @@ function renderFullWoPickerList(filterKeyword = '') {
       } else if (activeWoPickerTarget.startsWith('lembur-row-')) {
         applySelectedWoToLemburRow(Number(activeWoPickerTarget.replace('lembur-row-', '')), wo);
       } else if (activeWoPickerTarget === 'camera') {
-        applySelectedWoToCamera(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`);
+        applySelectedWoToCamera(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`, true);
       } else if (activeWoPickerTarget === 'edit-expense') {
         updateEditExpWoCard(wo.wo_number, true);
       } else if (activeWoPickerTarget === 'split-all') {
@@ -2841,11 +2886,20 @@ function setupEventListeners() {
     if (m) m.style.display = 'none';
     document.getElementById('quick-receipt-gallery')?.click();
   });
+  const updateQuickReceiptBtnState = (file) => {
+    const btn = document.getElementById('btn-quick-receipt');
+    const lbl = document.getElementById('quick-receipt-label');
+    if (lbl) lbl.textContent = file ? `✓ ${file.name}` : 'Foto Nota';
+    if (btn) {
+      btn.style.borderColor = file ? 'var(--bp-orange)' : '';
+      btn.style.background = file ? 'var(--bp-orange-light)' : '';
+      btn.style.color = file ? 'var(--bp-orange-dark)' : '';
+    }
+  };
   const handleQuickReceiptFile = (e) => {
     const file = e.target.files?.[0] || null;
     quickSelectedFile = file;
-    const lbl = document.getElementById('quick-receipt-label');
-    if (lbl) lbl.textContent = file ? `✓ ${file.name}` : 'Foto Nota';
+    updateQuickReceiptBtnState(file);
   };
   document.getElementById('quick-receipt-camera')?.addEventListener('change', handleQuickReceiptFile);
   document.getElementById('quick-receipt-gallery')?.addEventListener('change', handleQuickReceiptFile);
@@ -2992,16 +3046,50 @@ function setupEventListeners() {
   };
 
   let selectedCameraFile = null;
+  let cameraScanSeq = 0;
+  const cameraUserTouched = { amount: false, category: false, date: false, wo: false, notes: false };
 
-  const handleOpenCamera = () => {
+  window.markCameraFieldTouched = (field) => {
+    if (field && Object.prototype.hasOwnProperty.call(cameraUserTouched, field)) {
+      cameraUserTouched[field] = true;
+    }
+  };
+  window.isCameraFieldTouched = (field) => Boolean(cameraUserTouched[field]);
+
+  const setCameraAiPill = (field, visible) => {
+    const el = document.getElementById(`camera-${field}-ai-pill`);
+    if (el) el.style.display = visible ? 'inline-block' : 'none';
+  };
+
+  const resetCameraFilePreview = () => {
     selectedCameraFile = null;
-    document.getElementById('camera-amount-input').value = '';
-    document.getElementById('camera-notes-input').value = '';
-    document.getElementById('camera-preview-box').style.display = 'none';
+    cameraScanSeq += 1;
+    const sourceActions = document.getElementById('camera-source-actions');
+    const previewBox = document.getElementById('camera-preview-box');
     const aiStatusEl = document.getElementById('camera-ai-status');
+    const hintsEl = document.getElementById('camera-ai-hints');
+    const amountEl = document.getElementById('camera-amount-input');
+    if (sourceActions) sourceActions.style.display = 'grid';
+    if (previewBox) previewBox.style.display = 'none';
     if (aiStatusEl) { aiStatusEl.style.display = 'none'; aiStatusEl.textContent = ''; }
+    if (hintsEl) { hintsEl.style.display = 'none'; hintsEl.innerHTML = ''; }
+    if (amountEl) amountEl.classList.remove('ai-scanning');
     document.getElementById('camera-file-capture').value = '';
     document.getElementById('camera-file-gallery').value = '';
+  };
+
+  const handleOpenCamera = () => {
+    Object.keys(cameraUserTouched).forEach((k) => { cameraUserTouched[k] = false; });
+    resetCameraFilePreview();
+    setCameraAiPill('amount', false);
+    setCameraAiPill('cat', false);
+    document.getElementById('camera-amount-input').value = '';
+    document.getElementById('camera-notes-input').value = '';
+    const saveBtn = document.getElementById('btn-save-camera');
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = '💾 Simpan';
+    }
     const activeDate = document.getElementById('quick-input-date')?.value || getTodayDateStr();
     updateCameraDateLabel(activeDate);
     syncCameraWoForDate(activeDate);
@@ -3009,6 +3097,7 @@ function setupEventListeners() {
     openModal('modal-camera');
   };
 
+  document.getElementById('nav-tab-quick-capture')?.addEventListener('click', handleOpenCamera);
   document.getElementById('btn-quick-voice')?.addEventListener('click', handleOpenVoice);
   document.getElementById('btn-input-voice')?.addEventListener('click', handleOpenVoice);
 
@@ -3165,8 +3254,7 @@ function setupEventListeners() {
     }
     quickInput.value = '';
     quickSelectedFile = null;
-    const rLbl = document.getElementById('quick-receipt-label');
-    if (rLbl) rLbl.textContent = 'Foto Nota';
+    updateQuickReceiptBtnState(null);
     quickPreviewBox.style.display = 'none';
     resetQuickDateToToday();
     if (currentSt) {
@@ -3240,131 +3328,172 @@ function setupEventListeners() {
     });
   };
 
-  const analyzeReceiptWithAI = async (file, sourceName) => {
+  const appendCameraAiHint = (label, onApply) => {
+    const hintsEl = document.getElementById('camera-ai-hints');
+    if (!hintsEl) return;
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'quick-ai-hint-chip';
+    chip.textContent = label;
+    chip.onclick = () => {
+      onApply();
+      chip.remove();
+      if (!hintsEl.children.length) hintsEl.style.display = 'none';
+    };
+    hintsEl.appendChild(chip);
+    hintsEl.style.display = 'flex';
+  };
+
+  const analyzeReceiptWithAI = async (file, sourceName, scanSeq) => {
     const statusEl = document.getElementById('camera-ai-status');
     const amountInput = document.getElementById('camera-amount-input');
     const notesInput = document.getElementById('camera-notes-input');
-    const catSelect = document.getElementById('camera-cat-select');
-    const dateSelect = document.getElementById('camera-date-select');
+    const hintsEl = document.getElementById('camera-ai-hints');
+    if (hintsEl) { hintsEl.style.display = 'none'; hintsEl.innerHTML = ''; }
 
-    const fallbackToManual = (msg) => {
-      if (statusEl) {
-        statusEl.style.display = 'block';
-        statusEl.style.background = '#f8fafc';
-        statusEl.style.borderColor = '#cbd5e1';
-        statusEl.style.color = '#334155';
-        statusEl.textContent = msg;
-      }
-      setTimeout(() => amountInput?.focus(), 120);
+    const setStatus = (msg, tone = 'neutral') => {
+      if (!statusEl || scanSeq !== cameraScanSeq) return;
+      const styles = {
+        loading: { bg: 'var(--bp-orange-light)', border: 'var(--bp-orange-border)', color: 'var(--bp-orange-deep)' },
+        success: { bg: '#f0fdf4', border: '#bbf7d0', color: '#166534' },
+        neutral: { bg: '#f8fafc', border: '#cbd5e1', color: '#334155' },
+      };
+      const st = styles[tone] || styles.neutral;
+      statusEl.style.display = 'block';
+      statusEl.style.background = st.bg;
+      statusEl.style.borderColor = st.border;
+      statusEl.style.color = st.color;
+      statusEl.textContent = msg;
     };
 
     if (!file.type.startsWith('image/')) {
-      fallbackToManual('📄 File non-gambar terpasang. Silakan isi nominal secara manual.');
+      setStatus('📄 File non-gambar terpasang. Silakan isi data secara manual.');
       return;
     }
 
     if (!navigator.onLine) {
-      fallbackToManual('📡 Mode offline. Silakan isi nominal pengeluaran secara manual.');
+      setStatus('📡 Mode offline. Silakan isi nominal & kategori manual.');
       return;
     }
 
-    const customKey = localStorage.getItem('st_gemini_api_key') || localStorage.getItem('aruskas_gemini_api_key') || '';
-    const defaultKey = window.__APP_CONFIG__?.GEMINI_API_KEY || '';
-    const keys = Array.from(new Set([...customKey.split(/[\n,]+/), defaultKey].map(k => k.trim()).filter(Boolean)));
-
-    if (!keys.length) {
-      fallbackToManual('📷 Foto nota terpasang. Silakan isi nominal secara manual.');
-      return;
-    }
-
-    if (statusEl) {
-      statusEl.style.display = 'block';
-      statusEl.style.background = '#fff7ed';
-      statusEl.style.borderColor = '#fed7aa';
-      statusEl.style.color = '#9a3412';
-      statusEl.textContent = '⏳ Sedang membaca rincian nota otomatis dengan AI...';
-    }
+    setStatus('⏳ AI sedang membaca tanggal, kategori & nominal...');
+    amountInput?.classList.add('ai-scanning');
 
     try {
-      const base64Data = await compressImageForAI(file, 800, 0.7);
+      const base64Data = await compressImageForAI(file, 900, 0.72);
+      const res = await fetch('/api/receipts/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64Data, mimeType: 'image/jpeg' })
+      });
+
+      if (scanSeq !== cameraScanSeq) return;
+
+      const parsed = await res.json().catch(() => ({}));
+      if (!res.ok || !parsed?.success) {
+        throw new Error(parsed?.error || 'Gagal membaca nota');
+      }
+
       const validCats = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
-      const payload = {
-        contents: [{
-          parts: [
-            {
-              text: 'Anda adalah asisten pencatat pengeluaran perjalanan dinas. Analisa gambar nota/struk ini.\n' +
-                    'Kategori yang tersedia: ' + validCats.join(', ') + '.\n' +
-                    'Baca tanggal pada nota (format YYYY-MM-DD) jika ada, jika tidak jelas isi null.\n' +
-                    'Baca total yang benar-benar dibayar (angka bulat tanpa titik/koma). Jika tidak jelas isi null.\n' +
-                    'Balas JSON murni: {"merchant":"Nama toko/keterangan singkat","receiptDate":"YYYY-MM-DD atau null","total":12345,"category":"salah satu kategori yang tersedia"}.'
-            },
-            { inlineData: { mimeType: 'image/jpeg', data: base64Data } }
-          ]
-        }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.1, maxOutputTokens: 512 }
-      };
-
-      const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
-      let resultJson = null;
-      for (const apiKey of keys) {
-        try {
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) {
-            resultJson = await res.json();
-            break;
-          }
-        } catch (_) { /* lanjut ke key berikutnya atau fallback */ }
-      }
-
-      const candidateText = resultJson?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!candidateText) throw new Error('Tidak terbaca');
-      const cleanJson = candidateText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-      const parsed = JSON.parse(cleanJson);
       const total = Number(parsed?.total);
+      const hasTotal = Number.isFinite(total) && total > 0;
+      const hasCategory = validCats.includes(parsed?.category);
+      const hasDate = Boolean(parsed?.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate));
 
-      if (!Number.isFinite(total) || total <= 0) {
-        fallbackToManual('📷 Nominal nota belum terbaca jelas. Silakan isi manual.');
-        return;
+      if (hasTotal) {
+        const rounded = Math.round(total);
+        if (!cameraUserTouched.amount && amountInput) {
+          amountInput.value = rounded.toLocaleString('id-ID');
+          setCameraAiPill('amount', true);
+        } else if (amountInput && parseAmountShorthand(amountInput.value) !== rounded) {
+          appendCameraAiHint(`✨ Pakai Nominal AI: Rp ${rounded.toLocaleString('id-ID')}`, () => {
+            amountInput.value = rounded.toLocaleString('id-ID');
+            setCameraAiPill('amount', true);
+          });
+        }
       }
 
-      if (amountInput) amountInput.value = Math.round(total).toLocaleString('id-ID');
-      if (notesInput && parsed.merchant) notesInput.value = String(parsed.merchant).trim().slice(0, 100);
-      if (validCats.includes(parsed.category)) setCameraCategory(parsed.category);
-      if (parsed.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate)) {
-        updateCameraDateLabel(parsed.receiptDate);
-        syncCameraWoForDate(parsed.receiptDate);
+      if (hasCategory) {
+        const currentCat = document.getElementById('camera-cat-select')?.value;
+        if (!cameraUserTouched.category) {
+          setCameraCategory(parsed.category);
+          setCameraAiPill('cat', true);
+        } else if (currentCat !== parsed.category) {
+          appendCameraAiHint(`✨ Pakai Kategori AI: ${parsed.category}`, () => {
+            setCameraCategory(parsed.category);
+            setCameraAiPill('cat', true);
+          });
+        }
       }
 
-      if (statusEl) {
-        statusEl.style.background = '#f0fdf4';
-        statusEl.style.borderColor = '#bbf7d0';
-        statusEl.style.color = '#166534';
-        statusEl.textContent = `✨ Terdeteksi AI: ${parsed.merchant || 'Nota'} — Rp ${Math.round(total).toLocaleString('id-ID')}`;
+      if (hasDate) {
+        const currentDate = document.getElementById('camera-date-select')?.value;
+        if (!cameraUserTouched.date) {
+          updateCameraDateLabel(parsed.receiptDate);
+          syncCameraWoForDate(parsed.receiptDate);
+        } else if (currentDate !== parsed.receiptDate) {
+          appendCameraAiHint(`✨ Pakai Tgl Nota: ${formatShortDate(parsed.receiptDate)}`, () => {
+            updateCameraDateLabel(parsed.receiptDate);
+            syncCameraWoForDate(parsed.receiptDate);
+          });
+        }
       }
-    } catch (_) {
-      fallbackToManual(`📷 Gagal deteksi AI (${sourceName}). Silakan isi nominal secara manual.`);
+
+      if (notesInput && parsed.merchant && !cameraUserTouched.notes) {
+        notesInput.value = String(parsed.merchant).trim().slice(0, 100);
+      }
+
+      if (!hasTotal && !hasCategory && !hasDate) {
+        setStatus(`📷 Nota kurang jelas (${sourceName}). Silakan lengkapi manual.`);
+      } else {
+        const summaryParts = [
+          parsed.category || null,
+          hasTotal ? `Rp ${Math.round(total).toLocaleString('id-ID')}` : null,
+          hasDate ? formatShortDate(parsed.receiptDate) : null,
+        ].filter(Boolean);
+        setStatus(`✨ Terdeteksi AI: ${summaryParts.join(' • ')}`, 'success');
+      }
+    } catch (err) {
+      if (scanSeq !== cameraScanSeq) return;
+      setStatus(`📷 ${err?.message || `Gagal deteksi AI (${sourceName})`}. Silakan isi manual.`);
+    } finally {
+      if (scanSeq === cameraScanSeq) {
+        amountInput?.classList.remove('ai-scanning');
+      }
     }
   };
 
   const handleSelectedFile = (file, sourceName) => {
     if (!file) return;
     selectedCameraFile = file;
+    cameraScanSeq += 1;
+    const currentSeq = cameraScanSeq;
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      document.getElementById('camera-preview-box').style.display = 'block';
-      document.getElementById('camera-img-preview').src = e.target.result;
-      document.getElementById('camera-file-name').textContent = `Bukti (${sourceName}): ${file.name}`;
-      if (!document.getElementById('camera-notes-input').value) {
-        document.getElementById('camera-notes-input').value = `Nota ${sourceName}`;
+    const sourceActions = document.getElementById('camera-source-actions');
+    const previewBox = document.getElementById('camera-preview-box');
+    const imgPreview = document.getElementById('camera-img-preview');
+    if (sourceActions) sourceActions.style.display = 'none';
+    if (previewBox) previewBox.style.display = 'flex';
+    document.getElementById('camera-file-name').textContent = `Bukti (${sourceName}): ${file.name}`;
+
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        if (currentSeq !== cameraScanSeq) return;
+        if (imgPreview) {
+          imgPreview.src = e.target.result;
+          imgPreview.style.display = 'block';
+        }
+        analyzeReceiptWithAI(file, sourceName, currentSeq);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      if (imgPreview) {
+        imgPreview.src = '';
+        imgPreview.style.display = 'none';
       }
-      analyzeReceiptWithAI(file, sourceName);
-    };
-    reader.readAsDataURL(file);
+      analyzeReceiptWithAI(file, sourceName, currentSeq);
+    }
   };
 
   document.getElementById('btn-source-camera')?.addEventListener('click', () => {
@@ -3373,6 +3502,18 @@ function setupEventListeners() {
 
   document.getElementById('btn-source-gallery')?.addEventListener('click', () => {
     inputGallery?.click();
+  });
+
+  document.getElementById('btn-retake-camera')?.addEventListener('click', () => {
+    inputCapture?.click();
+  });
+
+  document.getElementById('btn-regallery-camera')?.addEventListener('click', () => {
+    inputGallery?.click();
+  });
+
+  document.getElementById('btn-clear-camera-file')?.addEventListener('click', () => {
+    resetCameraFilePreview();
   });
 
   inputCapture?.addEventListener('change', () => {
@@ -3390,7 +3531,17 @@ function setupEventListeners() {
   const btnInpCamera = document.getElementById('btn-input-camera');
   if (btnInpCamera) btnInpCamera.onclick = handleOpenCamera;
 
-  attachSmartAmountInput(document.getElementById('camera-amount-input'));
+  const camAmountInput = document.getElementById('camera-amount-input');
+  attachSmartAmountInput(camAmountInput);
+  camAmountInput?.addEventListener('input', () => {
+    cameraUserTouched.amount = Boolean(camAmountInput.value.trim());
+    setCameraAiPill('amount', false);
+  });
+
+  const camNotesInput = document.getElementById('camera-notes-input');
+  camNotesInput?.addEventListener('input', () => {
+    cameraUserTouched.notes = Boolean(camNotesInput.value.trim());
+  });
 
   document.getElementById('btn-camera-open-date')?.addEventListener('click', () => {
     const curDate = document.getElementById('camera-date-select')?.value || getTodayDateStr();
@@ -3406,6 +3557,8 @@ function setupEventListeners() {
 
   document.querySelectorAll('#camera-cat-grid .cat-btn').forEach(btn => {
     btn.onclick = () => {
+      cameraUserTouched.category = true;
+      setCameraAiPill('cat', false);
       setCameraCategory(btn.dataset.cat);
     };
   });
@@ -3415,16 +3568,21 @@ function setupEventListeners() {
   });
 
   document.getElementById('btn-cancel-camera').onclick = () => closeModal('modal-camera');
+  document.getElementById('btn-close-camera-x')?.addEventListener('click', () => closeModal('modal-camera'));
 
   document.getElementById('btn-save-camera').onclick = async () => {
+    const saveBtn = document.getElementById('btn-save-camera');
     const amount = parseAmountShorthand(document.getElementById('camera-amount-input').value);
     if (!amount || parseInt(amount) <= 0) {
-      alert('Masukkan nominal pengeluaran');
+      alert('Masukkan nominal pengeluaran terlebih dahulu.');
+      document.getElementById('camera-amount-input')?.focus();
       return;
     }
 
-    const dateVal = document.getElementById('camera-date-select').value;
+    const dateVal = document.getElementById('camera-date-select').value || getTodayDateStr();
     const day = currentDays.find(d => d.date === dateVal);
+    const categoryVal = document.getElementById('camera-cat-select').value || 'Fuel';
+    const notesVal = document.getElementById('camera-notes-input').value.trim();
 
     const formData = new FormData();
     if (day && currentSt) {
@@ -3432,21 +3590,40 @@ function setupEventListeners() {
       formData.append('daily_plan_id', day.id);
     }
     formData.append('date', dateVal);
-    formData.append('category', document.getElementById('camera-cat-select').value);
+    formData.append('category', categoryVal);
     formData.append('amount', amount);
-    formData.append('keterangan', document.getElementById('camera-notes-input').value);
+    formData.append('keterangan', notesVal || categoryVal);
     formData.append('wo_number', document.getElementById('camera-wo-input').value.trim() || (day ? day.wo_number : ''));
 
-    if (selectedCameraFile) {
-      formData.append('receipt', await compressReceiptImage(selectedCameraFile));
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Menyimpan...';
     }
 
-    await fetch('/api/expenses', { method: 'POST', body: formData });
-    closeModal('modal-camera');
-    if (currentSt) {
-      await loadStDetail(currentSt.id);
+    try {
+      if (selectedCameraFile) {
+        formData.append('receipt', await compressReceiptImage(selectedCameraFile));
+      }
+
+      const res = await fetch('/api/expenses', { method: 'POST', body: formData });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Gagal menyimpan pengeluaran.');
+      }
+
+      closeModal('modal-camera');
+      if (currentSt) {
+        await loadStDetail(currentSt.id);
+      }
+      await checkUnassignedExpenses();
+    } catch (err) {
+      alert(err?.message || 'Gagal menyimpan pengeluaran.');
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = '💾 Simpan';
+      }
     }
-    await checkUnassignedExpenses();
   };
 
   // Manual Modal
@@ -3522,18 +3699,18 @@ function setupEventListeners() {
   // Toggle UPD Menginap vs Tidak Menginap di Input Manual
   document.getElementById('btn-manual-upd-overnight')?.addEventListener('click', () => {
     document.getElementById('manual-amount').value = '132.500';
-    document.getElementById('btn-manual-upd-overnight').style.borderColor = '#2563eb';
-    document.getElementById('btn-manual-upd-overnight').style.background = '#eff6ff';
-    document.getElementById('btn-manual-upd-daily').style.borderColor = '#cbd5e1';
-    document.getElementById('btn-manual-upd-daily').style.background = '#fff';
+    const b1 = document.getElementById('btn-manual-upd-overnight');
+    const b2 = document.getElementById('btn-manual-upd-daily');
+    if (b1) { b1.style.borderColor = 'var(--bp-orange-border)'; b1.style.background = 'var(--bp-orange-light)'; b1.style.color = 'var(--bp-orange-dark)'; }
+    if (b2) { b2.style.borderColor = '#cbd5e1'; b2.style.background = '#fff'; b2.style.color = '#475569'; }
   });
 
   document.getElementById('btn-manual-upd-daily')?.addEventListener('click', () => {
     document.getElementById('manual-amount').value = '79.500';
-    document.getElementById('btn-manual-upd-daily').style.borderColor = '#2563eb';
-    document.getElementById('btn-manual-upd-daily').style.background = '#eff6ff';
-    document.getElementById('btn-manual-upd-overnight').style.borderColor = '#cbd5e1';
-    document.getElementById('btn-manual-upd-overnight').style.background = '#fff';
+    const b1 = document.getElementById('btn-manual-upd-overnight');
+    const b2 = document.getElementById('btn-manual-upd-daily');
+    if (b2) { b2.style.borderColor = 'var(--bp-orange-border)'; b2.style.background = 'var(--bp-orange-light)'; b2.style.color = 'var(--bp-orange-dark)'; }
+    if (b1) { b1.style.borderColor = '#cbd5e1'; b1.style.background = '#fff'; b1.style.color = '#475569'; }
   });
 
   // Toggle UPD Menginap vs Tidak Menginap di Modal Atur WO
@@ -3659,7 +3836,121 @@ function setupEventListeners() {
     }
   };
 
+  const THEME_PRESETS = [
+    {
+      id: 'bp-official',
+      name: 'Bina Pertiwi',
+      subtitle: 'Navy & Biru Logo',
+      primary: '#1a2450',
+      secondary: '#0058a8',
+      accentDot: '#20aa4a',
+      metaColor: '#1a2450'
+    },
+    {
+      id: 'emerald',
+      name: 'Emerald Forest',
+      subtitle: 'Hijau Tenang',
+      primary: '#065f46',
+      secondary: '#059669',
+      accentDot: '#34d399',
+      metaColor: '#065f46'
+    },
+    {
+      id: 'slate',
+      name: 'Midnight Slate',
+      subtitle: 'Monokrom Elegan',
+      primary: '#0f172a',
+      secondary: '#334155',
+      accentDot: '#94a3b8',
+      metaColor: '#0f172a'
+    },
+    {
+      id: 'indigo',
+      name: 'Royal Indigo',
+      subtitle: 'Modern FinTech',
+      primary: '#312e81',
+      secondary: '#4f46e5',
+      accentDot: '#a5b4fc',
+      metaColor: '#312e81'
+    },
+    {
+      id: 'ocean',
+      name: 'Ocean Cyan',
+      subtitle: 'Biru Segar',
+      primary: '#0c4a6e',
+      secondary: '#0284c7',
+      accentDot: '#38bdf8',
+      metaColor: '#0c4a6e'
+    },
+    {
+      id: 'orange',
+      name: 'Classic Orange',
+      subtitle: 'Tema Sebelumnya',
+      primary: '#f25c05',
+      secondary: '#c84400',
+      accentDot: '#fed7aa',
+      metaColor: '#f25c05'
+    }
+  ];
+
+  const getSavedThemeId = () => {
+    try {
+      const saved = localStorage.getItem('st_theme') || 'bp-official';
+      return THEME_PRESETS.some((t) => t.id === saved) ? saved : 'bp-official';
+    } catch {
+      return 'bp-official';
+    }
+  };
+
+  const applyAppTheme = (themeId, persist = true) => {
+    const preset = THEME_PRESETS.find((t) => t.id === themeId) || THEME_PRESETS[0];
+    if (preset.id === 'bp-official') {
+      document.documentElement.removeAttribute('data-theme');
+    } else {
+      document.documentElement.setAttribute('data-theme', preset.id);
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', preset.metaColor);
+    if (persist) {
+      try { localStorage.setItem('st_theme', preset.id); } catch {}
+    }
+    const labelEl = document.getElementById('settings-theme-active-label');
+    if (labelEl) labelEl.textContent = preset.name;
+    document.querySelectorAll('#settings-theme-grid .theme-swatch-btn').forEach((btn) => {
+      const active = btn.dataset.themeId === preset.id;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  };
+
+  const renderThemePicker = () => {
+    const gridEl = document.getElementById('settings-theme-grid');
+    if (!gridEl) return;
+    const activeId = getSavedThemeId();
+    if (!gridEl.dataset.rendered) {
+      gridEl.innerHTML = THEME_PRESETS.map((preset) => {
+        const bg = preset.id === 'bp-official'
+          ? `linear-gradient(135deg, ${preset.primary} 0%, ${preset.secondary} 68%, ${preset.accentDot} 100%)`
+          : `linear-gradient(135deg, ${preset.primary} 0%, ${preset.secondary} 100%)`;
+        return `
+        <button type="button" class="theme-swatch-btn${preset.id === activeId ? ' active' : ''}" data-theme-id="${preset.id}" title="${preset.name}" aria-label="${preset.name}" aria-pressed="${preset.id === activeId ? 'true' : 'false'}" style="background:${bg};">
+          <span class="theme-swatch-check">✓</span>
+        </button>`;
+      }).join('');
+      gridEl.querySelectorAll('.theme-swatch-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyAppTheme(btn.dataset.themeId, true);
+        });
+      });
+      gridEl.dataset.rendered = '1';
+    }
+    applyAppTheme(activeId, false);
+  };
+
+  applyAppTheme(getSavedThemeId(), false);
+
   const renderSettingsPage = () => {
+    renderThemePicker();
     updateSettingsAccountCard(window.getStUser?.());
     fetch('/api/user/bp-account')
       .then((r) => (r.ok ? r.json() : null))
@@ -4249,16 +4540,16 @@ function setupEventListeners() {
         const updKey = plan ? `upd-${plan.id}` : '';
         const updChecked = updKey && reviewSelectedIds.has(updKey);
         const updHtml = updAmount > 0 ? `
-          <div class="review-upd-row" data-upd-key="${updKey}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:#f0f9ff; border:1px solid #bae6fd; cursor:pointer;">
+          <div class="review-upd-row" data-upd-key="${updKey}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:var(--bp-orange-light); border:1px solid var(--bp-orange-border); cursor:pointer;">
             <div style="display:flex; align-items:center; gap:8px;">
               ${reviewBulkMode && updKey ? `<input type="checkbox" class="review-bulk-cb" ${updChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#ef4444; flex-shrink:0; cursor:pointer;" />` : ''}
               <span style="font-size:16px;">💼</span>
               <div>
-                <div style="font-size:12px; font-weight:700; color:#0369a1;">UPD (Uang Perjalanan Dinas)</div>
-                <div style="font-size:11px; color:#0284c7;">${escapeHtml(plan?.job_description || (updAmount === 132500 ? 'Menginap' : 'Lokal'))}</div>
+                <div style="font-size:12px; font-weight:750; color:var(--bp-orange-dark);">UPD (Uang Perjalanan Dinas)</div>
+                <div style="font-size:11px; color:var(--bp-orange);">${escapeHtml(plan?.job_description || (updAmount === 132500 ? 'Menginap' : 'Lokal'))}</div>
               </div>
             </div>
-            <div style="font-size:12px; font-weight:800; color:#0369a1;">Rp ${updAmount.toLocaleString('id-ID')}</div>
+            <div style="font-size:12px; font-weight:800; color:var(--bp-orange-dark); font-variant-numeric:tabular-nums;">Rp ${updAmount.toLocaleString('id-ID')}</div>
           </div>
         ` : '';
 
@@ -4305,26 +4596,26 @@ function setupEventListeners() {
         renderedGroups++;
         const updTotal = updPlans.reduce((s, p) => s + (Number(p.upd_amount) || 0), 0);
         const updCard = document.createElement('div');
-        updCard.style.cssText = 'border:1px solid #bae6fd; border-radius:14px; padding:12px 14px; background:#f0f9ff; box-shadow:0 2px 6px rgba(15,23,42,0.04);';
+        updCard.style.cssText = 'border:1px solid var(--bp-orange-border); border-radius:16px; padding:12px 14px; background:var(--bp-orange-light); box-shadow:0 1px 4px rgba(15,23,42,0.04);';
         updCard.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
-            <strong style="font-size:13.5px; color:#0369a1;">💼 UPD (Uang Perjalanan Dinas)</strong>
-            <span style="font-size:12.5px; font-weight:800; color:#0369a1;">Rp ${updTotal.toLocaleString('id-ID')}</span>
+            <strong style="font-size:13.5px; color:var(--bp-orange-dark);">💼 UPD (Uang Perjalanan Dinas)</strong>
+            <span style="font-size:12.5px; font-weight:800; color:var(--bp-orange-dark); font-variant-numeric:tabular-nums;">Rp ${updTotal.toLocaleString('id-ID')}</span>
           </div>
           <div style="display:flex; flex-direction:column; gap:6px;">
             ${updPlans.map(p => {
               const updKey = `upd-${p.id}`;
               const updChecked = reviewSelectedIds.has(updKey);
               return `
-              <div class="review-upd-row" data-upd-key="${updKey}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:#ffffff; border:1px solid #e0f2fe; cursor:pointer;">
+              <div class="review-upd-row" data-upd-key="${updKey}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:#ffffff; border:1px solid var(--line); cursor:pointer;">
                 <div style="display:flex; align-items:center; gap:8px;">
                   ${reviewBulkMode ? `<input type="checkbox" class="review-bulk-cb" ${updChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#ef4444; flex-shrink:0; cursor:pointer;" />` : ''}
                   <div>
                     <div style="font-size:12px; font-weight:700; color:#0f172a;">${p.date}</div>
-                    <div style="font-size:11px; color:#0284c7;">${escapeHtml(p.job_description || (Number(p.upd_amount) === 132500 ? 'Menginap' : 'Lokal'))}</div>
+                    <div style="font-size:11px; color:#64748b;">${escapeHtml(p.job_description || (Number(p.upd_amount) === 132500 ? 'Menginap' : 'Lokal'))}</div>
                   </div>
                 </div>
-                <div style="font-size:12px; font-weight:800; color:#0369a1;">Rp ${(Number(p.upd_amount) || 0).toLocaleString('id-ID')}</div>
+                <div style="font-size:12px; font-weight:800; color:var(--bp-orange-dark); font-variant-numeric:tabular-nums;">Rp ${(Number(p.upd_amount) || 0).toLocaleString('id-ID')}</div>
               </div>
             `;
             }).join('')}
@@ -4349,12 +4640,15 @@ function setupEventListeners() {
           .join('');
 
         const card = document.createElement('div');
-        card.style.cssText = 'border:1px solid #e2e8f0; border-radius:14px; padding:12px 14px; background:#ffffff; box-shadow:0 2px 6px rgba(15,23,42,0.04);';
+        card.style.cssText = 'border:1px solid #e2e8f0; border-radius:16px; padding:12px 14px; background:#ffffff; box-shadow:0 1px 4px rgba(15,23,42,0.04);';
         card.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
-            <strong style="font-size:13.5px; color:#0f172a;">🏷️ ${cat} <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span></strong>
+            <strong style="font-size:13.5px; color:#0f172a;">
+              <span>${catIcons[cat] || '🏷️'} ${cat}</span>
+              <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span>
+            </strong>
             <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
+              <span style="font-size:12.5px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums;">Rp ${total.toLocaleString('id-ID')}</span>
               <button type="button" class="review-cat-add-btn" data-cat="${escapeHtml(cat)}" title="Tambah ${escapeHtml(cat)}" style="width:26px; height:26px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:16px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;">+</button>
             </div>
           </div>
@@ -4379,14 +4673,14 @@ function setupEventListeners() {
     }
 
     if (renderedGroups === 0) {
-      container.innerHTML = '<div style="padding:20px; color:#166534; background:#dcfce7; border-radius:12px; text-align:center; font-size:12.5px; font-weight:700;">🎉 Semua item pengeluaran sudah lengkap!</div>';
+      container.innerHTML = '<div style="padding:20px; color:#166534; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:14px; text-align:center; font-size:12.5px; font-weight:750;">Semua item pengeluaran sudah lengkap</div>';
     }
 
     const updateReviewBulkUI = () => {
       const actionsEl = document.getElementById('review-bulk-actions');
       const delBtn = document.getElementById('btn-review-bulk-delete');
       if (actionsEl) actionsEl.style.display = reviewBulkMode ? 'flex' : 'none';
-      if (delBtn) delBtn.textContent = `🗑️ Hapus (${reviewSelectedIds.size})`;
+      if (delBtn) delBtn.textContent = `Hapus (${reviewSelectedIds.size})`;
     };
 
     container.querySelectorAll('.review-item-row').forEach(row => {
@@ -4720,7 +5014,7 @@ function setupEventListeners() {
       };
     });
 
-    if (rendered === 0) {
+    if (renderedGroups === 0) {
       container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Semua tanggal sudah lengkap!</div>';
     }
   };
@@ -5461,9 +5755,9 @@ window.setDeklarasiSubFilter = function(sub) {
   currentStFilter = deklarasiSubFilter;
   document.querySelectorAll('.deklarasi-sub-chip').forEach((btn) => {
     const active = btn.dataset.sub === deklarasiSubFilter;
-    btn.style.borderColor = active ? '#f25c05' : '#e2e8f0';
-    btn.style.background = active ? '#fff7ed' : '#ffffff';
-    btn.style.color = active ? '#d84800' : '#475569';
+    btn.style.borderColor = active ? 'var(--bp-orange)' : '#e2e8f0';
+    btn.style.background = active ? 'var(--bp-orange-light)' : '#ffffff';
+    btn.style.color = active ? 'var(--bp-orange-dark)' : '#475569';
     btn.style.fontWeight = active ? '800' : '700';
   });
   renderStPickerList(cachedStPickerList);
@@ -5473,9 +5767,9 @@ window.setPengajuanSubFilter = function(sub) {
   pengajuanSubFilter = sub || 'PENDING';
   document.querySelectorAll('.pengajuan-sub-chip').forEach((btn) => {
     const active = btn.dataset.sub === pengajuanSubFilter;
-    btn.style.borderColor = active ? '#f25c05' : '#e2e8f0';
-    btn.style.background = active ? '#fff7ed' : '#ffffff';
-    btn.style.color = active ? '#d84800' : '#475569';
+    btn.style.borderColor = active ? 'var(--bp-orange)' : '#e2e8f0';
+    btn.style.background = active ? 'var(--bp-orange-light)' : '#ffffff';
+    btn.style.color = active ? 'var(--bp-orange-dark)' : '#475569';
     btn.style.fontWeight = active ? '800' : '700';
   });
   renderStPickerList(cachedStPickerList);
@@ -5495,9 +5789,9 @@ window.filterStPicker = function(filter) {
     currentStFilter = deklarasiSubFilter;
     document.querySelectorAll('.deklarasi-sub-chip').forEach((btn) => {
       const active = btn.dataset.sub === deklarasiSubFilter;
-      btn.style.borderColor = active ? '#f25c05' : '#e2e8f0';
-      btn.style.background = active ? '#fff7ed' : '#ffffff';
-      btn.style.color = active ? '#d84800' : '#475569';
+      btn.style.borderColor = active ? 'var(--bp-orange)' : '#e2e8f0';
+      btn.style.background = active ? 'var(--bp-orange-light)' : '#ffffff';
+      btn.style.color = active ? 'var(--bp-orange-dark)' : '#475569';
       btn.style.fontWeight = active ? '800' : '700';
     });
   }
@@ -5654,17 +5948,15 @@ function renderStPickerList(sts) {
     const isOnProg = isStOnProgress(st);
     const isDeclined = isStDeclined(st);
     const statusBadge = isDeclared 
-      ? '<span style="font-size:10px; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 7px; border-radius:8px; font-weight:800;">✅ SUDAH DEKLARASI</span>'
+      ? '<span style="font-size:10px; background:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:999px; font-weight:750;">Sudah Deklarasi</span>'
       : (isDeclined
-        ? '<span style="font-size:10px; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:2px 7px; border-radius:8px; font-weight:800;">⚠️ DECLINED / PERLU REVISI</span>'
+        ? '<span style="font-size:10px; background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:999px; font-weight:750;">Perlu Revisi</span>'
         : (isOnProg
-          ? '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:8px; font-weight:800;">⏳ ON PROGRESS</span>'
-          : '<span style="font-size:10px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 7px; border-radius:8px; font-weight:800;">● BELUM DEKLARASI</span>'));
+          ? '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 8px; border-radius:999px; font-weight:750;">On Progress</span>'
+          : '<span style="font-size:10px; background:#f1f5f9; color:#334155; border:1px solid #e2e8f0; padding:2px 8px; border-radius:999px; font-weight:750;">Belum Deklarasi</span>'));
 
-    const cardBorder = isCurrent ? '2px solid #0284c7' : (!isDeclared ? '1.5px solid #f59e0b' : '1px solid #e2e8f0');
-    const cardBg = isCurrent
-      ? 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)'
-      : (!isDeclared ? 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)' : '#ffffff');
+    const cardBorder = isCurrent ? '1.5px solid var(--bp-orange)' : '1px solid var(--line)';
+    const cardBg = isCurrent ? 'var(--bp-orange-light)' : '#ffffff';
 
     const progressRowHtml = (isOnProg || isDeclined)
       ? `<div style="margin-top:2px;">${renderApprovalProgressBar(st.raw_status, st.status, false)}</div>`
@@ -5674,34 +5966,35 @@ function renderStPickerList(sts) {
       <div onclick="selectActiveSt(${st.id})" 
            style="position:relative; border:${cardBorder}; 
                   background:${cardBg}; 
-                  border-radius:14px; padding:12px 14px; cursor:pointer; display:flex; flex-direction:column; gap:6px; 
-                  box-shadow:${isCurrent ? '0 4px 14px rgba(2, 132, 199, 0.15)' : '0 2px 6px rgba(0,0,0,0.03)'};
+                  border-radius:16px; padding:13px 14px; cursor:pointer; display:flex; flex-direction:column; gap:7px; 
+                  box-shadow:${isCurrent ? '0 4px 12px var(--accent-glow-sm)' : '0 1px 3px rgba(15,23,42,0.03)'};
                   transition:all 0.15s ease;">
         
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span style="font-weight:850; font-size:13px; color:${isCurrent ? '#0369a1' : '#0f172a'}; letter-spacing:-0.2px;">${st.st_number}</span>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+            <span style="font-weight:800; font-size:13px; color:${isCurrent ? 'var(--bp-orange-dark)' : '#0f172a'}; letter-spacing:-0.2px;">${st.st_number}</span>
             ${statusBadge}
           </div>
           ${isCurrent 
-            ? '<span style="font-size:10px; background:#0284c7; color:#ffffff; padding:2px 8px; border-radius:10px; font-weight:800; letter-spacing:0.3px;">AKTIF</span>' 
-            : '<span style="font-size:11px; color:#64748b; font-weight:600;">Pilih ➔</span>'}
+            ? '<span style="font-size:10px; background:var(--bp-orange); color:#ffffff; padding:2px 8px; border-radius:999px; font-weight:800; letter-spacing:0.3px;">AKTIF</span>' 
+            : '<span style="font-size:11.5px; color:#64748b; font-weight:650;">Pilih &rsaquo;</span>'}
         </div>
 
         <div style="font-size:13px; font-weight:700; color:#1e293b; line-height:1.35;">
           ${st.title || 'Dinas Lapangan'}${!isDeclared ? (st.wo_required !== 0 && st.wo_required !== false
-            ? '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:800; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:1px 6px; border-radius:6px; vertical-align:middle;">NEED WO</span>'
-            : '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:800; background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; padding:1px 6px; border-radius:6px; vertical-align:middle;">NO WO</span>') : ''}
+            ? '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:750; background:var(--bp-orange-light); color:var(--bp-orange-dark); border:1px solid var(--bp-orange-border); padding:1px 6px; border-radius:6px; vertical-align:middle;">NEED WO</span>'
+            : '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:750; background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; padding:1px 6px; border-radius:6px; vertical-align:middle;">NO WO</span>') : ''}
         </div>
 
         ${progressRowHtml}
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; padding-top:6px; border-top:1px solid ${isCurrent ? '#bae6fd' : '#f1f5f9'}; font-size:11.5px; color:${isCurrent ? '#0369a1' : 'var(--muted)'};">
-          <span style="display:flex; align-items:center; gap:4px;">
-            <span>📅</span> ${dateRangeText}
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px; padding-top:8px; border-top:1px solid ${isCurrent ? 'var(--bp-orange-border)' : '#f1f5f9'}; font-size:11.5px; color:${isCurrent ? 'var(--bp-orange-dark)' : 'var(--muted)'};">
+          <span style="display:inline-flex; align-items:center; gap:5px;">
+            <span>📅</span>
+            <span>${dateRangeText}</span>
           </span>
-          <span style="font-weight:750; background:${isCurrent ? '#bae6fd' : (!isDeclared ? '#fde68a' : '#f1f5f9')}; padding:2px 7px; border-radius:6px;">
-            ⏱️ ${durationText}
+          <span style="font-weight:750; background:${isCurrent ? 'var(--bp-orange-soft)' : '#f1f5f9'}; color:${isCurrent ? 'var(--bp-orange-dark)' : '#475569'}; padding:2px 8px; border-radius:999px;">
+            ${durationText}
           </span>
         </div>
       </div>
@@ -5875,8 +6168,8 @@ function renderPengajuanPickerList(container, countLabel, query) {
       cardBorder = '1px solid #fecaca';
       cardBg = '#fffafa';
     } else if (isDraft) {
-      badgeHtml = '<span style="font-size:10px; background:#fff7ed; color:#c2410c; border:1px solid #fed7aa; padding:2px 7px; border-radius:8px; font-weight:800;">📝 DRAFT LOKAL</span>';
-      cardBorder = '1.5px solid #fed7aa';
+      badgeHtml = '<span style="font-size:10px; background:var(--bp-orange-light); color:var(--bp-orange-dark); border:1px solid var(--bp-orange-border); padding:2px 7px; border-radius:8px; font-weight:800;">📝 DRAFT LOKAL</span>';
+      cardBorder = '1.5px solid var(--bp-orange-border)';
       cardBg = '#ffffff';
     }
 
@@ -6083,8 +6376,8 @@ function updatePengajuanDateSummary() {
     if (days > 0) {
       const nights = Math.max(0, days - 1);
       durPill.textContent = `${days} Hari • ${nights} Malam`;
-      durPill.style.background = '#fff7ed';
-      durPill.style.color = '#d84800';
+      durPill.style.background = 'var(--bp-orange-light)';
+      durPill.style.color = 'var(--bp-orange-dark)';
     } else {
       durPill.textContent = 'Pilih tanggal';
       durPill.style.background = '#f1f5f9';
@@ -6674,7 +6967,7 @@ function showPengajuanConfirmModal(onConfirm) {
   inputEl.addEventListener('input', () => {
     const valid = isConfirmed();
     proceedBtn.disabled = !valid;
-    proceedBtn.style.background = valid ? '#0f172a' : '#94a3b8';
+    proceedBtn.style.background = valid ? 'var(--bp-orange)' : '#94a3b8';
     proceedBtn.style.cursor = valid ? 'pointer' : 'not-allowed';
   });
 
@@ -7018,7 +7311,7 @@ function renderSplitDaysList() {
 
       let style = 'position:relative; padding:12px 0; border-radius:10px; border:1px solid transparent; font-size:14px; font-weight:700; cursor:pointer; transition:all 0.15s;';
       if (isSelected || isPendingStart) {
-        style += 'background:#ea580c; color:#fff; border-color:#ea580c; box-shadow:0 2px 6px rgba(234,88,12,0.28);';
+        style += 'background:var(--bp-orange); color:#fff; border-color:var(--bp-orange); box-shadow:0 2px 6px var(--accent-glow);';
       } else if (isStDay) {
         style += 'background:#eff6ff; color:#1e40af; border-color:#bfdbfe;';
       } else {
@@ -7738,9 +8031,9 @@ function showLemburFormFeedback(msg, isError = false) {
     return;
   }
   el.style.display = 'block';
-  el.style.background = isError ? '#fef2f2' : '#f0fdf4';
-  el.style.border = `1px solid ${isError ? '#fecaca' : '#bbf7d0'}`;
-  el.style.color = isError ? '#dc2626' : '#166534';
+  el.style.background = isError ? '#fef2f2' : '#ecfdf5';
+  el.style.border = `1px solid ${isError ? '#fecaca' : '#a7f3d0'}`;
+  el.style.color = isError ? '#b91c1c' : '#047857';
   el.textContent = msg;
 }
 
@@ -7752,9 +8045,9 @@ function showLemburAbsenStatus(msg, isError = false) {
     return;
   }
   el.style.display = 'block';
-  el.style.background = isError ? '#fef2f2' : '#eff6ff';
-  el.style.border = `1px solid ${isError ? '#fecaca' : '#bfdbfe'}`;
-  el.style.color = isError ? '#dc2626' : '#1d4ed8';
+  el.style.background = isError ? 'rgba(239, 68, 68, 0.18)' : 'rgba(255, 255, 255, 0.10)';
+  el.style.border = `1px solid ${isError ? 'rgba(252, 165, 165, 0.45)' : 'rgba(255, 255, 255, 0.16)'}`;
+  el.style.color = isError ? '#fecaca' : '#f1f5f9';
   el.textContent = msg;
 }
 
@@ -7806,7 +8099,9 @@ function isLemburDateHoliday(workDate) {
 window.setLemburSubTab = (tabName) => {
   lemburSubTab = ['ready', 'all', 'history'].includes(tabName) ? tabName : 'ready';
   document.querySelectorAll('.lembur-subtab').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.lemburTab === lemburSubTab);
+    const isActive = btn.dataset.lemburTab === lemburSubTab;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
   });
   document.getElementById('lembur-pane-ready').style.display = lemburSubTab === 'ready' ? 'block' : 'none';
   document.getElementById('lembur-pane-all').style.display = lemburSubTab === 'all' ? 'block' : 'none';
@@ -7932,14 +8227,13 @@ function renderLemburHolidays() {
   const el = document.getElementById('lembur-holidays-list');
   if (!el) return;
   if (lemburHolidays.length === 0) {
-    el.innerHTML = '<div style="font-size:11.5px; color:#64748b;">Belum ada tanggal merah terdaftar.</div>';
+    el.innerHTML = '<div style="font-size:12px; color:#64748b; padding:4px 0;">Belum ada tanggal merah terdaftar.</div>';
     return;
   }
   el.innerHTML = lemburHolidays.map((h) => `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 10px; border-radius:9px; background:#f8fafc; border:1px solid #e2e8f0; font-size:11.5px;">
-      <div><strong>${escapeHtml(formatIsoShortId(h.holiday_date))}</strong> — ${escapeHtml(h.name)}</div>
-      <button type="button" class="btn-del-lembur-holiday" data-date="${escapeHtml(h.holiday_date)}"
-              style="border:0; background:#fee2e2; color:#dc2626; width:22px; height:22px; border-radius:6px; font-weight:800; cursor:pointer;">&times;</button>
+    <div class="lembur-holiday-row">
+      <div><strong>${escapeHtml(formatIsoShortId(h.holiday_date))}</strong> &mdash; ${escapeHtml(h.name)}</div>
+      <button type="button" class="lembur-holiday-del btn-del-lembur-holiday" data-date="${escapeHtml(h.holiday_date)}" aria-label="Hapus tanggal merah">&times;</button>
     </div>
   `).join('');
   el.querySelectorAll('.btn-del-lembur-holiday').forEach((btn) => {
@@ -7955,19 +8249,29 @@ function renderLemburReadyCards() {
   const summaryEl = document.getElementById('lembur-editor-summary');
   const submitBtn = document.getElementById('btn-lembur-submit-bitrix');
   const bulkTools = document.getElementById('lembur-bulk-tools');
+  const editBanner = document.getElementById('lembur-edit-banner');
+  const editBannerLabel = document.getElementById('lembur-edit-banner-label');
+  const editId = document.getElementById('lembur-edit-id')?.value;
   if (!container) return;
+
+  if (editBanner) {
+    editBanner.style.display = editId ? 'flex' : 'none';
+    if (editId && editBannerLabel) {
+      editBannerLabel.textContent = `Sedang mengedit Draft #${editId}`;
+    }
+  }
 
   updateLemburTabCounters();
 
   if (lemburEditorRows.length === 0) {
     const { label } = getLemburMonthBounds(lemburMonth);
-    container.innerHTML = `<div style="padding:16px; text-align:center; font-size:12px; color:#64748b; background:#ffffff; border-radius:14px; border:1px dashed #cbd5e1;">
+    container.innerHTML = `<div class="lembur-empty-state">
       ${lemburCandidates.length === 0
-        ? `Belum ada data absen untuk <strong>${escapeHtml(label)}</strong>.<br>Tekan <strong>🔄 Tarik Absen</strong> di atas untuk menarik dari BP NET.`
-        : `Tidak ada absen yang memenuhi syarat lembur (&ge; 1 jam) pada <strong>${escapeHtml(label)}</strong>.`}
+        ? `Belum ada data absensi untuk <strong>${escapeHtml(label)}</strong>.<br>Tekan tombol <strong>Tarik Absen</strong> di atas untuk menyinkronkan data dari BP NET.`
+        : `Tidak ada absensi yang memenuhi syarat lembur (&ge; 1 jam) pada <strong>${escapeHtml(label)}</strong>.`}
     </div>`;
     if (summaryEl) summaryEl.textContent = '0 hari dipilih • 0j 0m';
-    if (submitBtn) submitBtn.textContent = '🚀 Ajukan (0)';
+    if (submitBtn) submitBtn.textContent = 'Ajukan (0)';
     if (bulkTools) bulkTools.style.display = 'none';
     return;
   }
@@ -7987,6 +8291,8 @@ function renderLemburReadyCards() {
     ? `${lemburLastSelectedWo.wo_number}${lemburLastSelectedWo.unit_model ? ' (' + lemburLastSelectedWo.unit_model + ')' : ''}`
     : '';
 
+  const woIconSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
+
   container.innerHTML = lemburEditorRows.map((row, idx) => {
     const isLocked = Boolean(row.already_requested);
     const isSelected = Boolean(row.selected) && !isLocked;
@@ -7998,45 +8304,47 @@ function renderLemburReadyCards() {
     if (isLocked) {
       const ref = row.existing_request?.no_registrasi || `Draft #${row.existing_request?.lembur_id || ''}`;
       const st = row.existing_request?.status || 'PENDING';
-      const statusTxt = st === 'APPROVED' ? '✓ Approved' : (st === 'DRAFT' ? '📝 Draft' : '⏳ Sudah Submit');
-      const statusBg = st === 'APPROVED' ? '#dcfce7' : (st === 'DRAFT' ? '#f1f5f9' : '#dbeafe');
-      const statusColor = st === 'APPROVED' ? '#15803d' : (st === 'DRAFT' ? '#475569' : '#1d4ed8');
+      const statusTxt = st === 'APPROVED' ? '✓ Disetujui' : (st === 'DRAFT' ? 'Draft' : 'Sudah Ajukan');
+      const badgeCls = st === 'APPROVED'
+        ? 'lembur-status-badge--approved'
+        : (st === 'DRAFT' ? 'lembur-status-badge--draft' : 'lembur-status-badge--submitted');
+      const cardMod = st === 'APPROVED' ? '' : (st === 'DRAFT' ? ' lembur-card-locked--draft' : ' lembur-card-locked--submitted');
       return `
-        <div class="lembur-card-locked">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px;">
-            <div style="display:flex; align-items:center; gap:6px; min-width:0;">
-              <span style="font-size:13px; font-weight:850; color:#0f172a;">${escapeHtml(dayLabel ? dayLabel + ', ' : '')}${escapeHtml(formatIsoShortId(row.work_date))}</span>
-              <span style="font-size:10px; font-weight:800; padding:2px 6px; border-radius:6px; background:${isHol ? '#ffedd5' : '#e2e8f0'}; color:${isHol ? '#c2410c' : '#475569'};">${isHol ? 'Libur' : 'Kerja'}</span>
+        <div class="lembur-card-locked${cardMod}">
+          <div class="lembur-locked-head">
+            <div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
+              <span class="lembur-date-title">${escapeHtml(dayLabel ? dayLabel + ', ' : '')}${escapeHtml(formatIsoShortId(row.work_date))}</span>
+              <span class="lembur-day-chip ${isHol ? 'lembur-day-chip--holiday' : 'lembur-day-chip--work'}">${isHol ? 'Libur' : 'Kerja'}</span>
             </div>
-            <span style="font-size:10px; font-weight:800; padding:3px 8px; border-radius:999px; background:${statusBg}; color:${statusColor}; white-space:nowrap;">${escapeHtml(statusTxt)}</span>
+            <span class="lembur-status-badge ${badgeCls}">${escapeHtml(statusTxt)}</span>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px; color:#475569; margin-bottom:4px;">
-            <span style="background:#ffffff; border:1px solid #e2e8f0; padding:2px 7px; border-radius:7px; font-weight:750; color:#0f172a;">${escapeHtml(row.start_time)} – ${escapeHtml(row.end_time)} (${durText})</span>
-            <span style="font-family:monospace; font-size:10.5px; color:#64748b;">${escapeHtml(ref)}</span>
+          <div class="lembur-locked-meta">
+            <span class="lembur-time-pill">${escapeHtml(row.start_time)} &ndash; ${escapeHtml(row.end_time)} (${durText})</span>
+            ${row.wo_number ? `<span class="lembur-time-pill">WO ${escapeHtml(row.wo_number)}</span>` : ''}
+            <span class="lembur-ref-code">${escapeHtml(ref)}</span>
           </div>
-          <div style="font-size:11.5px; color:#334155; font-weight:650; line-height:1.35;">${escapeHtml(row.keperluan || '-')}</div>
+          <div class="lembur-locked-desc">${escapeHtml(row.keperluan || '-')}</div>
         </div>
       `;
     }
 
     const rowCheck = validateLemburRowAttendance(row);
     const validDur = rowCheck.valid;
-    const cardCls = `lembur-card-active${isSelected ? (validDur ? ' selected' : ' invalid') : ''}`;
+    const cardCls = `lembur-card-active${isSelected ? (validDur ? ' selected' : ' invalid') : ' unselected'}`;
     return `
       <div class="${cardCls}">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; min-width:0;">
-            <input type="checkbox" class="lembur-ready-check" data-idx="${idx}" ${isSelected ? 'checked' : ''}
-                   style="width:18px; height:18px; accent-color:#ea580c; flex-shrink:0;" />
-            <span style="font-size:13.5px; font-weight:850; color:#0f172a;">${escapeHtml(dayLabel ? dayLabel + ', ' : '')}${escapeHtml(formatIsoShortId(row.work_date))}</span>
-            <span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:6px; background:${isHol ? '#ffedd5' : '#f1f5f9'}; color:${isHol ? '#c2410c' : '#475569'};">${isHol ? 'Libur' : 'Kerja'}</span>
+        <div class="lembur-card-head">
+          <label class="lembur-check-wrap">
+            <input type="checkbox" class="lembur-ready-check" data-idx="${idx}" ${isSelected ? 'checked' : ''} />
+            <span class="lembur-date-title">${escapeHtml(dayLabel ? dayLabel + ', ' : '')}${escapeHtml(formatIsoShortId(row.work_date))}</span>
+            <span class="lembur-day-chip ${isHol ? 'lembur-day-chip--holiday' : 'lembur-day-chip--work'}">${isHol ? 'Libur' : 'Kerja'}</span>
           </label>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span style="font-size:10.5px; font-weight:850; padding:3px 8px; border-radius:999px; background:${validDur ? '#dcfce7' : '#fef2f2'}; color:${validDur ? '#15803d' : '#dc2626'};">${escapeHtml(rowCheck.label)}</span>
-          </div>
+          <span class="lembur-status-badge ${validDur ? 'lembur-status-badge--valid' : 'lembur-status-badge--invalid'}">${escapeHtml(rowCheck.label)}</span>
         </div>
 
-        <div style="display:grid; grid-template-columns:${row.is_manual ? '1.15fr 1fr 1fr' : '1fr 1fr'}; gap:8px; margin-bottom:10px;">
+        ${!validDur && rowCheck.reason ? `<div class="lembur-inline-hint">${escapeHtml(rowCheck.reason)}</div>` : ''}
+
+        <div class="lembur-time-grid${row.is_manual ? ' has-date' : ''}">
           ${row.is_manual ? `
             <div class="lembur-time-box">
               <label>Tanggal</label>
@@ -8047,24 +8355,27 @@ function renderLemburReadyCards() {
             <input type="time" class="lembur-row-start" data-idx="${idx}" value="${escapeHtml(row.start_time || '')}" />
           </div>
           <div class="lembur-time-box">
-            <label>Jam Selesai ${row.source_clock_out ? `(${escapeHtml(row.source_clock_out)})` : ''}</label>
+            <label>Jam Selesai${row.source_clock_out ? ` &middot; ${escapeHtml(row.source_clock_out)}` : ''}</label>
             <input type="time" class="lembur-row-end" data-idx="${idx}" value="${escapeHtml(row.end_time || '')}" />
           </div>
         </div>
 
-        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+        <div class="lembur-wo-row">
           <button type="button" class="lembur-wo-btn btn-lembur-pick-wo${row.wo_number ? ' has-wo' : ''}" data-idx="${idx}">
-            🔧 ${row.wo_number ? `WO ${escapeHtml(row.wo_number)}` : 'Pilih WO'}
+            ${woIconSvg}
+            <span>${row.wo_number ? `WO ${escapeHtml(row.wo_number)}` : 'Pilih Work Order'}</span>
           </button>
           ${(!row.wo_number && lemburLastSelectedWo) ? `
             <button type="button" class="lembur-quick-wo-btn btn-lembur-quick-wo" data-idx="${idx}">
-              ⚡ Pakai ${escapeHtml(lastWoShort)}
+              Pakai ${escapeHtml(lastWoShort)}
             </button>` : ''}
         </div>
 
-        <input type="text" class="form-control lembur-row-keperluan" data-idx="${idx}" value="${escapeHtml(row.keperluan || '')}"
-               placeholder="Nama Customer - Pekerjaan - Model Unit..."
-               style="height:40px; border-radius:11px; font-size:12.5px; font-weight:650; background:#f8fafc; border-color:#e2e8f0;" />
+        <div class="lembur-keperluan-wrap">
+          <label for="lembur-keperluan-${idx}">Uraian Pekerjaan</label>
+          <input type="text" id="lembur-keperluan-${idx}" class="form-control lembur-row-keperluan" data-idx="${idx}" value="${escapeHtml(row.keperluan || '')}"
+                 placeholder="Nama Customer - Pekerjaan - Model Unit..." />
+        </div>
       </div>
     `;
   }).join('');
@@ -8073,7 +8384,7 @@ function renderLemburReadyCards() {
     summaryEl.textContent = `${selectedCount} hari dipilih • ${Math.floor(totalMins / 60)}j ${totalMins % 60}m`;
   }
   if (submitBtn) {
-    submitBtn.textContent = `🚀 Ajukan (${selectedCount})`;
+    submitBtn.textContent = `Ajukan (${selectedCount})`;
   }
 
   container.querySelectorAll('.lembur-ready-check').forEach((chk) => {
@@ -8140,37 +8451,40 @@ function renderLemburAllAbsenList() {
   if (!el) return;
   const { label } = getLemburMonthBounds(lemburMonth);
   if (lemburCandidates.length === 0) {
-    el.innerHTML = `<div style="padding:16px; text-align:center; font-size:12px; color:#64748b; background:#fff; border-radius:14px; border:1px dashed #cbd5e1;">Belum ada data absen untuk <strong>${escapeHtml(label)}</strong>.</div>`;
+    el.innerHTML = `<div class="lembur-empty-state">Belum ada data absensi untuk <strong>${escapeHtml(label)}</strong>.<br>Tekan <strong>Tarik Absen</strong> di atas untuk mengambil data terbaru.</div>`;
     return;
   }
 
   el.innerHTML = lemburCandidates.map((c) => {
     const reqStatus = c.existing_request?.status || '';
+    const isHol = isLemburDateHoliday(c.work_date);
     const statusBadge = c.already_requested
       ? (reqStatus === 'APPROVED'
-          ? '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#dcfce7; color:#15803d;">✓ Approved</span>'
+          ? '<span class="lembur-status-badge lembur-status-badge--approved">✓ Disetujui</span>'
           : (reqStatus === 'DRAFT'
-              ? '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#f1f5f9; color:#475569;">📝 Draft</span>'
-              : '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#dbeafe; color:#1d4ed8;">⏳ Sudah Submit</span>'))
+              ? '<span class="lembur-status-badge lembur-status-badge--draft">Draft</span>'
+              : '<span class="lembur-status-badge lembur-status-badge--submitted">Sudah Ajukan</span>'))
       : (c.eligible
-          ? `<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#dcfce7; color:#15803d;">Lembur ${Math.floor(c.duration_minutes / 60)}j ${c.duration_minutes % 60}m</span>`
+          ? `<span class="lembur-status-badge lembur-status-badge--valid">Siap ${Math.floor(c.duration_minutes / 60)}j ${c.duration_minutes % 60}m</span>`
           : (c.is_forgotten_checkout
-              ? '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#fef2f2; color:#dc2626;">Lupa C/Out</span>'
-              : '<span style="font-size:10px; font-weight:800; padding:2px 7px; border-radius:7px; background:#f1f5f9; color:#64748b;">Tidak Memenuhi</span>'));
+              ? '<span class="lembur-status-badge lembur-status-badge--invalid">Lupa C/Out</span>'
+              : '<span class="lembur-status-badge lembur-status-badge--muted">Tidak Memenuhi</span>'));
+
+    const subReason = c.reason && !c.already_requested ? `<div class="lembur-att-reason">${escapeHtml(c.reason)}</div>` : '';
 
     return `
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 11px; border-radius:12px; background:#ffffff; border:1px solid #e2e8f0;">
-        <div style="min-width:0;">
-          <div style="font-size:12px; font-weight:800; color:#0f172a;">
-            ${escapeHtml(c.day_name)}, ${escapeHtml(formatIsoShortId(c.work_date))}
+      <div class="lembur-att-row${c.eligible && !c.already_requested ? ' lembur-att-row--eligible' : ''}">
+        <div class="lembur-att-main">
+          <div class="lembur-att-date">
+            <span>${escapeHtml(c.day_name)}, ${escapeHtml(formatIsoShortId(c.work_date))}</span>
+            <span class="lembur-day-chip ${isHol ? 'lembur-day-chip--holiday' : 'lembur-day-chip--work'}">${isHol ? 'Libur' : 'Kerja'}</span>
           </div>
-          <div style="font-size:11px; color:#64748b;">
-            In: <strong>${escapeHtml(c.clock_in || '-')}</strong> • Out: <strong>${escapeHtml(c.clock_out || '-')}</strong>
+          <div class="lembur-att-times">
+            Masuk <strong>${escapeHtml(c.clock_in || '-')}</strong> &middot; Pulang <strong>${escapeHtml(c.clock_out || '-')}</strong>
           </div>
+          ${subReason}
         </div>
-        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-          ${statusBadge}
-        </div>
+        ${statusBadge}
       </div>
     `;
   }).join('');
@@ -8182,7 +8496,7 @@ function renderLemburRequestsList() {
   updateLemburTabCounters();
 
   if (lemburRequests.length === 0) {
-    el.innerHTML = '<div style="padding:16px; text-align:center; font-size:12px; color:#64748b; background:#fff; border-radius:14px; border:1px dashed #cbd5e1;">Belum ada riwayat pengajuan lembur.</div>';
+    el.innerHTML = '<div class="lembur-empty-state">Belum ada riwayat pengajuan lembur pada bulan atau akun ini.</div>';
     return;
   }
 
@@ -8190,37 +8504,45 @@ function renderLemburRequestsList() {
     const isDraft = reqRow.status === 'DRAFT';
     const isApproved = reqRow.status === 'APPROVED';
     const isDeclined = reqRow.status === 'DECLINED';
-    const badgeBg = isDraft ? '#f1f5f9' : (isApproved ? '#dcfce7' : (isDeclined ? '#fee2e2' : '#dbeafe'));
-    const badgeColor = isDraft ? '#475569' : (isApproved ? '#15803d' : (isDeclined ? '#dc2626' : '#1d4ed8'));
+    const badgeCls = isDraft
+      ? 'lembur-status-badge--draft'
+      : (isApproved
+          ? 'lembur-status-badge--approved'
+          : (isDeclined ? 'lembur-status-badge--declined' : 'lembur-status-badge--submitted'));
+    const statusLabel = isDraft
+      ? 'Draft'
+      : (isApproved ? '✓ Disetujui' : (isDeclined ? 'Ditolak' : 'Sudah Ajukan'));
+    const rawTrail = reqRow.raw_status && reqRow.raw_status !== reqRow.status ? reqRow.raw_status : '';
     const lockedLabel = isApproved
-      ? '✓ Sudah Disetujui (tidak dapat diajukan ulang)'
-      : (isDeclined ? '✕ Ditolak' : '⏳ Sudah Disubmit (tidak dapat diajukan ulang)');
+      ? '✓ Sudah disetujui (tidak dapat diajukan ulang)'
+      : (isDeclined ? 'Ditolak' : 'Sudah disubmit (tidak dapat diajukan ulang)');
     const rowsPreview = (reqRow.items || []).map((it) =>
-      `<div style="font-size:11px; color:#475569;">• ${escapeHtml(formatIsoShortId(it.work_date))} (${escapeHtml(it.start_time)}–${escapeHtml(it.end_time)}) ${it.wo_number ? `[WO ${escapeHtml(it.wo_number)}]` : ''} — ${escapeHtml(it.keperluan)}</div>`
+      `<div class="lembur-history-item-row"><strong>${escapeHtml(formatIsoShortId(it.work_date))}</strong> (${escapeHtml(it.start_time)}&ndash;${escapeHtml(it.end_time)}) ${it.wo_number ? `&middot; <strong>WO ${escapeHtml(it.wo_number)}</strong>` : ''} &mdash; ${escapeHtml(it.keperluan)}</div>`
     ).join('');
 
     return `
-      <div style="border:1px solid #e2e8f0; border-radius:14px; padding:11px 12px; background:#ffffff;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:6px;">
-          <div>
-            <div style="font-size:13px; font-weight:850; color:#0f172a;">${escapeHtml(reqRow.title || 'Pengajuan Lembur')}</div>
-            <div style="font-size:11px; color:#64748b;">
-              Periode ${escapeHtml(reqRow.periode || '-')} • ${Number(reqRow.total_jam || 0).toFixed(2)} jam (Est. Faktor ${Number(reqRow.total_faktor || 0).toFixed(2)})
-              ${reqRow.no_registrasi ? ` • ${escapeHtml(reqRow.no_registrasi)}` : ''}
+      <div class="lembur-history-card">
+        <div class="lembur-history-head">
+          <div style="min-width:0; flex:1;">
+            <div class="lembur-history-title">${escapeHtml(reqRow.title || 'Pengajuan Lembur')}</div>
+            <div class="lembur-history-meta">
+              Periode ${escapeHtml(reqRow.periode || '-')} &middot; ${Number(reqRow.total_jam || 0).toFixed(2)} jam (Est. Faktor ${Number(reqRow.total_faktor || 0).toFixed(2)})
+              ${reqRow.no_registrasi ? ` &middot; ${escapeHtml(reqRow.no_registrasi)}` : ''}
             </div>
           </div>
-          <span style="font-size:10px; font-weight:800; padding:2px 8px; border-radius:8px; background:${badgeBg}; color:${badgeColor}; white-space:nowrap;">
-            ${escapeHtml(reqRow.raw_status || reqRow.status)}
+          <span class="lembur-status-badge ${badgeCls}">
+            ${escapeHtml(statusLabel)}
           </span>
         </div>
-        <div style="display:flex; flex-direction:column; gap:2px; margin-bottom:8px;">${rowsPreview}</div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+        ${rawTrail ? `<div class="lembur-history-chain">${escapeHtml(rawTrail)}</div>` : ''}
+        <div class="lembur-history-items" style="${rawTrail ? 'margin-top:8px;' : ''}">${rowsPreview}</div>
+        <div class="lembur-history-actions">
           ${isDraft ? `
-            <button type="button" class="btn-lembur-edit-req" data-id="${reqRow.id}" style="border:1px solid #cbd5e1; background:#fff; color:#0f172a; font-size:11px; font-weight:800; padding:6px 10px; border-radius:9px; cursor:pointer;">✏️ Edit</button>
-            <button type="button" class="btn-lembur-preview-req" data-id="${reqRow.id}" style="border:0; background:#ea580c; color:#fff; font-size:11px; font-weight:800; padding:6px 10px; border-radius:9px; cursor:pointer;">🚀 Preview &amp; Submit</button>
-            <button type="button" class="btn-lembur-del-req" data-id="${reqRow.id}" style="border:0; background:#fee2e2; color:#dc2626; font-size:11px; font-weight:800; padding:6px 10px; border-radius:9px; cursor:pointer;">🗑️ Hapus</button>
+            <button type="button" class="lembur-hist-btn lembur-hist-btn--edit btn-lembur-edit-req" data-id="${reqRow.id}">Edit</button>
+            <button type="button" class="lembur-hist-btn lembur-hist-btn--submit btn-lembur-preview-req" data-id="${reqRow.id}">Preview &amp; Submit</button>
+            <button type="button" class="lembur-hist-btn lembur-hist-btn--del btn-lembur-del-req" data-id="${reqRow.id}">Hapus</button>
           ` : `
-            <span style="font-size:11px; font-weight:700; color:#64748b;">${escapeHtml(lockedLabel)}</span>
+            <span style="font-size:11.5px; font-weight:600; color:#64748b;">${escapeHtml(lockedLabel)}</span>
           `}
         </div>
       </div>
@@ -8371,7 +8693,7 @@ function showLemburConfirmModal(onConfirm) {
   inputEl.addEventListener('input', () => {
     const valid = isConfirmed();
     proceedBtn.disabled = !valid;
-    proceedBtn.style.background = valid ? '#0f172a' : '#94a3b8';
+    proceedBtn.style.background = valid ? 'var(--bp-orange)' : '#94a3b8';
     proceedBtn.style.cursor = valid ? 'pointer' : 'not-allowed';
   });
   cancelBtn.onclick = () => modal.remove();
@@ -8521,7 +8843,12 @@ document.getElementById('btn-lembur-next-month')?.addEventListener('click', () =
 
 document.getElementById('btn-lembur-toggle-holidays')?.addEventListener('click', () => {
   const panel = document.getElementById('lembur-holidays-panel');
-  if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+  const toggleBtn = document.getElementById('btn-lembur-toggle-holidays');
+  if (panel) {
+    const nextOpen = panel.style.display === 'none';
+    panel.style.display = nextOpen ? 'block' : 'none';
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  }
 });
 
 document.getElementById('btn-lembur-add-holiday')?.addEventListener('click', async () => {
@@ -8543,9 +8870,11 @@ document.getElementById('btn-lembur-add-holiday')?.addEventListener('click', asy
 document.getElementById('btn-lembur-sync-absen')?.addEventListener('click', async () => {
   const btn = document.getElementById('btn-lembur-sync-absen');
   const { from, to, label } = getLemburMonthBounds(lemburMonth);
+  const defaultHtml = '<svg class="lembur-sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>Tarik Absen</span>';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ Menarik...';
+    btn.classList.add('is-syncing');
+    btn.innerHTML = '<svg class="lembur-sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>Menarik...</span>';
   }
   showLemburAbsenStatus(`Menarik absen ${label} dari BP NET...`);
   try {
@@ -8556,7 +8885,7 @@ document.getElementById('btn-lembur-sync-absen')?.addEventListener('click', asyn
     });
     const data = await res.json();
     if (!res.ok) {
-      showLemburAbsenStatus(`❌ ${data.error || 'Gagal menarik absen.'}`, true);
+      showLemburAbsenStatus(`Gagal: ${data.error || 'Gagal menarik absen.'}`, true);
     } else {
       showLemburAbsenStatus(`Menarik riwayat SPL ${label} dari BP NET...`);
       let splMsg = '';
@@ -8571,15 +8900,16 @@ document.getElementById('btn-lembur-sync-absen')?.addEventListener('click', asyn
           splMsg = ` & ${histData.synced_count || 0} SPL`;
         }
       } catch {}
-      showLemburAbsenStatus(`✅ ${data.synced_count || 0} hari absen${splMsg} (${label}) berhasil disinkronkan.`);
+      showLemburAbsenStatus(`${data.synced_count || 0} hari absen${splMsg} (${label}) berhasil disinkronkan.`);
       await loadLemburPageData();
     }
   } catch {
-    showLemburAbsenStatus('❌ Terjadi kesalahan jaringan saat menarik absen.', true);
+    showLemburAbsenStatus('Terjadi kesalahan jaringan saat menarik absen.', true);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🔄 Tarik Absen';
+      btn.classList.remove('is-syncing');
+      btn.innerHTML = defaultHtml;
     }
   }
 });

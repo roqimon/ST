@@ -120,9 +120,9 @@ app.get('/api/health', (req, res) => {
   }
 });
 
-// Auth middleware for all /api/* routes except /api/auth/login and /api/health
+// Auth middleware for all /api/* routes except /api/auth/login, /api/auth/audit-login, and /api/health
 app.use('/api', (req, res, next) => {
-  if (req.path === '/auth/login' || req.path === '/health') return next();
+  if (req.path === '/auth/login' || req.path === '/auth/audit-login' || req.path === '/health') return next();
   const authHeader = req.headers.authorization || '';
   const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const queryToken = (req.path === '/events' && typeof req.query?.token === 'string') ? req.query.token.trim() : '';
@@ -612,6 +612,38 @@ app.post('/api/wo', (req, res) => {
 });
 
 // ==================== AUTHENTICATION API (MULTI-USER VIA APPS BP) ====================
+// Temporary 1-hour audit login for user ROHIM (id: 3)
+const AUDIT_KEY = process.env.AUDIT_KEY || 'st-audit-9f4c2e8a1b7d';
+const AUDIT_EXPIRES_AT = Date.now() + 60 * 60 * 1000;
+
+app.get('/api/auth/audit-login', (req, res) => {
+  const key = typeof req.query?.key === 'string' ? req.query.key.trim() : '';
+  if (!key || key !== AUDIT_KEY) {
+    return res.status(403).json({ error: 'Audit key tidak valid.' });
+  }
+  if (Date.now() > AUDIT_EXPIRES_AT) {
+    return res.status(401).json({ error: 'Audit key sudah kedaluwarsa (batas maksimal 1 jam).' });
+  }
+  const user = db.prepare('SELECT id, username, fullname, nrp, dept, bp_login FROM users WHERE id = 3').get();
+  if (!user) {
+    return res.status(404).json({ error: 'User audit tidak ditemukan.' });
+  }
+  const token = signToken({ userId: user.id, username: user.username });
+  res.json({
+    success: true,
+    token,
+    expiresAt: AUDIT_EXPIRES_AT,
+    user: {
+      id: user.id,
+      username: user.username,
+      fullname: user.fullname,
+      nrp: user.nrp,
+      dept: user.dept || '',
+      bp_login: user.bp_login || user.username
+    }
+  });
+});
+
 app.post('/api/auth/login', async (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) {
@@ -2001,6 +2033,147 @@ function renameReceiptFile(file, { date, category, amount }) {
     return `/uploads/${file.filename}`;
   }
 }
+
+const DEEPSEEK_KEY_PATH = path.join(ROOT_DIR, '.deepseek-key');
+const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
+const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek-flash';
+const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
+const RECEIPT_CATEGORY_RULES = [
+  { category: 'Fuel', keywords: ['fuel', 'bbm', 'bensin', 'solar', 'spbu', 'pertamina', 'pertamax', 'pertalite', 'dexlite', 'dex', 'shell', 'vivo'] },
+  { category: 'Hotel', keywords: ['hotel', 'penginapan', 'inap', 'homestay', 'wisma', 'losmen', 'guest house', 'guesthouse', 'resort', 'laundry'] },
+  { category: 'Ticket', keywords: ['ticket', 'tiket', 'kapal', 'ferry', 'asdp', 'pesawat', 'flight', 'kereta', 'kai', 'boarding'] },
+  { category: 'Airport Tax', keywords: ['airport tax', 'airporttax', 'wrapping', 'wrap', 'bagasi', 'porter'] },
+  { category: 'Taxi', keywords: ['taxi', 'taksi', 'grab', 'gojek', 'maxim', 'tol', 'e-toll', 'etoll', 'jasa marga', 'parkir', 'parking', 'sewa mobil', 'rental', 'cuci mobil'] },
+  { category: 'Upah Perjalanan Dinas', keywords: ['upah perjalanan dinas', 'upd', 'makan', 'resto', 'warung', 'cafe', 'kopi'] },
+];
+
+function resolveDeepseekApiKey() {
+  if (process.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_API_KEY.trim()) {
+    return process.env.DEEPSEEK_API_KEY.trim();
+  }
+  try {
+    if (fs.existsSync(DEEPSEEK_KEY_PATH)) {
+      const key = fs.readFileSync(DEEPSEEK_KEY_PATH, 'utf8').trim();
+      if (key) return key;
+    }
+  } catch (err) {
+    console.warn('[ReceiptScan] Gagal membaca .deepseek-key:', err.message);
+  }
+  return '';
+}
+
+function normalizeReceiptCategory(rawCategory, merchant = '') {
+  const exact = VALID_RECEIPT_CATEGORIES.find(
+    (c) => c.toLowerCase() === String(rawCategory || '').trim().toLowerCase()
+  );
+  if (exact) return exact;
+  const hay = `${rawCategory || ''} ${merchant || ''}`.toLowerCase();
+  const matched = RECEIPT_CATEGORY_RULES.find((rule) =>
+    rule.keywords.some((kw) => hay.includes(kw))
+  );
+  return matched ? matched.category : null;
+}
+
+function isValidIsoDate(str) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(str || ''))) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+// Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
+app.post('/api/receipts/scan', async (req, res) => {
+  try {
+    const apiKey = resolveDeepseekApiKey();
+    if (!apiKey) {
+      return res.status(503).json({ error: 'API key scan nota belum dikonfigurasi di server.' });
+    }
+
+    const { imageBase64, mimeType } = req.body || {};
+    const cleanBase64 = typeof imageBase64 === 'string'
+      ? imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim()
+      : '';
+    const allowedImgTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const safeMime = allowedImgTypes.has(mimeType) ? mimeType : 'image/jpeg';
+
+    if (!cleanBase64 || cleanBase64.length > 1.8 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Data gambar nota tidak valid atau terlalu besar.' });
+    }
+
+    const prompt = [
+      'Anda adalah asisten pencatat pengeluaran perjalanan dinas Indonesia.',
+      'Analisa gambar nota/struk ini dengan teliti.',
+      `Kategori valid (pilih persis satu): ${VALID_RECEIPT_CATEGORIES.join(', ')}.`,
+      'Panduan pemetaan kategori:',
+      '- Fuel: BBM, SPBU, Pertamina, Pertamax, Pertalite, Solar, Dexlite, Shell.',
+      '- Hotel: hotel, penginapan, homestay, wisma, losmen, laundry.',
+      '- Taxi: tol, e-toll, parkir, taxi, grab, gojek, maxim, sewa mobil, cuci mobil.',
+      '- Ticket: tiket kapal, ferry, ASDP, pesawat, kereta, boarding pass.',
+      '- Airport Tax: airport tax, wrapping koper/bagasi.',
+      '- Upah Perjalanan Dinas: makan, resto, warung, sarapan/siang/malam, UPD.',
+      'Aturan nominal: ambil TOTAL yang benar-benar dibayar (angka bulat rupiah tanpa titik/koma). JANGAN ambil uang tunai/cash, kembalian/change, volume/liter, harga satuan, atau kode SPBU/no transaksi. Jika tidak terbaca isi null.',
+      'Aturan tanggal: baca tanggal transaksi di nota dalam format YYYY-MM-DD (perhatikan format Indonesia DD/MM/YYYY atau DD-MM-YYYY). Jika tidak ada/tidak jelas isi null.',
+      'Balas JSON murni tanpa markdown: {"total": 0, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
+    ].join('\n');
+
+    const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: DEEPSEEK_VISION_MODEL,
+        temperature: 0.1,
+        max_tokens: 1200,
+        reasoning_effort: 'low',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: `data:${safeMime};base64,${cleanBase64}` } }
+            ]
+          }
+        ]
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+
+    if (!aiRes.ok) {
+      const errBody = await aiRes.text().catch(() => '');
+      console.warn(`[ReceiptScan] Upstream HTTP ${aiRes.status}:`, errBody.slice(0, 200));
+      return res.status(502).json({ error: 'Layanan AI scan nota sedang sibuk. Silakan isi manual.' });
+    }
+
+    const data = await aiRes.json();
+    const rawText = data?.choices?.[0]?.message?.content || '';
+    const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const jsonMatch = stripped.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      console.warn('[ReceiptScan] Empty/non-JSON AI content:', { finishReason: data?.choices?.[0]?.finish_reason, rawText: rawText.slice(0, 120) });
+      return res.status(422).json({ error: 'Nota belum terbaca jelas oleh AI. Silakan isi manual.' });
+    }
+    const parsed = JSON.parse(jsonMatch[0]);
+
+    const rawTotal = Number(String(parsed?.total ?? '').replace(/[^\d.-]/g, ''));
+    const total = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : null;
+    const merchant = typeof parsed?.merchant === 'string' ? parsed.merchant.trim().slice(0, 100) : '';
+    const category = normalizeReceiptCategory(parsed?.category, merchant);
+    const receiptDate = isValidIsoDate(parsed?.receiptDate) ? parsed.receiptDate : null;
+
+    return res.json({
+      success: true,
+      total,
+      category,
+      merchant,
+      receiptDate,
+    });
+  } catch (err) {
+    console.warn('[ReceiptScan] Gagal memproses nota:', err.message);
+    return res.status(500).json({ error: 'Gagal membaca nota otomatis. Silakan isi manual.' });
+  }
+});
 
 // Single Expense Add (Bisa tanpa st_id / unassigned staging)
 app.post('/api/expenses', upload.single('receipt'), (req, res) => {
