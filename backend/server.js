@@ -7,11 +7,8 @@ import { fileURLToPath } from 'url';
 import { db, initDatabase, checkpointWal } from './db.js';
 import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
 import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP } from './bp-sync.js';
-import {
-  fetchLemburFormWithPlaywright,
-  fetchAttendanceWithPlaywright,
-  fetchLemburHistoryWithPlaywright,
-} from './bp-playwright.js';
+import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
+import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -49,11 +46,18 @@ if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
+const MIME_TO_EXT = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'application/pdf': '.pdf'
+};
+
 // Multer storage
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOAD_DIR),
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
+    const ext = MIME_TO_EXT[file.mimetype] || '.bin';
     const unique = `${Date.now()}_${Math.round(Math.random() * 1e5)}${ext}`;
     cb(null, unique);
   }
@@ -82,6 +86,14 @@ recoverStaleJobs();
 const stopMaintenance = startMaintenanceScheduler(UPLOAD_DIR);
 
 const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  next();
+});
 const PORT = Number(process.env.PORT || 3005);
 
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3005,http://127.0.0.1:3005,https://st.bisabaca.web.id,https://st.bpservice.web.id')
@@ -109,7 +121,32 @@ app.use(express.static(path.join(ROOT_DIR, 'public'), {
     }
   }
 }));
-app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d' }));
+app.use('/uploads', (req, res, next) => {
+  const authHeader = req.headers.authorization || '';
+  const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const queryToken = typeof req.query?.token === 'string' ? req.query.token.trim() : '';
+  const token = headerToken || queryToken;
+  const payload = verifyToken(token);
+  if (!payload || !payload.userId) {
+    return res.status(401).json({ error: 'Akses file ditolak. Silakan login ulang.' });
+  }
+  const relPath = req.path.replace(/^\/+/, '');
+  if (!relPath || relPath.includes('..')) {
+    return res.status(400).json({ error: 'Path file tidak valid.' });
+  }
+  const baseDir = path.resolve(UPLOAD_DIR);
+  const targetPath = path.resolve(baseDir, relPath);
+  if (!targetPath.startsWith(baseDir + path.sep)) {
+    return res.status(403).json({ error: 'Akses ditolak.' });
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  return res.sendFile(targetPath, (err) => {
+    if (err && !res.headersSent) {
+      res.status(err.statusCode === 404 ? 404 : 500).json({ error: 'File tidak ditemukan.' });
+    }
+  });
+});
 
 app.get('/api/health', (req, res) => {
   try {
@@ -120,9 +157,9 @@ app.get('/api/health', (req, res) => {
   }
 });
 
-// Auth middleware for all /api/* routes except /api/auth/login, /api/auth/audit-login, and /api/health
+// Auth middleware for all /api/* routes except /api/auth/login and /api/health
 app.use('/api', (req, res, next) => {
-  if (req.path === '/auth/login' || req.path === '/auth/audit-login' || req.path === '/health') return next();
+  if (req.path === '/auth/login' || req.path === '/health') return next();
   const authHeader = req.headers.authorization || '';
   const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const queryToken = (req.path === '/events' && typeof req.query?.token === 'string') ? req.query.token.trim() : '';
@@ -613,38 +650,25 @@ app.post('/api/wo', (req, res) => {
 
 // ==================== AUTHENTICATION API (MULTI-USER VIA APPS BP) ====================
 // Temporary 1-hour audit login for user ROHIM (id: 3)
-const AUDIT_KEY = process.env.AUDIT_KEY || 'st-audit-9f4c2e8a1b7d';
-const AUDIT_EXPIRES_AT = Date.now() + 60 * 60 * 1000;
+const loginAttempts = new Map();
+function loginRateLimiter(req, res, next) {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const maxAttempts = 15;
+  const entry = loginAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + windowMs });
+    return next();
+  }
+  entry.count += 1;
+  if (entry.count > maxAttempts) {
+    return res.status(429).json({ error: 'Terlalu banyak percobaan login. Coba lagi dalam 15 menit.' });
+  }
+  return next();
+}
 
-app.get('/api/auth/audit-login', (req, res) => {
-  const key = typeof req.query?.key === 'string' ? req.query.key.trim() : '';
-  if (!key || key !== AUDIT_KEY) {
-    return res.status(403).json({ error: 'Audit key tidak valid.' });
-  }
-  if (Date.now() > AUDIT_EXPIRES_AT) {
-    return res.status(401).json({ error: 'Audit key sudah kedaluwarsa (batas maksimal 1 jam).' });
-  }
-  const user = db.prepare('SELECT id, username, fullname, nrp, dept, bp_login FROM users WHERE id = 3').get();
-  if (!user) {
-    return res.status(404).json({ error: 'User audit tidak ditemukan.' });
-  }
-  const token = signToken({ userId: user.id, username: user.username });
-  res.json({
-    success: true,
-    token,
-    expiresAt: AUDIT_EXPIRES_AT,
-    user: {
-      id: user.id,
-      username: user.username,
-      fullname: user.fullname,
-      nrp: user.nrp,
-      dept: user.dept || '',
-      bp_login: user.bp_login || user.username
-    }
-  });
-});
-
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) {
     return res.status(400).json({ error: 'Username dan password Apps BP wajib diisi' });
@@ -1424,7 +1448,7 @@ function upsertAttendanceRecords(userId, records) {
 
 async function syncAttendanceForUser(userId, { from, to, includeDetails = false, maxDetails = 31, selfOnly = true } = {}) {
   const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
-  const data = await fetchAttendanceWithPlaywright({
+  const data = await fetchAttendanceFast({
     cookies: bpCookies,
     username: bpLogin,
     password: bpPassword,
@@ -1583,7 +1607,7 @@ app.post('/api/bp/lembur-history/sync', async (req, res) => {
 
     const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
     const userRow = db.prepare('SELECT nrp FROM users WHERE id = ?').get(userId);
-    const data = await fetchLemburHistoryWithPlaywright({
+    const data = await fetchLemburHistoryFast({
       cookies: bpCookies,
       username: bpLogin,
       password: bpPassword,

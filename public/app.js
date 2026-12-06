@@ -1,23 +1,12 @@
 // ST Deklarasi Mobile PWA - CashFlow Style Logic with ST-Level Hierarchy
-(function handleAuditKeyLogin() {
-  const params = new URLSearchParams(window.location.search);
-  const auditKey = params.get('audit_key');
-  if (!auditKey) return;
-  fetch('/api/auth/audit-login?key=' + encodeURIComponent(auditKey))
-    .then((r) => r.json())
-    .then((data) => {
-      if (data && data.success && data.token && data.user) {
-        localStorage.setItem('st_user', JSON.stringify(data.user));
-        localStorage.setItem('st_token', data.token);
-        params.delete('audit_key');
-        const qs = params.toString();
-        window.location.replace(window.location.pathname + (qs ? '?' + qs : '') + window.location.hash);
-      } else {
-        alert((data && data.error) || 'Audit key tidak valid atau sudah kedaluwarsa.');
-      }
-    })
-    .catch(() => {});
-})();
+function authUploadUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  if (!rawUrl.startsWith('/uploads/')) return rawUrl;
+  const token = localStorage.getItem('st_token') || '';
+  if (!token) return rawUrl;
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${sep}token=${encodeURIComponent(token)}`;
+}
 
 // Kompresi foto nota sebelum upload agar simpan cepat namun tanggal/nominal tetap tajam terbaca
 async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
@@ -373,7 +362,7 @@ function _disabledAttachFuzzyNoteSuggest(inputId) {
       .slice(0, 5);
 
     if (matches.length === 0) { box.style.display = 'none'; return; }
-    box.innerHTML = matches.map(m => `<button type="button" style="background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;cursor:pointer;">${m.item}</button>`).join('');
+    box.innerHTML = matches.map(m => `<button type="button" style="background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;cursor:pointer;">${escapeHtml(m.item)}</button>`).join('');
     box.style.display = 'flex';
     box.querySelectorAll('button').forEach(btn => {
       btn.onclick = () => {
@@ -1051,7 +1040,7 @@ function updateQuickWoTriggerLabel() {
 
   // Langsung tampilkan angka WO saja tanpa tulisan "ikuti WO harian"
   const woNum = selectedWoVal || (activeDay && activeDay.wo_number ? activeDay.wo_number : '-');
-  quickWoLabel.innerHTML = `<strong style="color:var(--ink); font-size:12.5px; font-weight:850; letter-spacing:0.2px;">${woNum}</strong>`;
+  quickWoLabel.innerHTML = `<strong style="color:var(--ink); font-size:12.5px; font-weight:850; letter-spacing:0.2px;">${escapeHtml(woNum)}</strong>`;
 }
 
 function resetQuickDateToToday() {
@@ -1114,7 +1103,7 @@ function renderInteractiveDatePicker() {
       let totalExpense = currentSelectedDay.upd_amount || 0;
       dayExps.forEach(e => totalExpense += e.amount);
 
-      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> ${currentSelectedDay.wo_number ? `<span style="color:var(--muted); font-size:11px;">(WO: ${currentSelectedDay.wo_number})</span>` : ''}`;
+      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> ${currentSelectedDay.wo_number ? `<span style="color:var(--muted); font-size:11px;">(WO: ${escapeHtml(currentSelectedDay.wo_number)})</span>` : ''}`;
       summaryTotal.textContent = fmtRp(totalExpense);
     } else {
       // Tanggal di luar ST (Non-ST / Staging)
@@ -1846,7 +1835,7 @@ function renderStHierarchy() {
 
         const icon = catIcons[exp.category] || '🧾';
         const receiptHtml = exp.receipt_path
-          ? `<a href="${exp.receipt_path}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>`
+          ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>`
           : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
 
         const expWoChip = exp.wo_number
@@ -1996,7 +1985,7 @@ function renderStHierarchy() {
 
       const icon = catIcons[exp.category] || '🧾';
       const receiptHtml = exp.receipt_path 
-        ? `<a href="${exp.receipt_path}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>` 
+        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>` 
         : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
 
       const d = new Date(exp.date);
@@ -2340,9 +2329,10 @@ function openEditExpenseModal(expOrId) {
   const notaText = document.getElementById('edit-exp-current-nota');
   const notaImg = document.getElementById('edit-exp-img-preview');
   if (exp.receipt_path) {
-    notaText.innerHTML = `Nota tersimpan: <a href="${exp.receipt_path}" target="_blank" style="color:var(--bp-orange); font-weight:800; text-decoration:underline;">Lihat Nota 📷</a>`;
+    const authedNotaUrl = authUploadUrl(exp.receipt_path);
+    notaText.innerHTML = `Nota tersimpan: <a href="${authedNotaUrl}" target="_blank" style="color:var(--bp-orange); font-weight:800; text-decoration:underline;">Lihat Nota 📷</a>`;
     notaImg.style.display = 'block';
-    notaImg.src = exp.receipt_path;
+    notaImg.src = authedNotaUrl;
   } else {
     notaText.innerHTML = '<span style="color:var(--muted); font-weight:600;">Belum ada foto nota</span>';
     notaImg.style.display = 'none';
@@ -4475,7 +4465,7 @@ function setupEventListeners() {
     if (status.woText) subParts.push(`WO: ${status.woText}`);
     const subText = subParts.join(' • ');
     const receiptLinkHtml = status.receiptSrc
-      ? ` <a href="${status.receiptSrc}" target="_blank" onclick="event.stopPropagation();" title="Lihat Nota" style="text-decoration:none; margin-left:4px;">📷</a>`
+      ? ` <a href="${authUploadUrl(status.receiptSrc)}" target="_blank" onclick="event.stopPropagation();" title="Lihat Nota" style="text-decoration:none; margin-left:4px;">📷</a>`
       : '';
 
     return `
@@ -5532,7 +5522,8 @@ function setupEventListeners() {
             }
 
             if (job.screenshot_path) {
-              const shotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
+              const rawShotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
+              const shotUrl = authUploadUrl(rawShotUrl);
               screenshotEl.style.display = 'block';
               screenshotEl.innerHTML = `
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -7127,7 +7118,8 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
           }
 
           if (job.screenshot_path) {
-            const shotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
+            const rawShotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
+            const shotUrl = authUploadUrl(rawShotUrl);
             screenshotEl.style.display = 'block';
             screenshotEl.innerHTML = `
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -8841,7 +8833,8 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
           }
 
           if (job.screenshot_path) {
-            const shotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
+            const rawShotUrl = job.screenshot_path.startsWith('/') ? job.screenshot_path : `/uploads/screenshots/${job.screenshot_path.split('/').pop()}`;
+            const shotUrl = authUploadUrl(rawShotUrl);
             screenshotEl.style.display = 'block';
             screenshotEl.innerHTML = `
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -8912,30 +8905,35 @@ document.getElementById('btn-lembur-sync-absen')?.addEventListener('click', asyn
     btn.classList.add('is-syncing');
     btn.innerHTML = '<svg class="lembur-sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>Menarik...</span>';
   }
-  showLemburAbsenStatus(`Menarik absen ${label} dari BP NET...`);
+  showLemburAbsenStatus(`Menarik absen & riwayat SPL ${label} dari BP NET...`);
   try {
-    const res = await fetch('/api/bp/absen/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to, include_details: false }),
-    });
+    const [absenOutcome, histOutcome] = await Promise.allSettled([
+      fetch('/api/bp/absen/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to, include_details: false }),
+      }),
+      fetch('/api/bp/lembur-history/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ month: lemburMonth }),
+      }),
+    ]);
+    if (absenOutcome.status !== 'fulfilled') {
+      throw absenOutcome.reason || new Error('Network error');
+    }
+    const res = absenOutcome.value;
     const data = await res.json();
     if (!res.ok) {
       showLemburAbsenStatus(`Gagal: ${data.error || 'Gagal menarik absen.'}`, true);
     } else {
-      showLemburAbsenStatus(`Menarik riwayat SPL ${label} dari BP NET...`);
       let splMsg = '';
-      try {
-        const histRes = await fetch('/api/bp/lembur-history/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ month: lemburMonth }),
-        });
-        if (histRes.ok) {
-          const histData = await histRes.json();
+      if (histOutcome.status === 'fulfilled' && histOutcome.value.ok) {
+        try {
+          const histData = await histOutcome.value.json();
           splMsg = ` & ${histData.synced_count || 0} SPL`;
-        }
-      } catch {}
+        } catch {}
+      }
       showLemburAbsenStatus(`${data.synced_count || 0} hari absen${splMsg} (${label}) berhasil disinkronkan.`);
       await loadLemburPageData();
     }
