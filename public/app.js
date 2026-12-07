@@ -1749,10 +1749,6 @@ function renderStHierarchy() {
   const finished = isStFinished(currentSt);
   const onProgress = isStOnProgress(currentSt);
 
-  const visibleDays = finished
-    ? currentDays.filter(day => allExpenses.some(e => e.date === day.date))
-    : currentDays;
-
   const dayHasContent = (day) => {
     const dayExps = allExpenses.filter(e => e.date === day.date);
     const hasUpdExp = dayExps.some(e => {
@@ -1764,37 +1760,48 @@ function renderStHierarchy() {
     return dayExps.length > 0 || (!skipPlanUpd && (day.upd_amount || 0) > 0);
   };
 
-  const unifiedList = visibleDays.length > 0 ? document.createElement('div') : null;
-  if (unifiedList) {
-    unifiedList.className = 'st-days-unified';
-    const expandableDays = visibleDays.filter(dayHasContent);
-    const allExpanded = expandableDays.length > 0 && expandableDays.every(d => expandedDayIds.has(d.id));
-    const unlockBtnHtml = onProgress
-      ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:8px; padding:4px 8px; font-size:10.5px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
-          ${locked ? '🔓 Unlock' : '🔒 Kunci'}
-        </button>`
-      : '';
-    const toggleAllBtnHtml = expandableDays.length > 0
-      ? `<button type="button" class="st-days-unified-action" onclick="toggleAllDayAccordions(${!allExpanded})">
-          ${allExpanded ? 'Tutup Semua' : 'Buka Semua'}
-        </button>`
-      : '';
-    const headTitle = onProgress ? 'Dalam Proses' : (finished ? 'Riwayat Transaksi' : 'Aktivitas Harian');
-    const unifiedHead = document.createElement('div');
-    unifiedHead.className = 'st-days-unified-head';
-    unifiedHead.innerHTML = `
-      <div class="st-days-unified-title-wrap">
-        <span class="st-days-unified-title">${headTitle}</span>
-        <span class="st-days-unified-count">${visibleDays.length} Hari</span>
-      </div>
-      <div style="display:flex; align-items:center; gap:6px;">
-        ${unlockBtnHtml}
-        ${toggleAllBtnHtml}
-      </div>
+  const visibleDays = currentDays.filter(dayHasContent);
+
+  const headTitle = onProgress ? 'Dalam Proses' : (finished ? 'Riwayat Transaksi' : 'Aktivitas Harian');
+  const unlockBtnHtml = onProgress
+    ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:8px; padding:4px 8px; font-size:10.5px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
+        ${locked ? '🔓 Unlock' : '🔒 Kunci'}
+      </button>`
+    : '';
+
+  const unifiedList = document.createElement('div');
+  unifiedList.className = 'st-days-unified';
+  const allExpanded = visibleDays.length > 0 && visibleDays.every(d => expandedDayIds.has(d.id));
+  const toggleAllBtnHtml = visibleDays.length > 0
+    ? `<button type="button" class="st-days-unified-action" onclick="toggleAllDayAccordions(${!allExpanded})">
+        ${allExpanded ? 'Tutup Semua' : 'Buka Semua'}
+      </button>`
+    : '';
+  const unifiedHead = document.createElement('div');
+  unifiedHead.className = 'st-days-unified-head';
+  unifiedHead.innerHTML = `
+    <div class="st-days-unified-title-wrap">
+      <span class="st-days-unified-title">${headTitle}</span>
+      <span class="st-days-unified-count">${visibleDays.length} Hari</span>
+    </div>
+    <div style="display:flex; align-items:center; gap:6px;">
+      ${unlockBtnHtml}
+      ${toggleAllBtnHtml}
+    </div>
+  `;
+  unifiedList.appendChild(unifiedHead);
+  if (visibleDays.length === 0 && currentSt) {
+    const emptyBox = document.createElement('div');
+    emptyBox.style.cssText = 'padding:18px 14px; text-align:center; color:var(--muted); font-size:12px;';
+    const firstDay = currentDays[0];
+    emptyBox.innerHTML = `
+      <div style="font-weight:700; color:#475569; margin-bottom:4px;">Belum ada pengeluaran tercatat</div>
+      <div style="font-size:11px; margin-bottom:${!locked && firstDay ? '10px' : '0'};">Tanggal tanpa pengeluaran disembunyikan agar rincian ST tetap rapi.</div>
+      ${!locked && firstDay ? `<button type="button" onclick="openQuickAddExpense('${firstDay.date}', ${firstDay.id})" style="border:1px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-size:11.5px; font-weight:800; padding:7px 12px; border-radius:10px; cursor:pointer;">+ Tambah Pengeluaran</button>` : ''}
     `;
-    unifiedList.appendChild(unifiedHead);
-    container.appendChild(unifiedList);
+    unifiedList.appendChild(emptyBox);
   }
+  container.appendChild(unifiedList);
 
   visibleDays.forEach((day) => {
     const d = new Date(day.date);
@@ -4609,10 +4616,10 @@ function setupEventListeners() {
           ? dayExps.filter(e => !getExpenseCompleteness(e, plan, stNeedsWo).complete)
           : dayExps;
 
-        if (reviewFilterIncomplete && dayExps.length > 0 && filteredExps.length === 0) return;
+        const updAmount = updExpenseDates.has(date) ? 0 : (Number(plan?.upd_amount) || 0);
+        if (updAmount <= 0 && filteredExps.length === 0) return;
         renderedGroups++;
 
-        const updAmount = updExpenseDates.has(date) ? 0 : (Number(plan?.upd_amount) || 0);
         const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0) + updAmount;
         const woText = plan?.wo_number || dayExps.find(e => e.wo_number)?.wo_number || 'Tanpa WO';
         const woBg = woText === 'Tanpa WO' ? '#f1f5f9' : '#eff6ff';
