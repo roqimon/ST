@@ -364,7 +364,7 @@ async function runSinglePengajuanJob(job, uploadsDir) {
       SET status = 'completed', progress = ?, screenshot_path = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
-      autoSubmit ? 'Pengajuan ST berhasil dikirim ke Bitrix24.' : 'Preview pengajuan selesai. Periksa screenshot di bawah.',
+      result.message || (autoSubmit ? 'Pengajuan ST berhasil dikirim ke Bitrix24.' : 'Preview pengajuan selesai. Periksa screenshot di bawah.'),
       result.screenshotUrl,
       job.id
     );

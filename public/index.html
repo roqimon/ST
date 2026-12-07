@@ -471,25 +471,35 @@
               <label style="font-size:10.5px; font-weight:750; color:#475569; display:block; margin-bottom:3px;">Taxi</label>
               <input type="text" inputmode="numeric" id="pengajuan-biaya-taxi" class="form-control pengajuan-biaya-inp" placeholder="0" style="height:38px; border-radius:10px; font-size:12px; font-weight:750;" />
             </div>
-            <div>
-              <label style="font-size:10.5px; font-weight:750; color:#475569; display:block; margin-bottom:3px;">Airport Tax</label>
+            <div data-bitrix-field-wrap="ataxharga">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:3px;">
+                <label style="font-size:10.5px; font-weight:750; color:#475569;">Airport Tax</label>
+                <span class="pengajuan-bitrix-lock-badge" style="display:none;">Dikunci Bitrix</span>
+              </div>
               <input type="text" inputmode="numeric" id="pengajuan-biaya-atax" class="form-control pengajuan-biaya-inp" placeholder="0" style="height:38px; border-radius:10px; font-size:12px; font-weight:750;" />
             </div>
             <div>
               <label style="font-size:10.5px; font-weight:750; color:#475569; display:block; margin-bottom:3px;">Fuel (BBM)</label>
               <input type="text" inputmode="numeric" id="pengajuan-biaya-bbm" class="form-control pengajuan-biaya-inp" placeholder="0" style="height:38px; border-radius:10px; font-size:12px; font-weight:750;" />
             </div>
-            <div>
-              <label style="font-size:10.5px; font-weight:750; color:#475569; display:block; margin-bottom:3px;">Tiket</label>
+            <div data-bitrix-field-wrap="ticketharga">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:3px;">
+                <label style="font-size:10.5px; font-weight:750; color:#475569;">Tiket</label>
+                <span class="pengajuan-bitrix-lock-badge" style="display:none;">Dikunci Bitrix</span>
+              </div>
               <input type="text" inputmode="numeric" id="pengajuan-biaya-tiket" class="form-control pengajuan-biaya-inp" placeholder="0" style="height:38px; border-radius:10px; font-size:12px; font-weight:750;" />
             </div>
-            <div>
-              <label style="font-size:10.5px; font-weight:750; color:#475569; display:block; margin-bottom:3px;">Makan</label>
+            <div data-bitrix-field-wrap="makanharga">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:3px;">
+                <label style="font-size:10.5px; font-weight:750; color:#475569;">Makan</label>
+                <span class="pengajuan-bitrix-lock-badge" style="display:none;">Dikunci Bitrix</span>
+              </div>
               <input type="text" inputmode="numeric" id="pengajuan-biaya-makan" class="form-control pengajuan-biaya-inp" placeholder="0" style="height:38px; border-radius:10px; font-size:12px; font-weight:750;" />
             </div>
-            <div style="grid-column:span 2;">
+            <div data-bitrix-field-wrap="hotel" style="grid-column:span 2;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
                 <label style="font-size:10.5px; font-weight:750; color:#475569;">Hotel (Hari &times; Tarif / Malam)</label>
+                <span class="pengajuan-bitrix-lock-badge" style="display:none;">Tidak Bermalam</span>
                 <span id="pengajuan-hotel-subtotal" style="font-size:10.5px; font-weight:750; color:var(--bp-orange-dark);"></span>
               </div>
               <div style="display:grid; grid-template-columns:86px 14px 1fr; align-items:center; gap:6px;">

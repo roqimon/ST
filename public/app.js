@@ -6384,6 +6384,42 @@ function renderPengajuanProfileAndSchema() {
   syncSelectOptions('pengajuan-status-perjalanan', 'statusPerjalanan');
   syncSelectOptions('pengajuan-jenis-transport', 'jenistransportasi');
   syncLuxSelectTriggers();
+  syncPengajuanBitrixFieldStates();
+}
+
+function syncPengajuanBitrixFieldStates() {
+  const fields = Array.isArray(pengajuanFormSchemaCache?.fields) ? pengajuanFormSchemaCache.fields : [];
+  const defaultLocked = new Set(['ataxharga', 'ticketharga', 'makanharga']);
+
+  const applyLock = (wrapName, inputIds, locked) => {
+    const wrap = document.querySelector(`[data-bitrix-field-wrap="${wrapName}"]`);
+    if (wrap) {
+      wrap.classList.toggle('pengajuan-field-locked', locked);
+      const badge = wrap.querySelector('.pengajuan-bitrix-lock-badge');
+      if (badge) badge.style.display = locked ? 'inline-flex' : 'none';
+    }
+    inputIds.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.disabled = locked;
+      if (locked) el.value = '';
+    });
+  };
+
+  [
+    { schemaName: 'ataxharga', inputId: 'pengajuan-biaya-atax' },
+    { schemaName: 'ticketharga', inputId: 'pengajuan-biaya-tiket' },
+    { schemaName: 'makanharga', inputId: 'pengajuan-biaya-makan' },
+  ].forEach(({ schemaName, inputId }) => {
+    const sf = fields.find((f) => f.name === schemaName);
+    const isDisabled = sf && typeof sf.disabled === 'boolean'
+      ? sf.disabled
+      : defaultLocked.has(schemaName);
+    applyLock(schemaName, [inputId], isDisabled);
+  });
+
+  const act = document.getElementById('pengajuan-activity')?.value || '';
+  applyLock('hotel', ['pengajuan-biaya-hotel-hari', 'pengajuan-biaya-hotel'], act === 'D');
 }
 
 function syncLuxSelectTriggers() {
@@ -6874,14 +6910,19 @@ function computePengajuanRincianTotal() {
     return 0;
   }
 
-  const num = (id) => parseAmountShorthand(document.getElementById(id)?.value || '0') || 0;
+  const num = (id) => {
+    const el = document.getElementById(id);
+    if (!el || el.disabled) return 0;
+    return parseAmountShorthand(el.value || '0') || 0;
+  };
   const upd = num('pengajuan-biaya-upd');
   const taxi = num('pengajuan-biaya-taxi');
   const atax = num('pengajuan-biaya-atax');
   const bbm = num('pengajuan-biaya-bbm');
   const tiket = num('pengajuan-biaya-tiket');
   const makan = num('pengajuan-biaya-makan');
-  const hotelHari = Math.max(0, parseInt(document.getElementById('pengajuan-biaya-hotel-hari')?.value || '0', 10) || 0);
+  const hotelHariEl = document.getElementById('pengajuan-biaya-hotel-hari');
+  const hotelHari = (!hotelHariEl || hotelHariEl.disabled) ? 0 : Math.max(0, parseInt(hotelHariEl.value || '0', 10) || 0);
   const hotelTarif = num('pengajuan-biaya-hotel');
   const hotelTotal = hotelHari > 0 ? hotelHari * hotelTarif : hotelTarif;
 
@@ -6957,8 +6998,13 @@ function collectPengajuanFormValues() {
   const start = document.getElementById('pengajuan-start-date')?.value || '';
   const end = document.getElementById('pengajuan-end-date')?.value || start;
   const ketUm = document.getElementById('pengajuan-ket-uang-muka')?.value || 'Dengan Uang Muka';
-  const num = (id) => parseAmountShorthand(document.getElementById(id)?.value || '0') || 0;
-  const hotelHari = Math.max(0, parseInt(document.getElementById('pengajuan-biaya-hotel-hari')?.value || '0', 10) || 0);
+  const num = (id) => {
+    const el = document.getElementById(id);
+    if (!el || el.disabled) return 0;
+    return parseAmountShorthand(el.value || '0') || 0;
+  };
+  const hotelHariEl = document.getElementById('pengajuan-biaya-hotel-hari');
+  const hotelHari = (!hotelHariEl || hotelHariEl.disabled) ? 0 : Math.max(0, parseInt(hotelHariEl.value || '0', 10) || 0);
   const rincian = {
     updharga: num('pengajuan-biaya-upd'),
     taxiharga: num('pengajuan-biaya-taxi'),
@@ -7056,6 +7102,7 @@ function resetPengajuanFormFields(clearSavedDraft = true) {
   updatePengajuanDateSummary();
   renderPengajuanCalendar();
   syncLuxSelectTriggers();
+  syncPengajuanBitrixFieldStates();
   if (clearSavedDraft) {
     try { localStorage.removeItem(pengajuanDraftStorageKey); } catch {}
   }
@@ -7129,6 +7176,7 @@ window.openPengajuanForm = async function(draftItem = null) {
       if (extraVals.wilayah) document.getElementById('pengajuan-wilayah').value = extraVals.wilayah;
       if (extraVals.stay) document.getElementById('pengajuan-stay').value = extraVals.stay;
       if (extraVals.activity) document.getElementById('pengajuan-activity').value = extraVals.activity;
+      syncPengajuanBitrixFieldStates();
       if (extraVals.statusPerjalanan) document.getElementById('pengajuan-status-perjalanan').value = extraVals.statusPerjalanan;
       if (extraVals.jenistransportasi) document.getElementById('pengajuan-jenis-transport').value = extraVals.jenistransportasi;
       if (extraVals.detailtransportasi) {
@@ -7147,7 +7195,7 @@ window.openPengajuanForm = async function(draftItem = null) {
       const r = extraVals.rincian || {};
       const setRp = (id, v) => {
         const el = document.getElementById(id);
-        if (el && Number(v) > 0) el.value = Number(v).toLocaleString('id-ID');
+        if (el && !el.disabled && Number(v) > 0) el.value = Number(v).toLocaleString('id-ID');
       };
       if (Number(r.updharga) > 0) {
         pengajuanUpdManualOverride = true;
@@ -7156,7 +7204,8 @@ window.openPengajuanForm = async function(draftItem = null) {
       setRp('pengajuan-biaya-taxi', r.taxiharga);
       setRp('pengajuan-biaya-atax', r.ataxharga);
       setRp('pengajuan-biaya-bbm', r.bbmharga);
-      if (Number(r.hotelhari) > 0) document.getElementById('pengajuan-biaya-hotel-hari').value = String(r.hotelhari);
+      const hotelHariEl = document.getElementById('pengajuan-biaya-hotel-hari');
+      if (hotelHariEl && !hotelHariEl.disabled && Number(r.hotelhari) > 0) hotelHariEl.value = String(r.hotelhari);
       setRp('pengajuan-biaya-hotel', r.hotelharga);
       setRp('pengajuan-biaya-tiket', r.ticketharga);
       setRp('pengajuan-biaya-makan', r.makanharga);
@@ -7364,7 +7413,9 @@ function initPengajuanModule() {
   document.getElementById('pengajuan-keperluan')?.addEventListener('input', savePengajuanFormToLocalDraft);
   document.getElementById('pengajuan-activity')?.addEventListener('change', () => {
     pengajuanUpdManualOverride = false;
+    syncPengajuanBitrixFieldStates();
     recalculatePengajuanAutoUpd({ force: true });
+    computePengajuanRincianTotal();
     savePengajuanFormToLocalDraft();
   });
   ['pengajuan-wilayah', 'pengajuan-stay', 'pengajuan-status-perjalanan'].forEach((id) => {

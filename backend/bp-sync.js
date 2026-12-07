@@ -500,6 +500,7 @@ export function parsePengajuanFormSchemaHtml(html) {
       id,
       label: labelByFor.get(id) || tableLabelByName.get(name) || tableLabelByName.get(id) || name,
       required: /\brequired\b/i.test(attrs),
+      disabled: /\bdisabled\b/i.test(attrs),
       options,
     });
   }
@@ -522,6 +523,8 @@ export function parsePengajuanFormSchemaHtml(html) {
       label: labelByFor.get(id) || tableLabelByName.get(name) || tableLabelByName.get(id) || readAttr(attrs, 'placeholder') || name,
       placeholder: readAttr(attrs, 'placeholder'),
       required: /\brequired\b/i.test(attrs),
+      disabled: /\bdisabled\b/i.test(attrs),
+      readonly: /\breadonly\b/i.test(attrs),
     });
   }
 

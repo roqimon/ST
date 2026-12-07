@@ -622,13 +622,23 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
     const fillField = async (selector, val) => {
       const strVal = val === undefined || val === null ? '' : String(val);
       const loc = page.locator(selector).first();
-      if ((await loc.count()) === 0) return;
+      if ((await loc.count()) === 0) return { filled: false, reason: 'missing' };
+      const state = await loc.evaluate((el) => ({
+        disabled: Boolean(el.disabled),
+        readOnly: Boolean(el.readOnly),
+        value: el.value ?? '',
+      })).catch(() => null);
+      if (!state) return { filled: false, reason: 'missing' };
+      if (state.disabled) return { filled: false, reason: 'disabled', currentValue: state.value };
+      if (state.readOnly) return { filled: false, reason: 'readonly', currentValue: state.value };
+
       await loc.fill(strVal);
       await loc.evaluate((el) => {
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         el.dispatchEvent(new Event('blur', { bubbles: true }));
       }).catch(() => {});
+      return { filled: true };
     };
 
     const selectField = async (selector, val) => {
@@ -654,22 +664,44 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
     await selectField('#wilayah, select[name="wilayah"]', extra.wilayah);
     await selectField('#stay, select[name="stay"]', extra.stay);
     await selectField('#activity, select[name="activity"]', extra.activity);
+    if (extra.wilayah && extra.activity) {
+      // Bitrix calcUpd() memanggil AJAX getUpd secara asinkron saat wilayah & activity dipilih
+      await page.waitForFunction(() => {
+        const el = document.querySelector('#updharga');
+        if (!el) return true;
+        const clean = String(el.value || '').replace(/[^0-9]/g, '');
+        return Number(clean) > 0;
+      }, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(250);
+    }
     await selectField('#statusPerjalanan, select[name="statusPerjalanan"]', extra.statusPerjalanan);
     await selectField('#jenistransportasi, select[name="jenistransportasi"]', extra.jenistransportasi);
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(300);
 
-    // Detail transportasi sering di-populate oleh JS Bitrix setelah jenistransportasi dipilih
+    // Detail transportasi di-populate oleh JS Bitrix (selectDetail) setelah jenistransportasi dipilih
     const detLoc = page.locator('#detailtransportasi, select[name="detailtransportasi"]').first();
     if ((await detLoc.count()) > 0 && extra.detailtransportasi) {
       const targetDet = String(extra.detailtransportasi).trim().toLowerCase();
       await detLoc.evaluate((sel, target) => {
-        const opts = Array.from(sel.options || []);
-        let match = opts.find((o) => o.value.toLowerCase() === target || o.textContent.trim().toLowerCase() === target);
+        const opts = Array.from(sel.options || []).filter((o) => o.value && !o.disabled && !/^--/.test(o.textContent.trim()));
+        const aliasMap = {
+          'mobil dinas': 'mobil',
+          'kendaraan pribadi': 'mobil',
+          'bus': 'mobil',
+          'travel': 'van',
+          'kereta api': 'kereta',
+          'kapal laut': 'kapal',
+        };
+        const mapped = aliasMap[target] || target;
+        let match = opts.find((o) => o.value.toLowerCase() === mapped || o.textContent.trim().toLowerCase() === mapped);
         if (!match) {
-          match = opts.find((o) => o.textContent.trim().toLowerCase().includes(target));
+          match = opts.find((o) => o.textContent.trim().toLowerCase().includes(mapped));
+        }
+        if (!match && mapped === 'pesawat') {
+          match = opts.find((o) => /lion|citilink|lain/i.test(o.textContent)) || opts[0];
         }
         if (!match) {
-          match = opts.find((o) => o.value && !/^--/.test(o.textContent.trim()));
+          match = opts[0];
         }
         if (match) {
           sel.value = match.value;
@@ -682,21 +714,50 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
     await selectField('#keteranganuangmuka, select[name="keteranganuangmuka"]', ketUm);
     await page.waitForTimeout(250);
 
+    const skippedFields = [];
     if (ketUm === 'Dengan Uang Muka') {
       log('Mengisi rincian estimasi uang muka...');
       const r = extra.rincian || {};
-      const fillCost = async (sel, amt) => {
+      const fillCost = async (sel, amt, label) => {
         const v = Math.max(0, parseInt(amt, 10) || 0);
-        if (v > 0) await fillField(sel, String(v));
+        if (v <= 0) return;
+        const res = await fillField(sel, String(v));
+        if (!res.filled && res.reason === 'disabled' && label) {
+          skippedFields.push(label);
+        }
       };
-      await fillCost('#updharga, input[name="updharga"]', r.updharga);
-      await fillCost('#taxiharga, input[name="taxiharga"]', r.taxiharga);
-      await fillCost('#ataxharga, input[name="ataxharga"]', r.ataxharga);
-      await fillCost('#bbmharga, input[name="bbmharga"]', r.bbmharga);
+
+      // Bitrix #updharga diisi otomatis per-hari oleh calcUpd() dan berstatus readonly jika wilayah dipilih.
+      // Jangan timpa dengan total UPD lokal; isi tarif harian hanya jika editable & masih 0.
+      const updState = await page.locator('#updharga, input[name="updharga"]').first().evaluate((el) => ({
+        disabled: Boolean(el.disabled),
+        readOnly: Boolean(el.readOnly),
+        numValue: Number(String(el.value || '').replace(/[^0-9]/g, '')) || 0,
+      })).catch(() => null);
+      if (updState && !updState.disabled && !updState.readOnly && updState.numValue === 0 && Number(r.updharga) > 0) {
+        const sMs = Date.parse(`${pengajuan.start_date}T00:00:00Z`);
+        const eMs = Date.parse(`${pengajuan.end_date || pengajuan.start_date}T00:00:00Z`);
+        const days = (!Number.isNaN(sMs) && !Number.isNaN(eMs) && eMs >= sMs)
+          ? Math.round((eMs - sMs) / 86400000) + 1
+          : 1;
+        const dailyRate = Math.round(Number(r.updharga) / Math.max(1, days));
+        await fillCost('#updharga, input[name="updharga"]', dailyRate, 'UPD');
+      }
+
+      await fillCost('#taxiharga, input[name="taxiharga"]', r.taxiharga, 'Taxi');
+      await fillCost('#ataxharga, input[name="ataxharga"]', r.ataxharga, 'Airport Tax');
+      await fillCost('#bbmharga, input[name="bbmharga"]', r.bbmharga, 'Fuel');
       if (Number(r.hotelhari) > 0) await fillField('#hotelhari, input[name="hotelhari"]', String(r.hotelhari));
-      await fillCost('#hotelharga, input[name="hotelharga"]', r.hotelharga);
-      await fillCost('#ticketharga, input[name="ticketharga"]', r.ticketharga);
-      await fillCost('#makanharga, input[name="makanharga"]', r.makanharga);
+      await fillCost('#hotelharga, input[name="hotelharga"]', r.hotelharga, 'Hotel');
+      await fillCost('#ticketharga, input[name="ticketharga"]', r.ticketharga, 'Tiket');
+      await fillCost('#makanharga, input[name="makanharga"]', r.makanharga, 'Makan');
+
+      await page.evaluate(() => {
+        if (typeof updateTotalUPD === 'function') updateTotalUPD();
+        if (typeof updateTotalHotel === 'function') updateTotalHotel();
+        if (typeof updateTotalBBM === 'function') updateTotalBBM();
+        if (typeof updateTotalTaxi === 'function') updateTotalTaxi();
+      }).catch(() => {});
     }
 
     log('Mengambil screenshot full-page form Bitrix24...');
@@ -715,9 +776,17 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
       await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
     }
 
-    log(autoSubmit ? 'Pengajuan ST berhasil dikirim ke Bitrix24.' : 'Preview pengajuan selesai. Silakan periksa screenshot.');
+    const skipNote = skippedFields.length > 0
+      ? ` Catatan: kolom ${skippedFields.join(', ')} dikunci (disabled) di form Bitrix sehingga tidak diisi.`
+      : '';
+    const finalMessage = (autoSubmit
+      ? 'Pengajuan ST berhasil dikirim ke Bitrix24.'
+      : 'Preview pengajuan selesai. Periksa screenshot di bawah.') + skipNote;
+    log(finalMessage);
     return {
       screenshotUrl: `/uploads/screenshots/${shotName}`,
+      message: finalMessage,
+      skippedFields,
     };
   } finally {
     if (context) {
