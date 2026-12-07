@@ -8727,6 +8727,32 @@ function showLemburAbsenStatus(msg, isError = false) {
   el.textContent = msg;
 }
 
+function normalizeLemburTime24(raw) {
+  const s = String(raw || '').trim();
+  const colonMatch = s.match(/^(\d{1,2})\s*[:.]\s*(\d{1,2})$/);
+  let h = null;
+  let min = null;
+  if (colonMatch) {
+    h = Number(colonMatch[1]);
+    min = Number(colonMatch[2]);
+  } else {
+    const digits = s.replace(/\D/g, '');
+    if (digits.length === 4) {
+      h = Number(digits.slice(0, 2));
+      min = Number(digits.slice(2, 4));
+    } else if (digits.length === 3) {
+      h = Number(digits.slice(0, 1));
+      min = Number(digits.slice(1, 3));
+    } else if (digits.length === 1 || digits.length === 2) {
+      h = Number(digits);
+      min = 0;
+    }
+  }
+  if (h === null || min === null || Number.isNaN(h) || Number.isNaN(min)) return '';
+  if (h < 0 || h > 23 || min < 0 || min > 59) return '';
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
 function lemburTimeToMinutes(hhmm) {
   const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
   if (!m) return null;
@@ -9070,12 +9096,12 @@ function renderLemburReadyCards() {
               <input type="date" class="lembur-row-date" data-idx="${idx}" value="${escapeHtml(row.work_date || '')}" />
             </div>` : ''}
           <div class="lembur-time-box">
-            <label>Jam Mulai</label>
-            <input type="time" class="lembur-row-start" data-idx="${idx}" value="${escapeHtml(row.start_time || '')}" />
+            <label>Jam Mulai (24j)</label>
+            <input type="text" inputmode="numeric" maxlength="5" placeholder="17:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" class="lembur-row-start" data-idx="${idx}" value="${escapeHtml(row.start_time || '')}" />
           </div>
           <div class="lembur-time-box">
-            <label>Jam Selesai${row.source_clock_out ? ` &middot; ${escapeHtml(row.source_clock_out)}` : ''}</label>
-            <input type="time" class="lembur-row-end" data-idx="${idx}" value="${escapeHtml(row.end_time || '')}" />
+            <label>Jam Selesai (24j)${row.source_clock_out ? ` &middot; ${escapeHtml(row.source_clock_out)}` : ''}</label>
+            <input type="text" inputmode="numeric" maxlength="5" placeholder="21:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" class="lembur-row-end" data-idx="${idx}" value="${escapeHtml(row.end_time || '')}" />
           </div>
         </div>
 
@@ -9128,18 +9154,32 @@ function renderLemburReadyCards() {
       renderLemburReadyCards();
     });
   });
-  container.querySelectorAll('.lembur-row-start').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      lemburEditorRows[Number(inp.dataset.idx)].start_time = inp.value;
-      renderLemburReadyCards();
+  const bindLemburTimeInput = (selector, field) => {
+    container.querySelectorAll(selector).forEach((inp) => {
+      inp.addEventListener('input', () => {
+        let v = inp.value.replace(/[^\d:]/g, '');
+        if (/^\d{3,4}$/.test(v)) {
+          v = v.length === 4 ? `${v.slice(0, 2)}:${v.slice(2, 4)}` : `${v.slice(0, 1)}:${v.slice(1, 3)}`;
+          inp.value = v;
+        }
+        const normalized = normalizeLemburTime24(v);
+        if (normalized && /^\d{1,2}:\d{2}$/.test(v)) {
+          lemburEditorRows[Number(inp.dataset.idx)][field] = normalized;
+        }
+      });
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.dataset.idx);
+        const normalized = normalizeLemburTime24(inp.value);
+        if (normalized) {
+          inp.value = normalized;
+          lemburEditorRows[idx][field] = normalized;
+        }
+        renderLemburReadyCards();
+      });
     });
-  });
-  container.querySelectorAll('.lembur-row-end').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      lemburEditorRows[Number(inp.dataset.idx)].end_time = inp.value;
-      renderLemburReadyCards();
-    });
-  });
+  };
+  bindLemburTimeInput('.lembur-row-start', 'start_time');
+  bindLemburTimeInput('.lembur-row-end', 'end_time');
   container.querySelectorAll('.lembur-row-keperluan').forEach((inp) => {
     inp.addEventListener('input', () => {
       lemburEditorRows[Number(inp.dataset.idx)].keperluan = inp.value;
