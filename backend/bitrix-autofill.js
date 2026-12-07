@@ -10,8 +10,11 @@ const CATEGORY_MAP = {
   'Upah Perjalanan Dinas': { cat: 'Upah Perjalanan Dinas', prefix: 'upd', addFn: 'addUpd' },
   Hotel: { cat: 'Hotel', prefix: 'hotel', addFn: 'addHotel' },
   Laundry: { cat: 'Hotel', prefix: 'hotel', addFn: 'addHotel' },
+  Ticket: { cat: 'Ticket', prefix: 'ticket', addFn: 'addTicket' },
   Tiket: { cat: 'Ticket', prefix: 'ticket', addFn: 'addTicket' },
   Wrapping: { cat: 'Ticket', prefix: 'ticket', addFn: 'addTicket' },
+  'Airport Tax': { cat: 'Airport Tax', prefix: 'atax', addFn: 'addTax' },
+  Makan: { cat: 'Makan', prefix: 'makan', addFn: 'addMakan' },
   'Cuci Mobil': { cat: 'Taxi', prefix: 'taxi', addFn: 'addTaxi' },
   Taxi: { cat: 'Taxi', prefix: 'taxi', addFn: 'addTaxi' },
   Tol: { cat: 'Taxi', prefix: 'taxi', addFn: 'addTaxi' },
@@ -290,9 +293,11 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
         for (let guard = 0; guard < 100; guard++) {
           const rows = document.querySelectorAll(`tr[id^="${trPrefix}"]`);
           if (rows.length <= 1) break;
+          const beforeCount = rows.length;
           if (typeof window[removeFn] === 'function') {
             window[removeFn]();
-          } else {
+          }
+          if (document.querySelectorAll(`tr[id^="${trPrefix}"]`).length >= beforeCount) {
             rows[rows.length - 1].remove();
           }
         }
@@ -330,17 +335,36 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
           nilaiEl.dispatchEvent(new Event('change', { bubbles: true }));
         }
         const ketEl = document.getElementById(`${p}Keterangan_0`);
-        if (ketEl) ketEl.value = '';
+        if (ketEl) {
+          ketEl.value = '';
+          ketEl.removeAttribute('required');
+        }
         const tglEl = document.getElementById(`${p}Tanggal_0`);
         if (tglEl) {
           if (tglEl._flatpickr && typeof tglEl._flatpickr.clear === 'function') {
             tglEl._flatpickr.clear();
           }
           tglEl.value = '';
+          tglEl.removeAttribute('required');
+        }
+        const fileEl = document.getElementById(`${p}File_0`);
+        if (fileEl) {
+          fileEl.value = '';
+          fileEl.removeAttribute('required');
         }
         const nomEl = document.getElementById(`${p}Nomor_0`);
-        if (nomEl) nomEl.value = '';
+        if (nomEl) {
+          nomEl.value = '';
+          nomEl.removeAttribute('required');
+        }
       }
+
+      // Bersihkan required pada input tersembunyi/legacy (mis. tol, kendaraan, kompensasi, fiskal, FILE_*)
+      ['tolTanggal', 'kendaraanTanggal', 'kompensasiTanggal', 'fiskalTanggal'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.removeAttribute('required');
+      });
+      document.querySelectorAll('input[id^="FILE_"]').forEach((el) => el.removeAttribute('required'));
 
       if (typeof window.updateTotalNilaiNew === 'function') {
         window.updateTotalNilaiNew();
@@ -406,6 +430,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
     }
 
     // Pastikan semua kolom Nomor WO (termasuk baris default seperti Airport Tax, Makan, Tiket) yang kosong terisi '0'
+    // serta pastikan baris kategori dengan Nilai 0/kosong tidak menyimpan atribut required (mis. ataxTanggal_0)
     await page.evaluate(() => {
       document.querySelectorAll('input[id*="Nomor_"]').forEach((el) => {
         if (!el.value || !el.value.trim()) {
@@ -414,6 +439,24 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
           el.dispatchEvent(new Event('change', { bubbles: true }));
         }
       });
+
+      const prefixes = ['atax', 'bbm', 'hotel', 'makan', 'taxi', 'ticket', 'upd'];
+      for (const p of prefixes) {
+        document.querySelectorAll(`input[id^="${p}Nilai_"]`).forEach((nilaiEl) => {
+          const idx = nilaiEl.id.slice(`${p}Nilai_`.length);
+          const numericVal = Number(String(nilaiEl.value || '').replace(/,/g, '').trim() || '0');
+          if (!numericVal) {
+            [`${p}Tanggal_${idx}`, `${p}File_${idx}`, `${p}Keterangan_${idx}`].forEach((fieldId) => {
+              const target = document.getElementById(fieldId);
+              if (target) target.removeAttribute('required');
+            });
+          }
+        });
+      }
+      document.querySelectorAll('input[id^="FILE_"]').forEach((el) => el.removeAttribute('required'));
+      if (typeof window.updateTotalNilaiNew === 'function') {
+        window.updateTotalNilaiNew();
+      }
     });
 
     // 3. Simpan screenshot bukti sebelum/sesudah submit (full dari atas sampai bawah)
@@ -457,12 +500,74 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
     await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
 
     if (autoSubmit) {
+      const preSubmitInvalid = await page.evaluate(() => {
+        const form = document.getElementById('newDinas') || document.querySelector('form');
+        if (!form || form.checkValidity()) return [];
+        form.reportValidity();
+        return Array.from(form.querySelectorAll(':invalid')).map((el) => ({
+          id: el.id || el.name || 'unknown',
+          message: el.validationMessage || 'Field wajib diisi',
+        }));
+      });
+
+      if (preSubmitInvalid.length > 0) {
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+        const detail = preSubmitInvalid.slice(0, 3).map((f) => `${f.id} (${f.message})`).join(', ');
+        const err = new Error(`Validasi form Bitrix24 gagal sebelum submit: ${detail}`);
+        err.screenshotUrl = `/uploads/screenshots/${shotName}`;
+        throw err;
+      }
+
       log('Mengirim (Submit) deklarasi ke Bitrix24...');
       const submitBtn = page.locator('button[type="submit"], input[type="submit"], #btnSubmit, .btn-submit').first();
+      const navPromise = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => null);
       await submitBtn.click({ timeout: 10000 });
+      await navPromise;
       await page.waitForLoadState('networkidle').catch(() => {});
       await page.waitForTimeout(1500);
       await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+
+      const postHtml = await page.content();
+      if (postHtml.includes('USER_LOGIN') && postHtml.includes('USER_PASSWORD')) {
+        const err = new Error('AUTH_EXPIRED: Sesi Bitrix24 kedaluwarsa saat submit. Silakan Sync ulang terlebih dahulu.');
+        err.screenshotUrl = `/uploads/screenshots/${shotName}`;
+        throw err;
+      }
+
+      const postState = await page.evaluate(() => {
+        const form = document.getElementById('newDinas');
+        const submitEl = document.querySelector('input[type="submit"][name="save"], button[type="submit"], input[type="submit"]');
+        const invalidFields = form
+          ? Array.from(form.querySelectorAll(':invalid')).map((el) => ({
+              id: el.id || el.name || 'unknown',
+              message: el.validationMessage || 'Invalid',
+            }))
+          : [];
+        const errTexts = Array.from(document.querySelectorAll('.errortext, .bx-error, .alert-danger'))
+          .map((el) => (el.textContent || '').trim())
+          .filter(Boolean);
+        return {
+          stillOnDeklarasiForm: window.location.pathname.includes('form_deklarasidinas.php'),
+          hasSubmitButton: Boolean(submitEl && form && form.contains(submitEl)),
+          invalidFields,
+          errTexts,
+        };
+      });
+
+      if (postState.stillOnDeklarasiForm && postState.hasSubmitButton) {
+        const reasons = [];
+        if (postState.invalidFields.length > 0) {
+          reasons.push(postState.invalidFields.slice(0, 3).map((f) => `${f.id}: ${f.message}`).join(', '));
+        }
+        if (postState.errTexts.length > 0) {
+          reasons.push(postState.errTexts.slice(0, 2).join('; '));
+        }
+        const suffix = reasons.length > 0 ? ` (${reasons.join(' | ')})` : ' (form masih menampilkan tombol Submit).';
+        const err = new Error(`Gagal submit deklarasi ke Bitrix24${suffix}`);
+        err.screenshotUrl = `/uploads/screenshots/${shotName}`;
+        throw err;
+      }
     }
 
     const steppedUrls = [];

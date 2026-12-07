@@ -1725,13 +1725,83 @@ function getLemburWithItems(userId, lemburId = null) {
   }));
 }
 
+function buildDefaultLemburTitle(items, periode) {
+  return items.length === 1
+    ? `Lembur ${formatDateDMY(items[0].work_date)}`
+    : `Lembur ${items.length} Hari (${periode})`;
+}
+
+function recalculateDraftRequest(userId, lemburId, holidayMap) {
+  const reqRow = db.prepare('SELECT id, status, title FROM lembur_requests WHERE id = ? AND user_id = ?').get(lemburId, userId);
+  if (!reqRow || reqRow.status !== 'DRAFT') return null;
+
+  const remaining = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? ORDER BY work_date ASC, id ASC').all(lemburId);
+  if (remaining.length === 0) {
+    db.prepare('DELETE FROM lembur_requests WHERE id = ? AND user_id = ?').run(lemburId, userId);
+    return null;
+  }
+
+  let totalHours = 0;
+  let totalFaktor = 0;
+  for (const it of remaining) {
+    const metrics = computeOvertimeMetrics({
+      workDate: it.work_date,
+      startTime: it.start_time,
+      endTime: it.end_time,
+      holidayMap,
+    });
+    totalHours += metrics.net_lembur_hours;
+    totalFaktor += metrics.estimated_faktor;
+  }
+  const periode = formatPeriodeFromIso(remaining[0].work_date);
+  const autoTitle = buildDefaultLemburTitle(remaining, periode);
+  const nextTitle = /^Lembur\s/.test(String(reqRow.title || '')) ? autoTitle : reqRow.title;
+
+  db.prepare(`
+    UPDATE lembur_requests
+    SET periode = ?, title = ?, total_jam = ?, total_faktor = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND user_id = ?
+  `).run(periode, nextTitle, Number(totalHours.toFixed(2)), Number(totalFaktor.toFixed(2)), lemburId, userId);
+
+  return getLemburWithItems(userId, lemburId)[0] || null;
+}
+
+function consolidateOverlappingDraftItems(userId, targetLemburId, items, holidayMap) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  const dates = items.map((it) => it.work_date);
+  const placeholders = dates.map(() => '?').join(', ');
+  const affectedRows = db.prepare(`
+    SELECT DISTINCT li.lembur_id
+    FROM lembur_items li
+    JOIN lembur_requests lr ON lr.id = li.lembur_id
+    WHERE li.user_id = ?
+      AND lr.status = 'DRAFT'
+      AND li.lembur_id != ?
+      AND li.work_date IN (${placeholders})
+  `).all(userId, targetLemburId, ...dates);
+
+  if (affectedRows.length === 0) return;
+
+  db.prepare(`
+    DELETE FROM lembur_items
+    WHERE user_id = ?
+      AND lembur_id != ?
+      AND lembur_id IN (SELECT id FROM lembur_requests WHERE user_id = ? AND status = 'DRAFT')
+      AND work_date IN (${placeholders})
+  `).run(userId, targetLemburId, userId, ...dates);
+
+  for (const row of affectedRows) {
+    recalculateDraftRequest(userId, row.lembur_id, holidayMap);
+  }
+}
+
 function assertNoDuplicateLemburDates(userId, items, excludeLemburId = null) {
   const existingRows = db.prepare(`
     SELECT li.work_date, lr.id AS lembur_id, lr.status, lr.no_registrasi
     FROM lembur_items li
     JOIN lembur_requests lr ON lr.id = li.lembur_id
     WHERE li.user_id = ?
-      AND lr.status != 'DECLINED'
+      AND lr.status NOT IN ('DECLINED', 'DRAFT')
       ${excludeLemburId ? 'AND lr.id != ?' : ''}
   `).all(...(excludeLemburId ? [userId, excludeLemburId] : [userId]));
 
@@ -1887,9 +1957,7 @@ app.post('/api/lembur', (req, res) => {
     const parsed = normalizeAndValidateLemburItems(items, holidayMap);
     assertNoDuplicateLemburDates(userId, parsed.items, null);
     validateLemburItemsAgainstAttendance(userId, parsed.items, holidayMap);
-    const defaultTitle = parsed.items.length === 1
-      ? `Lembur ${formatDateDMY(parsed.items[0].work_date)}`
-      : `Lembur ${parsed.items.length} Hari (${parsed.periode})`;
+    const defaultTitle = buildDefaultLemburTitle(parsed.items, parsed.periode);
 
     db.exec('BEGIN IMMEDIATE;');
     let createdId = null;
@@ -1900,6 +1968,7 @@ app.post('/api/lembur', (req, res) => {
       `).run(userId, parsed.periode, String(title || '').trim() || defaultTitle, parsed.totalJam, parsed.totalFaktor);
       createdId = Number(info.lastInsertRowid);
       replaceLemburItems(createdId, userId, parsed.items);
+      consolidateOverlappingDraftItems(userId, createdId, parsed.items, holidayMap);
       db.exec('COMMIT;');
     } catch (err) {
       try { db.exec('ROLLBACK;'); } catch {}
@@ -1928,9 +1997,7 @@ app.put('/api/lembur/:id', (req, res) => {
     const parsed = normalizeAndValidateLemburItems(items, holidayMap);
     assertNoDuplicateLemburDates(userId, parsed.items, id);
     validateLemburItemsAgainstAttendance(userId, parsed.items, holidayMap);
-    const defaultTitle = parsed.items.length === 1
-      ? `Lembur ${formatDateDMY(parsed.items[0].work_date)}`
-      : `Lembur ${parsed.items.length} Hari (${parsed.periode})`;
+    const defaultTitle = buildDefaultLemburTitle(parsed.items, parsed.periode);
 
     db.exec('BEGIN IMMEDIATE;');
     try {
@@ -1941,6 +2008,7 @@ app.put('/api/lembur/:id', (req, res) => {
       `).run(parsed.periode, String(title || '').trim() || defaultTitle, parsed.totalJam, parsed.totalFaktor, id, userId);
 
       replaceLemburItems(id, userId, parsed.items);
+      consolidateOverlappingDraftItems(userId, id, parsed.items, holidayMap);
       db.exec('COMMIT;');
     } catch (err) {
       try { db.exec('ROLLBACK;'); } catch {}
@@ -1952,6 +2020,38 @@ app.put('/api/lembur/:id', (req, res) => {
   } catch (err) {
     res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memperbarui pengajuan lembur.' });
   }
+});
+
+app.delete('/api/lembur/:id/items/:workDate', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
+  const id = Number(req.params.id);
+  const workDate = String(req.params.workDate || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) {
+    return res.status(400).json({ error: 'Format tanggal tidak valid.' });
+  }
+  const existing = db.prepare('SELECT id, status FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
+  if (existing.status !== 'DRAFT') {
+    return res.status(400).json({ error: 'Hanya item berstatus DRAFT yang dapat dibatalkan.' });
+  }
+
+  const holidayMap = getHolidayMap();
+  let updated = null;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const info = db.prepare('DELETE FROM lembur_items WHERE lembur_id = ? AND user_id = ? AND work_date = ?').run(id, userId, workDate);
+    if (info.changes === 0) {
+      db.exec('ROLLBACK;');
+      return res.status(404).json({ error: 'Tanggal tersebut tidak ditemukan pada draft.' });
+    }
+    updated = recalculateDraftRequest(userId, id, holidayMap);
+    db.exec('COMMIT;');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    return res.status(500).json({ error: err.message || 'Gagal membatalkan item draft.' });
+  }
+
+  res.json({ success: true, deletedRequest: !updated, item: updated });
 });
 
 app.delete('/api/lembur/:id', (req, res) => {

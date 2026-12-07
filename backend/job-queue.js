@@ -182,9 +182,9 @@ async function runSingleJob(job, uploadsDir) {
   } catch (err) {
     db.prepare(`
       UPDATE deklarasi_jobs
-      SET status = 'failed', progress = 'Gagal memproses deklarasi.', error_message = ?, updated_at = CURRENT_TIMESTAMP
+      SET status = 'failed', progress = 'Gagal memproses deklarasi.', error_message = ?, screenshot_path = COALESCE(?, screenshot_path), updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(err.message, job.id);
+    `).run(err.message, err.screenshotUrl || null, job.id);
     broadcastUserEvent(job.user_id, 'job_update', {
       jobId: Number(job.id),
       stId: Number(job.st_id),

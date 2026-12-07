@@ -2768,6 +2768,25 @@ body {
   flex-shrink: 0;
 }
 
+.lembur-edit-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lembur-edit-del-btn {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .lembur-edit-cancel-btn {
   border: 1px solid var(--bp-orange-border);
   background: #ffffff;
@@ -2852,6 +2871,43 @@ body {
 .lembur-card-active.invalid {
   border-color: #ef4444;
   box-shadow: 0 4px 12px rgba(239, 68, 68, 0.08);
+}
+
+.lembur-card-active.is-draft {
+  border-left: 3.5px solid #64748b;
+}
+
+.lembur-card-draft-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.lembur-draft-cancel-btn {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lembur-draft-cancel-btn:active {
+  transform: scale(0.97);
 }
 
 .lembur-card-head {

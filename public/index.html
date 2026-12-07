@@ -627,7 +627,10 @@
           <span class="lembur-edit-dot"></span>
           <span id="lembur-edit-banner-label">Sedang mengedit Draft</span>
         </div>
-        <button type="button" class="lembur-edit-cancel-btn" onclick="document.getElementById('btn-lembur-reset-form')?.click()">Batal Edit</button>
+        <div class="lembur-edit-banner-actions">
+          <button type="button" id="btn-lembur-cancel-active-draft" class="lembur-edit-del-btn">Batalkan Draft</button>
+          <button type="button" class="lembur-edit-cancel-btn" onclick="document.getElementById('btn-lembur-reset-form')?.click()">Batal Edit</button>
+        </div>
       </div>
 
       <div id="lembur-bulk-tools" class="lembur-bulk-tools" style="display:none;">
