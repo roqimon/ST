@@ -6,6 +6,7 @@
  *   - Jika check out 00:00, kosong, atau auto-close (C/Out status kosong pada 17:00/17:30) -> dianggap tidak lembur
  * - Hari libur (Sabtu, Minggu, dan tanggal merah nasional NON cuti bersama):
  *   - Lembur dimulai dari check in s/d check out aktual (min 1 jam)
+ *   - Jika auto-close (C/Out status kosong pada 17:00/17:30), tetap dihitung lembur sampai jam auto-close tersebut
  *   - Potong istirahat 01:00 bila rentang melewati 12:00 - 13:00 (mengikuti form_lembur.php)
  */
 
@@ -130,8 +131,10 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
     };
   }
 
-  // Bitrix Timeman otomatis mengisi 17:00 dengan status C/Out kosong bila lupa check-out
-  if (!clockOutStatus && (clockOut === '17:00' || clockOut === '17:30')) {
+  // Bitrix Timeman otomatis mengisi 17:00/17:30 dengan status C/Out kosong bila lupa check-out.
+  // Pada hari kerja dianggap tidak lembur; pada hari libur/Sabtu/Minggu tetap dihitung s/d jam auto-close.
+  const isAutoClose = !clockOutStatus && (clockOut === '17:00' || clockOut === '17:30');
+  if (isAutoClose && !dayInfo.isHoliday) {
     return {
       ...base,
       is_forgotten_checkout: true,
@@ -176,7 +179,7 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
     end_time: clockOut,
     eligible: true,
     reason: dayInfo.isHoliday
-      ? `${dayInfo.holidayName || dayInfo.dayName} (Check In - Check Out)`
+      ? `${dayInfo.holidayName || dayInfo.dayName} (Check In - ${isAutoClose ? `Auto-close ${clockOut}` : 'Check Out'})`
       : `Lembur setelah ${startTime} (${metrics.duration_minutes} menit)`,
   };
 }
