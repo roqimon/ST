@@ -1057,6 +1057,30 @@
           <div class="cat-btn" data-cat="Upah Perjalanan Dinas"><span class="cat-icon">💼</span>UPD</div>
         </div>
         <input type="hidden" id="camera-cat-select" value="Fuel" />
+        <div id="camera-upd-type-wrap" class="upd-quick-picker" aria-hidden="true">
+          <div class="upd-quick-picker-card">
+            <div class="upd-quick-picker-head">
+              <span>Pilih Tarif UPD</span>
+              <span class="upd-quick-picker-hint">Tap untuk isi otomatis</span>
+            </div>
+            <div class="upd-quick-picker-grid">
+              <button type="button" id="btn-camera-upd-daily" class="upd-rate-option" data-upd-kind="daily">
+                <div class="upd-rate-top">
+                  <span class="upd-rate-title">🚗 UPD</span>
+                  <span class="upd-rate-check">✓</span>
+                </div>
+                <div class="upd-rate-price" id="camera-upd-daily-price">Rp 79.500</div>
+              </button>
+              <button type="button" id="btn-camera-upd-overnight" class="upd-rate-option" data-upd-kind="overnight">
+                <div class="upd-rate-top">
+                  <span class="upd-rate-title">🏨 UPD Full</span>
+                  <span class="upd-rate-check">✓</span>
+                </div>
+                <div class="upd-rate-price" id="camera-upd-overnight-price">Rp 132.500</div>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Chip Saran Nota (Jika user sudah edit manual sebelum baca selesai) -->
@@ -1138,15 +1162,28 @@
       </div>
     </div>
 
-    <div class="form-group" id="manual-upd-type-wrap" style="display:none; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px;">
-      <label class="form-label">Tipe Tarif UPD</label>
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
-        <button type="button" id="btn-manual-upd-overnight" style="padding:8px; border-radius:10px; border:1.5px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-weight:800; font-size:11px; cursor:pointer;">
-          🏨 Menginap (132.500)
-        </button>
-        <button type="button" id="btn-manual-upd-daily" style="padding:8px; border-radius:10px; border:1px solid #cbd5e1; background:#fff; color:#475569; font-weight:800; font-size:11px; cursor:pointer;">
-          🚗 Tidak Menginap (79.500)
-        </button>
+    <div id="manual-upd-type-wrap" class="upd-quick-picker" aria-hidden="true">
+      <div class="upd-quick-picker-card">
+        <div class="upd-quick-picker-head">
+          <span>Pilih Tarif UPD</span>
+          <span class="upd-quick-picker-hint">Tap untuk isi otomatis</span>
+        </div>
+        <div class="upd-quick-picker-grid">
+          <button type="button" id="btn-manual-upd-daily" class="upd-rate-option" data-upd-kind="daily">
+            <div class="upd-rate-top">
+              <span class="upd-rate-title">🚗 UPD</span>
+              <span class="upd-rate-check">✓</span>
+            </div>
+            <div class="upd-rate-price" id="manual-upd-daily-price">Rp 79.500</div>
+          </button>
+          <button type="button" id="btn-manual-upd-overnight" class="upd-rate-option" data-upd-kind="overnight">
+            <div class="upd-rate-top">
+              <span class="upd-rate-title">🏨 UPD Full</span>
+              <span class="upd-rate-check">✓</span>
+            </div>
+            <div class="upd-rate-price" id="manual-upd-overnight-price">Rp 132.500</div>
+          </button>
+        </div>
       </div>
     </div>
 

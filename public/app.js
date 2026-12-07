@@ -2182,12 +2182,36 @@ function syncCameraWoForDate(dateStr) {
   }
 }
 
+function setUpdPickerOpenState(wrapId, isOpen, amountVal = 0) {
+  const wrap = document.getElementById(wrapId);
+  if (!wrap) return;
+  const dailyRate = getUpdDailyRate();
+  const overnightRate = getUpdOvernightRate();
+  const dailyPriceEl = wrap.querySelector('[data-upd-kind="daily"] .upd-rate-price');
+  const overPriceEl = wrap.querySelector('[data-upd-kind="overnight"] .upd-rate-price');
+  if (dailyPriceEl) dailyPriceEl.textContent = fmtRp(dailyRate);
+  if (overPriceEl) overPriceEl.textContent = fmtRp(overnightRate);
+
+  wrap.classList.toggle('is-open', Boolean(isOpen));
+  wrap.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+
+  const num = parseAmountShorthand(String(amountVal || '0')) || 0;
+  wrap.querySelectorAll('.upd-rate-option').forEach((btn) => {
+    const kind = btn.dataset.updKind;
+    const match = isOpen && ((kind === 'daily' && num === dailyRate) || (kind === 'overnight' && num === overnightRate));
+    btn.classList.toggle('active', match);
+  });
+}
+
 function setCameraCategory(cat) {
   const hidden = document.getElementById('camera-cat-select');
   if (hidden) hidden.value = cat;
   document.querySelectorAll('#camera-cat-grid .cat-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.cat === cat);
   });
+  const isUpd = cat === 'UPD' || cat === 'Upah Perjalanan Dinas';
+  const curVal = document.getElementById('camera-amount-input')?.value || '';
+  setUpdPickerOpenState('camera-upd-type-wrap', isUpd, curVal);
 }
 
 function updateManualDateLabel(dateStr) {
@@ -3669,6 +3693,37 @@ function setupEventListeners() {
     };
   });
 
+  const bindUpdRatePicker = ({ wrapId, dailyBtnId, overnightBtnId, amountId, onAfterSelect }) => {
+    const applyRate = (rate) => {
+      const inp = document.getElementById(amountId);
+      if (inp) {
+        inp.value = rate.toLocaleString('id-ID');
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      setUpdPickerOpenState(wrapId, true, rate);
+      if (onAfterSelect) onAfterSelect(rate);
+    };
+    document.getElementById(dailyBtnId)?.addEventListener('click', () => applyRate(getUpdDailyRate()));
+    document.getElementById(overnightBtnId)?.addEventListener('click', () => applyRate(getUpdOvernightRate()));
+    document.getElementById(amountId)?.addEventListener('input', (e) => {
+      const wrap = document.getElementById(wrapId);
+      if (wrap?.classList.contains('is-open')) {
+        setUpdPickerOpenState(wrapId, true, e.target.value);
+      }
+    });
+  };
+
+  bindUpdRatePicker({
+    wrapId: 'camera-upd-type-wrap',
+    dailyBtnId: 'btn-camera-upd-daily',
+    overnightBtnId: 'btn-camera-upd-overnight',
+    amountId: 'camera-amount-input',
+    onAfterSelect: () => {
+      cameraUserTouched.amount = true;
+      setCameraAiPill('amount', false);
+    },
+  });
+
   document.getElementById('btn-trigger-camera-wo')?.addEventListener('click', () => {
     openWoPickerFor('camera', 'modal-camera');
   });
@@ -3788,35 +3843,17 @@ function setupEventListeners() {
       btn.classList.add('selected');
       selectedManualCategory = btn.dataset.cat;
 
-      // Show/Hide opsi tarif UPD jika kategori UPD dipilih
-      const updWrap = document.getElementById('manual-upd-type-wrap');
+      const isUpd = selectedManualCategory === 'UPD' || selectedManualCategory === 'Upah Perjalanan Dinas';
       const amountInp = document.getElementById('manual-amount');
-      if (updWrap) {
-        if (selectedManualCategory === 'UPD' || selectedManualCategory === 'Upah Perjalanan Dinas') {
-          updWrap.style.display = 'block';
-          if (!amountInp.value) amountInp.value = '132.500';
-        } else {
-          updWrap.style.display = 'none';
-        }
-      }
+      setUpdPickerOpenState('manual-upd-type-wrap', isUpd, amountInp?.value || '');
     };
   });
 
-  // Toggle UPD Menginap vs Tidak Menginap di Input Manual
-  document.getElementById('btn-manual-upd-overnight')?.addEventListener('click', () => {
-    document.getElementById('manual-amount').value = '132.500';
-    const b1 = document.getElementById('btn-manual-upd-overnight');
-    const b2 = document.getElementById('btn-manual-upd-daily');
-    if (b1) { b1.style.borderColor = 'var(--bp-orange-border)'; b1.style.background = 'var(--bp-orange-light)'; b1.style.color = 'var(--bp-orange-dark)'; }
-    if (b2) { b2.style.borderColor = '#cbd5e1'; b2.style.background = '#fff'; b2.style.color = '#475569'; }
-  });
-
-  document.getElementById('btn-manual-upd-daily')?.addEventListener('click', () => {
-    document.getElementById('manual-amount').value = '79.500';
-    const b1 = document.getElementById('btn-manual-upd-overnight');
-    const b2 = document.getElementById('btn-manual-upd-daily');
-    if (b2) { b2.style.borderColor = 'var(--bp-orange-border)'; b2.style.background = 'var(--bp-orange-light)'; b2.style.color = 'var(--bp-orange-dark)'; }
-    if (b1) { b1.style.borderColor = '#cbd5e1'; b1.style.background = '#fff'; b1.style.color = '#475569'; }
+  bindUpdRatePicker({
+    wrapId: 'manual-upd-type-wrap',
+    dailyBtnId: 'btn-manual-upd-daily',
+    overnightBtnId: 'btn-manual-upd-overnight',
+    amountId: 'manual-amount',
   });
 
   // Toggle UPD Menginap vs Tidak Menginap di Modal Atur WO

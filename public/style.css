@@ -996,6 +996,124 @@ body {
   line-height: 1;
 }
 
+/* Smooth Quick UPD Rate Picker (Input Form & Manual) */
+.upd-quick-picker {
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-6px);
+  margin-top: 0;
+  margin-bottom: 0;
+  pointer-events: none;
+  transition:
+    max-height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-top 0.22s ease,
+    margin-bottom 0.22s ease;
+}
+
+.upd-quick-picker.is-open {
+  max-height: 140px;
+  opacity: 1;
+  transform: translateY(0);
+  margin-top: 10px;
+  margin-bottom: 12px;
+  pointer-events: auto;
+}
+
+.upd-quick-picker-card {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px;
+}
+
+.upd-quick-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #475569;
+}
+
+.upd-quick-picker-hint {
+  font-size: 10px;
+  font-weight: 650;
+  color: #94a3b8;
+}
+
+.upd-quick-picker-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.upd-rate-option {
+  border: 1.5px solid var(--line);
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 9px 11px;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  color: #1e293b;
+  transition: all 0.16s ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.upd-rate-option:active {
+  transform: scale(0.97);
+}
+
+.upd-rate-option.active {
+  border-color: var(--bp-orange);
+  background: var(--bp-orange-light);
+  color: var(--bp-orange-dark);
+  box-shadow: 0 4px 12px var(--accent-glow-sm);
+}
+
+.upd-rate-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.upd-rate-title {
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.upd-rate-check {
+  font-size: 11px;
+  font-weight: 900;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: all 0.15s ease;
+}
+
+.upd-rate-option.active .upd-rate-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.upd-rate-price {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #64748b;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.upd-rate-option.active .upd-rate-price {
+  color: var(--bp-orange-dark);
+  font-weight: 800;
+}
+
 /* Home Quick Input Modern Layout */
 .home-quick-card {
   padding: 15px 16px;
