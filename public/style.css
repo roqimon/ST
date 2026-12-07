@@ -996,122 +996,163 @@ body {
   line-height: 1;
 }
 
-/* Smooth Quick UPD Rate Picker (Input Form & Manual) */
-.upd-quick-picker {
-  overflow: hidden;
-  max-height: 0;
-  opacity: 0;
-  transform: translateY(-6px);
-  margin-top: 0;
-  margin-bottom: 0;
-  pointer-events: none;
-  transition:
-    max-height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.18s ease,
-    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    margin-top 0.22s ease,
-    margin-bottom 0.22s ease;
-}
-
-.upd-quick-picker.is-open {
-  max-height: 140px;
-  opacity: 1;
-  transform: translateY(0);
-  margin-top: 10px;
-  margin-bottom: 12px;
-  pointer-events: auto;
-}
-
-.upd-quick-picker-card {
-  background: #f8fafc;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 10px;
-}
-
-.upd-quick-picker-head {
+/* Smooth Modern Centered Popup: Pilihan UPD / UPD Full */
+.upd-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-  font-size: 11px;
-  font-weight: 800;
-  color: #475569;
+  justify-content: center;
+  padding: 20px;
+  animation: updFadeIn 0.18s ease forwards;
 }
 
-.upd-quick-picker-hint {
-  font-size: 10px;
-  font-weight: 650;
-  color: #94a3b8;
+.upd-popup-card {
+  width: 100%;
+  max-width: 348px;
+  background: #ffffff;
+  border-radius: 24px;
+  padding: 20px 18px 16px;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.22);
+  animation: updPopIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-.upd-quick-picker-grid {
+@keyframes updFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes updPopIn {
+  from { opacity: 0; transform: scale(0.92) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.upd-popup-head {
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.upd-popup-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 8px;
+  border-radius: 14px;
+  background: var(--bp-orange-light);
+  border: 1px solid var(--bp-orange-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 21px;
+}
+
+.upd-popup-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 850;
+  color: #0f172a;
+  letter-spacing: -0.2px;
+}
+
+.upd-popup-sub {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.upd-popup-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
-.upd-rate-option {
+.upd-popup-choice {
   border: 1.5px solid var(--line);
-  background: #ffffff;
-  border-radius: 12px;
-  padding: 9px 11px;
-  text-align: left;
+  background: #f8fafc;
+  border-radius: 16px;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
   cursor: pointer;
   font-family: inherit;
-  color: #1e293b;
-  transition: all 0.16s ease;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  color: #0f172a;
+  transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
 }
 
-.upd-rate-option:active {
-  transform: scale(0.97);
+.upd-popup-choice:active {
+  transform: scale(0.96);
 }
 
-.upd-rate-option.active {
+.upd-popup-choice--full,
+.upd-popup-choice.active {
   border-color: var(--bp-orange);
   background: var(--bp-orange-light);
+  box-shadow: 0 6px 16px var(--accent-glow-sm);
+}
+
+.upd-popup-choice:not(.active):not(.upd-popup-choice--full):hover {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.upd-popup-emoji {
+  font-size: 22px;
+  line-height: 1.1;
+  margin-bottom: 2px;
+}
+
+.upd-popup-name {
+  font-size: 13.5px;
+  font-weight: 850;
+  color: #0f172a;
+}
+
+.upd-popup-choice.active .upd-popup-name,
+.upd-popup-choice--full .upd-popup-name {
   color: var(--bp-orange-dark);
-  box-shadow: 0 4px 12px var(--accent-glow-sm);
 }
 
-.upd-rate-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.upd-rate-title {
-  font-size: 12.5px;
-  font-weight: 800;
-}
-
-.upd-rate-check {
-  font-size: 11px;
-  font-weight: 900;
-  opacity: 0;
-  transform: scale(0.7);
-  transition: all 0.15s ease;
-}
-
-.upd-rate-option.active .upd-rate-check {
-  opacity: 1;
-  transform: scale(1);
-}
-
-.upd-rate-price {
-  font-size: 11.5px;
-  font-weight: 700;
+.upd-popup-desc {
+  font-size: 10.5px;
+  font-weight: 600;
   color: #64748b;
-  margin-top: 2px;
+}
+
+.upd-popup-price {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 850;
+  color: var(--bp-orange);
+  background: #ffffff;
+  border: 1px solid var(--bp-orange-border);
+  padding: 3px 9px;
+  border-radius: 999px;
   font-variant-numeric: tabular-nums;
 }
 
-.upd-rate-option.active .upd-rate-price {
-  color: var(--bp-orange-dark);
-  font-weight: 800;
+.upd-popup-cancel {
+  width: 100%;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 750;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.upd-popup-cancel:active {
+  background: #f1f5f9;
 }
 
 /* Home Quick Input Modern Layout */

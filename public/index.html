@@ -1057,30 +1057,6 @@
           <div class="cat-btn" data-cat="Upah Perjalanan Dinas"><span class="cat-icon">💼</span>UPD</div>
         </div>
         <input type="hidden" id="camera-cat-select" value="Fuel" />
-        <div id="camera-upd-type-wrap" class="upd-quick-picker" aria-hidden="true">
-          <div class="upd-quick-picker-card">
-            <div class="upd-quick-picker-head">
-              <span>Pilih Tarif UPD</span>
-              <span class="upd-quick-picker-hint">Tap untuk isi otomatis</span>
-            </div>
-            <div class="upd-quick-picker-grid">
-              <button type="button" id="btn-camera-upd-daily" class="upd-rate-option" data-upd-kind="daily">
-                <div class="upd-rate-top">
-                  <span class="upd-rate-title">🚗 UPD</span>
-                  <span class="upd-rate-check">✓</span>
-                </div>
-                <div class="upd-rate-price" id="camera-upd-daily-price">Rp 79.500</div>
-              </button>
-              <button type="button" id="btn-camera-upd-overnight" class="upd-rate-option" data-upd-kind="overnight">
-                <div class="upd-rate-top">
-                  <span class="upd-rate-title">🏨 UPD Full</span>
-                  <span class="upd-rate-check">✓</span>
-                </div>
-                <div class="upd-rate-price" id="camera-upd-overnight-price">Rp 132.500</div>
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
 
       <!-- Chip Saran Nota (Jika user sudah edit manual sebelum baca selesai) -->
@@ -1159,31 +1135,6 @@
         <div class="cat-btn" data-cat="Ticket"><span class="cat-icon">🎫</span>Ticket</div>
         <div class="cat-btn" data-cat="Airport Tax"><span class="cat-icon">📦</span>Airport Tax</div>
         <div class="cat-btn" data-cat="Upah Perjalanan Dinas"><span class="cat-icon">💼</span>UPD</div>
-      </div>
-    </div>
-
-    <div id="manual-upd-type-wrap" class="upd-quick-picker" aria-hidden="true">
-      <div class="upd-quick-picker-card">
-        <div class="upd-quick-picker-head">
-          <span>Pilih Tarif UPD</span>
-          <span class="upd-quick-picker-hint">Tap untuk isi otomatis</span>
-        </div>
-        <div class="upd-quick-picker-grid">
-          <button type="button" id="btn-manual-upd-daily" class="upd-rate-option" data-upd-kind="daily">
-            <div class="upd-rate-top">
-              <span class="upd-rate-title">🚗 UPD</span>
-              <span class="upd-rate-check">✓</span>
-            </div>
-            <div class="upd-rate-price" id="manual-upd-daily-price">Rp 79.500</div>
-          </button>
-          <button type="button" id="btn-manual-upd-overnight" class="upd-rate-option" data-upd-kind="overnight">
-            <div class="upd-rate-top">
-              <span class="upd-rate-title">🏨 UPD Full</span>
-              <span class="upd-rate-check">✓</span>
-            </div>
-            <div class="upd-rate-price" id="manual-upd-overnight-price">Rp 132.500</div>
-          </button>
-        </div>
       </div>
     </div>
 
@@ -1649,26 +1600,28 @@
 </div>
 
 <!-- MODAL PILIHAN UPD CEPAT -->
-<div class="modal-backdrop" id="modal-quick-upd" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); align-items:center; justify-content:center; padding:16px; z-index: 1200;">
-  <div class="modal-sheet" style="max-width: 380px;">
-    <div style="text-align:center; margin-bottom:14px;">
-      <div style="font-size:28px; margin-bottom:4px;">💼</div>
-      <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">Pilih Tipe Tarif UPD</h3>
-      <p style="margin:4px 0 0; font-size:12px; color:#64748b;">Pilih salah satu sebelum melanjutkan</p>
+<div class="modal-backdrop upd-popup-backdrop" id="modal-quick-upd" style="display:none;">
+  <div class="upd-popup-card">
+    <div class="upd-popup-head">
+      <div class="upd-popup-icon">💼</div>
+      <h3 class="upd-popup-title">Pilih Tipe UPD</h3>
+      <p class="upd-popup-sub">Tap salah satu untuk mengisi nominal otomatis</p>
     </div>
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:12px;">
-      <button type="button" id="btn-modal-upd-overnight" style="padding:14px 10px; border-radius:14px; border:1.5px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-weight:800; font-size:12.5px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:4px;">
-        <span style="font-size:20px;">🏨</span>
-        <span>Menginap</span>
-        <span style="font-size:11px; font-weight:700;">Rp 132.500</span>
+    <div class="upd-popup-grid">
+      <button type="button" id="btn-modal-upd-daily" class="upd-popup-choice" data-upd-kind="daily">
+        <span class="upd-popup-emoji">🚗</span>
+        <span class="upd-popup-name">UPD</span>
+        <span class="upd-popup-desc">Tidak menginap</span>
+        <span class="upd-popup-price" id="modal-upd-daily-price">Rp 79.500</span>
       </button>
-      <button type="button" id="btn-modal-upd-daily" style="padding:14px 10px; border-radius:14px; border:1px solid var(--line); background:#f8fafc; color:#334155; font-weight:800; font-size:12.5px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:4px;">
-        <span style="font-size:20px;">🚗</span>
-        <span>Tidak Menginap</span>
-        <span style="font-size:11px; font-weight:700;">Rp 79.500</span>
+      <button type="button" id="btn-modal-upd-overnight" class="upd-popup-choice upd-popup-choice--full" data-upd-kind="overnight">
+        <span class="upd-popup-emoji">🏨</span>
+        <span class="upd-popup-name">UPD Full</span>
+        <span class="upd-popup-desc">Menginap</span>
+        <span class="upd-popup-price" id="modal-upd-overnight-price">Rp 132.500</span>
       </button>
     </div>
-    <button type="button" id="btn-close-quick-upd" class="btn-secondary" style="width:100%; height:40px; border-radius:12px; font-weight:750;">Batal</button>
+    <button type="button" id="btn-close-quick-upd" class="upd-popup-cancel">Batal</button>
   </div>
 </div>
 

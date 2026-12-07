@@ -2182,25 +2182,28 @@ function syncCameraWoForDate(dateStr) {
   }
 }
 
-function setUpdPickerOpenState(wrapId, isOpen, amountVal = 0) {
-  const wrap = document.getElementById(wrapId);
-  if (!wrap) return;
+let quickUpdPopupTarget = 'quick';
+
+function openQuickUpdPopup(target = 'quick') {
+  quickUpdPopupTarget = target;
+  const m = document.getElementById('modal-quick-upd');
+  if (!m) return;
   const dailyRate = getUpdDailyRate();
   const overnightRate = getUpdOvernightRate();
-  const dailyPriceEl = wrap.querySelector('[data-upd-kind="daily"] .upd-rate-price');
-  const overPriceEl = wrap.querySelector('[data-upd-kind="overnight"] .upd-rate-price');
+  const dailyPriceEl = document.getElementById('modal-upd-daily-price');
+  const overPriceEl = document.getElementById('modal-upd-overnight-price');
   if (dailyPriceEl) dailyPriceEl.textContent = fmtRp(dailyRate);
   if (overPriceEl) overPriceEl.textContent = fmtRp(overnightRate);
 
-  wrap.classList.toggle('is-open', Boolean(isOpen));
-  wrap.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+  const curInputId = target === 'camera'
+    ? 'camera-amount-input'
+    : (target === 'manual' ? 'manual-amount' : 'quick-input-text');
+  const curAmt = parseAmountShorthand(document.getElementById(curInputId)?.value || '0') || 0;
+  document.getElementById('btn-modal-upd-daily')?.classList.toggle('active', curAmt === dailyRate);
+  document.getElementById('btn-modal-upd-overnight')?.classList.toggle('active', curAmt === overnightRate);
 
-  const num = parseAmountShorthand(String(amountVal || '0')) || 0;
-  wrap.querySelectorAll('.upd-rate-option').forEach((btn) => {
-    const kind = btn.dataset.updKind;
-    const match = isOpen && ((kind === 'daily' && num === dailyRate) || (kind === 'overnight' && num === overnightRate));
-    btn.classList.toggle('active', match);
-  });
+  m.style.display = 'flex';
+  openModal('modal-quick-upd');
 }
 
 function setCameraCategory(cat) {
@@ -2209,9 +2212,6 @@ function setCameraCategory(cat) {
   document.querySelectorAll('#camera-cat-grid .cat-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.cat === cat);
   });
-  const isUpd = cat === 'UPD' || cat === 'Upah Perjalanan Dinas';
-  const curVal = document.getElementById('camera-amount-input')?.value || '';
-  setUpdPickerOpenState('camera-upd-type-wrap', isUpd, curVal);
 }
 
 function updateManualDateLabel(dateStr) {
@@ -2969,13 +2969,32 @@ function setupEventListeners() {
     if (m) m.style.display = 'none';
     closeModal('modal-quick-upd');
   };
-  document.getElementById('btn-modal-upd-overnight')?.addEventListener('click', () => {
-    setQuickUpdType(132500);
+  const applyModalUpdChoice = (amount) => {
+    const formatted = Number(amount || 0).toLocaleString('id-ID');
+    if (quickUpdPopupTarget === 'camera') {
+      const inp = document.getElementById('camera-amount-input');
+      if (inp) {
+        inp.value = formatted;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      cameraUserTouched.amount = true;
+      setCameraAiPill('amount', false);
+    } else if (quickUpdPopupTarget === 'manual') {
+      const inp = document.getElementById('manual-amount');
+      if (inp) {
+        inp.value = formatted;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } else {
+      setQuickUpdType(amount);
+    }
     closeQuickUpdModal();
+  };
+  document.getElementById('btn-modal-upd-overnight')?.addEventListener('click', () => {
+    applyModalUpdChoice(getUpdOvernightRate());
   });
   document.getElementById('btn-modal-upd-daily')?.addEventListener('click', () => {
-    setQuickUpdType(79500);
-    closeQuickUpdModal();
+    applyModalUpdChoice(getUpdDailyRate());
   });
   document.getElementById('btn-close-quick-upd')?.addEventListener('click', closeQuickUpdModal);
   document.getElementById('modal-quick-upd')?.addEventListener('click', (e) => {
@@ -3039,9 +3058,7 @@ function setupEventListeners() {
       selectedQuickCategory = btn.dataset.cat;
       if (quickInput) quickInput.value = '';
       if (selectedQuickCategory === 'Upah Perjalanan Dinas') {
-        const m = document.getElementById('modal-quick-upd');
-        if (m) m.style.display = 'flex';
-        openModal('modal-quick-upd');
+        openQuickUpdPopup('quick');
       }
       updateQuickPreview();
     });
@@ -3690,38 +3707,10 @@ function setupEventListeners() {
       cameraUserTouched.category = true;
       setCameraAiPill('cat', false);
       setCameraCategory(btn.dataset.cat);
-    };
-  });
-
-  const bindUpdRatePicker = ({ wrapId, dailyBtnId, overnightBtnId, amountId, onAfterSelect }) => {
-    const applyRate = (rate) => {
-      const inp = document.getElementById(amountId);
-      if (inp) {
-        inp.value = rate.toLocaleString('id-ID');
-        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      if (btn.dataset.cat === 'UPD' || btn.dataset.cat === 'Upah Perjalanan Dinas') {
+        openQuickUpdPopup('camera');
       }
-      setUpdPickerOpenState(wrapId, true, rate);
-      if (onAfterSelect) onAfterSelect(rate);
     };
-    document.getElementById(dailyBtnId)?.addEventListener('click', () => applyRate(getUpdDailyRate()));
-    document.getElementById(overnightBtnId)?.addEventListener('click', () => applyRate(getUpdOvernightRate()));
-    document.getElementById(amountId)?.addEventListener('input', (e) => {
-      const wrap = document.getElementById(wrapId);
-      if (wrap?.classList.contains('is-open')) {
-        setUpdPickerOpenState(wrapId, true, e.target.value);
-      }
-    });
-  };
-
-  bindUpdRatePicker({
-    wrapId: 'camera-upd-type-wrap',
-    dailyBtnId: 'btn-camera-upd-daily',
-    overnightBtnId: 'btn-camera-upd-overnight',
-    amountId: 'camera-amount-input',
-    onAfterSelect: () => {
-      cameraUserTouched.amount = true;
-      setCameraAiPill('amount', false);
-    },
   });
 
   document.getElementById('btn-trigger-camera-wo')?.addEventListener('click', () => {
@@ -3842,18 +3831,10 @@ function setupEventListeners() {
       document.querySelectorAll('#manual-cat-grid .cat-btn').forEach(b => b.classList.remove('selected'));
       btn.classList.add('selected');
       selectedManualCategory = btn.dataset.cat;
-
-      const isUpd = selectedManualCategory === 'UPD' || selectedManualCategory === 'Upah Perjalanan Dinas';
-      const amountInp = document.getElementById('manual-amount');
-      setUpdPickerOpenState('manual-upd-type-wrap', isUpd, amountInp?.value || '');
+      if (selectedManualCategory === 'UPD' || selectedManualCategory === 'Upah Perjalanan Dinas') {
+        openQuickUpdPopup('manual');
+      }
     };
-  });
-
-  bindUpdRatePicker({
-    wrapId: 'manual-upd-type-wrap',
-    dailyBtnId: 'btn-manual-upd-daily',
-    overnightBtnId: 'btn-manual-upd-overnight',
-    amountId: 'manual-amount',
   });
 
   // Toggle UPD Menginap vs Tidak Menginap di Modal Atur WO

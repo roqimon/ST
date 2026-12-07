@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v37';
+const CACHE_NAME = 'st-bp-v38';
 const APP_SHELL = [
   './',
   './index.html',
