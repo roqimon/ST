@@ -1174,3 +1174,43 @@ function mergeCookies(oldCookies, newCookies) {
   }
   return Array.from(cookieMap.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
 }
+
+/**
+ * Cek apakah user diizinkan membuat pengajuan ST baru di BP Net (/ess/form_pengajuandinas.php?id=0)
+ * atau ditolak karena ada >= 2 ST belum clear by SAP.
+ */
+export async function checkPengajuanStEligibility(username, password, cachedCookies = '') {
+  let cookies = cachedCookies || '';
+  if (!cookies && username && password) {
+    const auth = await authenticateBP(username, password);
+    if (!auth?.success) {
+      return { allowed: true, checked: false, reason: auth?.error || 'Gagal login BP Net' };
+    }
+    cookies = auth.cookies;
+  }
+  if (!cookies) {
+    return { allowed: true, checked: false, reason: 'Kredensial BP Net belum tersedia' };
+  }
+  let html = await fetchPageHtml(FORM_PENGAJUAN_URL, cookies, LIST_PENGAJUAN_URL, 15000).catch(() => '');
+  if ((!html || /login\.php/i.test(html)) && username && password) {
+    const auth = await authenticateBP(username, password);
+    if (auth?.success && auth.cookies) {
+      cookies = auth.cookies;
+      html = await fetchPageHtml(FORM_PENGAJUAN_URL, cookies, LIST_PENGAJUAN_URL, 15000).catch(() => '');
+    }
+  }
+  if (!html) {
+    return { allowed: true, checked: false, reason: 'Gagal memuat halaman form pengajuan BP Net' };
+  }
+  const isBlocked = /Akses Ditolak/i.test(html) || /Ada Deklarasi Surat Tugas yang belum anda selesaikan/i.test(html);
+  if (isBlocked) {
+    return {
+      allowed: false,
+      checked: true,
+      cookies,
+      reason: 'Akses Ditolak! Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP.',
+      detailUrl: FORM_PENGAJUAN_URL,
+    };
+  }
+  return { allowed: true, checked: true, cookies };
+}

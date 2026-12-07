@@ -6,7 +6,7 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { db, initDatabase, checkpointWal } from './db.js';
 import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
-import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP } from './bp-sync.js';
+import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP, checkPengajuanStEligibility } from './bp-sync.js';
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import {
@@ -356,6 +356,31 @@ app.get('/api/pengajuan-st', (req, res) => {
       }
     : null;
   res.json({ items, profile, form_schema: formSchema });
+});
+
+// Cek apakah user diblokir di BP Net (>= 2 ST belum clear by SAP) saat mau Ajukan ST
+app.get('/api/pengajuan-st/check-eligibility', async (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const row = db.prepare('SELECT username, bp_password_enc, bp_cookies FROM users WHERE id = ?').get(userId);
+    if (!row) return res.json({ allowed: true, checked: false });
+    let bpPass = '';
+    if (row.bp_password_enc) {
+      try { bpPass = decryptSecret(row.bp_password_enc); } catch {}
+    }
+    const result = await checkPengajuanStEligibility(row.username || '', bpPass, row.bp_cookies || '');
+    if (result.cookies && result.cookies !== row.bp_cookies) {
+      db.prepare('UPDATE users SET bp_cookies = ? WHERE id = ?').run(result.cookies, userId);
+    }
+    res.json({
+      allowed: result.allowed !== false,
+      checked: !!result.checked,
+      reason: result.reason || '',
+      detailUrl: result.detailUrl || '',
+    });
+  } catch (err) {
+    res.json({ allowed: true, checked: false, reason: err?.message || 'Gagal memeriksa status BP Net' });
+  }
 });
 
 app.post('/api/pengajuan-st', (req, res) => {

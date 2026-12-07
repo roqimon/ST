@@ -2197,7 +2197,9 @@ function openQuickUpdPopup(target = 'quick') {
 
   const curInputId = target === 'camera'
     ? 'camera-amount-input'
-    : (target === 'manual' ? 'manual-amount' : 'quick-input-text');
+    : (target === 'manual' ? 'manual-amount'
+      : (target === 'split' ? 'split-total'
+        : (target === 'edit' ? 'edit-exp-amount' : 'quick-input-text')));
   const curAmt = parseAmountShorthand(document.getElementById(curInputId)?.value || '0') || 0;
   document.getElementById('btn-modal-upd-daily')?.classList.toggle('active', curAmt === dailyRate);
   document.getElementById('btn-modal-upd-overnight')?.classList.toggle('active', curAmt === overnightRate);
@@ -2981,6 +2983,18 @@ function setupEventListeners() {
       setCameraAiPill('amount', false);
     } else if (quickUpdPopupTarget === 'manual') {
       const inp = document.getElementById('manual-amount');
+      if (inp) {
+        inp.value = formatted;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } else if (quickUpdPopupTarget === 'split') {
+      const inp = document.getElementById('split-total');
+      if (inp) {
+        inp.value = formatted;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } else if (quickUpdPopupTarget === 'edit') {
+      const inp = document.getElementById('edit-exp-amount');
       if (inp) {
         inp.value = formatted;
         inp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -4227,8 +4241,15 @@ function setupEventListeners() {
     }
   };
 
-  document.getElementById('btn-open-pengajuan-form')?.addEventListener('click', () => {
+  document.getElementById('btn-open-pengajuan-form')?.addEventListener('click', async () => {
     openPengajuanForm(null);
+    try {
+      const res = await fetch('/api/pengajuan-st/check-eligibility');
+      const data = res.ok ? await res.json() : null;
+      if (data && data.allowed === false) {
+        alert(`⚠️ Tidak Bisa Ajukan ST di BP Net!\n\n${data.reason || 'Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP (>= 2 ST).'}`);
+      }
+    } catch {}
   });
   initPengajuanModule();
 
@@ -4400,7 +4421,12 @@ function setupEventListeners() {
   };
 
   document.querySelectorAll('.split-cat-chip').forEach(btn => {
-    btn.onclick = () => setSplitCat(btn.dataset.cat);
+    btn.onclick = () => {
+      setSplitCat(btn.dataset.cat);
+      if (btn.dataset.cat === 'UPD' || btn.dataset.cat === 'Upah Perjalanan Dinas') {
+        openQuickUpdPopup('split');
+      }
+    };
   });
 
   const handleSplitFileChange = (file) => {
@@ -4509,7 +4535,10 @@ function setupEventListeners() {
 
     await fetch('/api/expenses/split', { method: 'POST', body: formData });
     showInlinePage('home');
-    await loadStDetail(currentSt.id);
+    if (currentSt) {
+      await loadStDetail(currentSt.id);
+    }
+    await checkUnassignedExpenses();
   };
 
   // Menu Review (Kartu Kompak Per Tanggal / Per Kategori + Indikator Per Item)
@@ -4548,11 +4577,18 @@ function setupEventListeners() {
       ? ` <a href="${authUploadUrl(status.receiptSrc)}" target="_blank" onclick="event.stopPropagation();" title="Lihat Nota" style="text-decoration:none; margin-left:4px;">📷</a>`
       : '';
 
+    const isNonSt = !!(exp._isNonSt || !exp.st_id);
+    const rowBg = isNonSt ? '#fff7ed' : '#f8fafc';
+    const rowBorder = isNonSt ? '#fdba74' : '#e2e8f0';
+    const nonStBadgeHtml = isNonSt
+      ? ' <span style="font-size:9px; font-weight:800; background:#ffedd5; color:#c2410c; padding:1px 5px; border-radius:4px; margin-left:4px; vertical-align:middle;">Non-ST</span>'
+      : '';
+
     return `
-      <div class="review-item-row" data-exp-id="${exp.id}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; cursor:pointer; transition:background 0.15s;">
+      <div class="review-item-row" data-exp-id="${exp.id}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:${rowBg}; border:1px solid ${rowBorder}; cursor:pointer; transition:background 0.15s;">
         <div style="min-width:0; flex:1;">
           <div style="font-size:12.5px; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-            ${primaryLabel}${receiptLinkHtml}
+            ${primaryLabel}${nonStBadgeHtml}${receiptLinkHtml}
           </div>
           ${subText ? `<div style="font-size:11px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px;">${subText}</div>` : ''}
         </div>
@@ -4576,14 +4612,20 @@ function setupEventListeners() {
       container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Pilih Surat Tugas terlebih dahulu.</div>';
       return;
     }
-    const [stRes, expRes] = await Promise.all([
+    const [stRes, expRes, unassignedRes] = await Promise.all([
       fetch(`/api/st/${currentSt.id}`),
-      fetch(`/api/expenses?st_id=${currentSt.id}`)
+      fetch(`/api/expenses?st_id=${currentSt.id}`),
+      fetch('/api/expenses?unassigned=true')
     ]);
     const stData = stRes.ok ? await stRes.json() : {};
     const plans = stData.days || [];
-    const expenses = expRes.ok ? await expRes.json() : [];
-    currentExpenses = expenses;
+    const stExpenses = expRes.ok ? await expRes.json() : [];
+    const unassignedExpenses = unassignedRes.ok ? await unassignedRes.json() : [];
+    currentExpenses = stExpenses;
+    const expenses = [
+      ...stExpenses,
+      ...unassignedExpenses.map(e => ({ ...e, _isNonSt: true }))
+    ];
     container.innerHTML = '';
 
     const stNeedsWo = stData?.wo_required !== 0 && stData?.wo_required !== false && currentSt?.wo_required !== 0 && currentSt?.wo_required !== false;
@@ -5146,6 +5188,9 @@ function setupEventListeners() {
   document.querySelectorAll('.edit-cat-chip').forEach(chip => {
     chip.addEventListener('click', () => {
       setEditExpCategory(chip.dataset.cat);
+      if (chip.dataset.cat === 'UPD' || chip.dataset.cat === 'Upah Perjalanan Dinas') {
+        openQuickUpdPopup('edit');
+      }
     });
   });
 
