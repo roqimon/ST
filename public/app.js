@@ -2728,7 +2728,7 @@ function renderFullWoPickerList(filterKeyword = '') {
         const dayId = activeWoPickerTarget.replace('split-day-', '');
         applySelectedWoToSplitDay(dayId, wo.wo_number);
       } else if (activeWoPickerTarget === 'edit-day') {
-        applySelectedWoToDay(wo.wo_number, wo.customer || '', `${jobText}${unitText ? ' - ' + unitText : ''}`);
+        applySelectedWoToDay(wo.wo_number, normalizeCustomerFullName(wo.customer || ''), `${jobText}${unitText ? ' - ' + unitText : ''}`);
       }
       closeWoPickerAndReturn();
     };
@@ -6727,6 +6727,72 @@ function normalizeCustomerFullName(raw) {
   return clean;
 }
 
+function escapeRegExpStr(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function replaceCoreCustomerWithFull(text, coreName, fullName) {
+  const core = String(coreName || '').trim();
+  const full = String(fullName || '').trim();
+  if (!text || !core || !full || core.toLowerCase() === full.toLowerCase()) return text;
+  const rx = new RegExp(`(^|[^a-zA-Z0-9])(${escapeRegExpStr(core)})(?=$|[^a-zA-Z0-9])`, 'gi');
+  return text.replace(rx, (match, prefixSep, matchedCore, offset, src) => {
+    const before = src.slice(0, offset + prefixSep.length);
+    if (/(?:^|[\s,;(\-])(?:PT|CV|UD|FA|PD|KOPERASI|YAYASAN|PERUM|BUMDES|TN|NY|BPK|IBU|HJ)\.?\s*$/i.test(before)) {
+      return match;
+    }
+    return `${prefixSep}${full}`;
+  });
+}
+
+function ensureCustomerEntityInText(rawText, linkedWo = null) {
+  let text = String(rawText || '').trim();
+  if (!text) return '';
+
+  if (linkedWo && linkedWo.customer) {
+    const fullCust = normalizeCustomerFullName(linkedWo.customer);
+    const core = stripCustomerEntityPrefix(fullCust);
+    if (core.length >= 3 && /^(PT|CV|UD|FA|PD|KOPERASI|YAYASAN|PERUM)\b/i.test(fullCust)) {
+      text = replaceCoreCustomerWithFull(text, core, fullCust);
+    }
+  }
+
+  const lookupMap = new Map();
+  (pengajuanCustomerEntries || []).forEach((e) => {
+    const full = normalizeCustomerFullName(e.label);
+    const core = stripCustomerEntityPrefix(full);
+    if (core.length >= 4 && /^(PT|CV|UD|FA|PD|KOPERASI|YAYASAN|PERUM)\b/i.test(full)) {
+      lookupMap.set(core.toLowerCase(), { core, full });
+    }
+  });
+  (allMasterWos || []).forEach((w) => {
+    splitCustomerList(w.customer).forEach((c) => {
+      const full = normalizeCustomerFullName(c);
+      const core = stripCustomerEntityPrefix(full);
+      if (core.length >= 4 && /^(PT|CV|UD|FA|PD|KOPERASI|YAYASAN|PERUM)\b/i.test(full)) {
+        const key = core.toLowerCase();
+        if (!lookupMap.has(key)) lookupMap.set(key, { core, full });
+      }
+    });
+  });
+
+  const sortedEntries = Array.from(lookupMap.values()).sort((a, b) => b.core.length - a.core.length);
+  for (const entry of sortedEntries) {
+    text = replaceCoreCustomerWithFull(text, entry.core, entry.full);
+  }
+
+  if (text.includes(' - ')) {
+    const parts = text.split(' - ');
+    const head = parts[0].trim();
+    const normHead = normalizeCustomerFullName(head);
+    if (normHead && normHead !== head && /^(PT|CV|UD|FA|PD)\b/i.test(normHead)) {
+      parts[0] = normHead;
+      text = parts.join(' - ');
+    }
+  }
+  return text;
+}
+
 function splitCustomerList(raw) {
   const s = String(raw || '').trim();
   if (!s) return [];
@@ -7069,13 +7135,16 @@ function collectPengajuanFormValues() {
     keteranganuangmuka: ketUm,
     rincian,
   };
+  const rawKep = (document.getElementById('pengajuan-keperluan')?.value || '').trim();
+  const linkedWoNum = (document.getElementById('pengajuan-wo-number')?.value || '').trim();
+  const linkedWo = linkedWoNum ? (allMasterWos || []).find((w) => w.wo_number === linkedWoNum) || null : null;
   return {
     start_date: start,
     end_date: end,
-    keperluan: (document.getElementById('pengajuan-keperluan')?.value || '').trim(),
+    keperluan: ensureCustomerEntityInText(rawKep, linkedWo),
     customer: cleanCommaJoinedInput(document.getElementById('pengajuan-customer')?.value || '', normalizeCustomerFullName),
     lokasi: cleanCommaJoinedInput(document.getElementById('pengajuan-lokasi')?.value || ''),
-    wo_number: (document.getElementById('pengajuan-wo-number')?.value || '').trim(),
+    wo_number: linkedWoNum,
     advance_money: advAmt,
     notes: '',
     extra_fields,
@@ -7489,6 +7558,23 @@ function initPengajuanModule() {
   });
 
   document.getElementById('pengajuan-keperluan')?.addEventListener('input', savePengajuanFormToLocalDraft);
+  document.getElementById('pengajuan-keperluan')?.addEventListener('change', (e) => {
+    const woNum = (document.getElementById('pengajuan-wo-number')?.value || '').trim();
+    const linkedWo = woNum ? (allMasterWos || []).find((w) => w.wo_number === woNum) || null : null;
+    const norm = ensureCustomerEntityInText(e.target.value, linkedWo);
+    if (norm && norm !== e.target.value) e.target.value = norm;
+    savePengajuanFormToLocalDraft();
+  });
+  ['camera-notes-input', 'manual-notes', 'edit-exp-notes', 'quick-input-text'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('change', (e) => {
+      const norm = ensureCustomerEntityInText(e.target.value);
+      if (norm && norm !== e.target.value) e.target.value = norm;
+    });
+  });
+  document.getElementById('input-wo-customer')?.addEventListener('change', (e) => {
+    const norm = normalizeCustomerFullName(e.target.value);
+    if (norm && norm !== e.target.value) e.target.value = norm;
+  });
   document.getElementById('pengajuan-activity')?.addEventListener('change', () => {
     pengajuanUpdManualOverride = false;
     syncPengajuanBitrixFieldStates();
@@ -8671,8 +8757,9 @@ function shiftLemburMonth(delta) {
 
 function formatWoToLemburKeperluan(wo) {
   if (!wo) return '';
+  const fullCustomer = normalizeCustomerFullName(wo.customer || '');
   const parts = [
-    String(wo.customer || '').trim(),
+    fullCustomer,
     String(wo.job_description || '').trim(),
     String(wo.unit_model || '').trim(),
   ].filter(Boolean);
@@ -8680,7 +8767,7 @@ function formatWoToLemburKeperluan(wo) {
   if (text.split(/\s+/).filter(Boolean).length < 2) {
     text = text ? `Pekerjaan ${text}` : `Pekerjaan WO ${wo.wo_number || ''}`.trim();
   }
-  return text;
+  return ensureCustomerEntityInText(text, wo);
 }
 
 function getLemburRowWoNumber(rowIdx) {
@@ -9119,7 +9206,7 @@ function renderLemburReadyCards() {
         <div class="lembur-keperluan-wrap">
           <label for="lembur-keperluan-${idx}">Uraian Pekerjaan</label>
           <input type="text" id="lembur-keperluan-${idx}" class="form-control lembur-row-keperluan" data-idx="${idx}" value="${escapeHtml(row.keperluan || '')}"
-                 placeholder="Nama Customer - Pekerjaan - Model Unit..." />
+                 placeholder="PT/CV Nama Customer - Pekerjaan - Model Unit..." />
         </div>
       </div>
     `;
@@ -9183,6 +9270,17 @@ function renderLemburReadyCards() {
   container.querySelectorAll('.lembur-row-keperluan').forEach((inp) => {
     inp.addEventListener('input', () => {
       lemburEditorRows[Number(inp.dataset.idx)].keperluan = inp.value;
+    });
+    inp.addEventListener('change', () => {
+      const idx = Number(inp.dataset.idx);
+      const row = lemburEditorRows[idx];
+      if (!row) return;
+      const linkedWo = row.wo_number ? (allMasterWos || []).find((w) => w.wo_number === row.wo_number) || null : null;
+      const normalized = ensureCustomerEntityInText(inp.value, linkedWo);
+      if (normalized && normalized !== inp.value) {
+        inp.value = normalized;
+      }
+      row.keperluan = inp.value;
     });
   });
   container.querySelectorAll('.btn-lembur-pick-wo').forEach((btn) => {
@@ -9397,6 +9495,8 @@ async function saveLemburEditorToServer() {
     throw new Error('Centang minimal 1 tanggal lembur yang belum pernah diajukan.');
   }
   for (const row of selectedRows) {
+    const linkedWo = row.wo_number ? (allMasterWos || []).find((w) => w.wo_number === row.wo_number) || null : null;
+    row.keperluan = ensureCustomerEntityInText(row.keperluan, linkedWo);
     const check = validateLemburRowAttendance(row);
     if (!check.valid) {
       throw new Error(`Tanggal ${formatIsoShortId(row.work_date)}: ${check.reason}`);
