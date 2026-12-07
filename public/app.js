@@ -4241,15 +4241,8 @@ function setupEventListeners() {
     }
   };
 
-  document.getElementById('btn-open-pengajuan-form')?.addEventListener('click', async () => {
+  document.getElementById('btn-open-pengajuan-form')?.addEventListener('click', () => {
     openPengajuanForm(null);
-    try {
-      const res = await fetch('/api/pengajuan-st/check-eligibility');
-      const data = res.ok ? await res.json() : null;
-      if (data && data.allowed === false) {
-        alert(`⚠️ Tidak Bisa Ajukan ST di BP Net!\n\n${data.reason || 'Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP (>= 2 ST).'}`);
-      }
-    } catch {}
   });
   initPengajuanModule();
 
@@ -7157,8 +7150,43 @@ function resetPengajuanFormFields(clearSavedDraft = true) {
   }
 }
 
+let pengajuanEligibilityCheckSeq = 0;
+
+function applyPengajuanEligibilityState(elig) {
+  const banner = document.getElementById('pengajuan-eligibility-banner');
+  const reasonEl = document.getElementById('pengajuan-eligibility-reason');
+  const submitBtn = document.getElementById('btn-submit-pengajuan-bitrix');
+  const blocked = !!(elig && elig.allowed === false);
+
+  if (banner) banner.style.display = blocked ? 'block' : 'none';
+  if (reasonEl && blocked) {
+    reasonEl.textContent = elig.reason || 'Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP.';
+  }
+  if (submitBtn) {
+    submitBtn.disabled = blocked;
+    submitBtn.style.opacity = blocked ? '0.5' : '';
+    submitBtn.style.cursor = blocked ? 'not-allowed' : '';
+    submitBtn.textContent = blocked ? '🚫 Diblokir BP Net (ST Belum Clear)' : '🚀 SUBMIT PENGAJUAN';
+  }
+}
+
+async function checkPengajuanEligibilityUI() {
+  const seq = ++pengajuanEligibilityCheckSeq;
+  applyPengajuanEligibilityState({ allowed: true });
+  try {
+    const res = await fetch('/api/pengajuan-st/check-eligibility');
+    if (seq !== pengajuanEligibilityCheckSeq) return;
+    const data = res.ok ? await res.json() : null;
+    if (data && data.allowed === false) {
+      applyPengajuanEligibilityState(data);
+      alert(`⚠️ Tidak Bisa Ajukan ST di BP Net!\n\n${data.reason || 'Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP (>= 2 ST).'}`);
+    }
+  } catch {}
+}
+
 window.openPengajuanForm = async function(draftItem = null) {
   resetPengajuanFormFields(false);
+  applyPengajuanEligibilityState({ allowed: true });
   const now = new Date();
   pengajuanCalMonth = now.getMonth();
   pengajuanCalYear = now.getFullYear();
@@ -7269,6 +7297,7 @@ window.openPengajuanForm = async function(draftItem = null) {
   renderPengajuanCalendar();
   syncLuxSelectTriggers();
   showInlinePage('pengajuan');
+  checkPengajuanEligibilityUI();
 };
 
 window.editPengajuanDraft = function(id) {

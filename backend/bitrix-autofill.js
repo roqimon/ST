@@ -724,6 +724,11 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
       throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
     }
 
+    const pageBodyText = await page.locator('body').innerText().catch(() => '');
+    if (/Akses Ditolak/i.test(pageBodyText) || /Ada Deklarasi Surat Tugas yang belum anda selesaikan/i.test(pageBodyText)) {
+      throw new Error('BLOCKED_BY_BPNET: Akses Ditolak! Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP.');
+    }
+
     const fillField = async (selector, val) => {
       const strVal = val === undefined || val === null ? '' : String(val);
       const loc = page.locator(selector).first();

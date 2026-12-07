@@ -358,26 +358,31 @@ app.get('/api/pengajuan-st', (req, res) => {
   res.json({ items, profile, form_schema: formSchema });
 });
 
+async function checkUserPengajuanEligibility(userId) {
+  const row = db.prepare('SELECT username, bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
+  if (!row) return { allowed: true, checked: false };
+  let bpPass = '';
+  if (row.bp_password) {
+    try { bpPass = decryptSecret(row.bp_password); } catch {}
+  }
+  const result = await checkPengajuanStEligibility(row.bp_login || row.username || '', bpPass, row.bp_cookies || '');
+  if (result.cookies && result.cookies !== row.bp_cookies) {
+    db.prepare("UPDATE users SET bp_cookies = ?, bp_cookies_updated_at = datetime('now') WHERE id = ?").run(result.cookies, userId);
+  }
+  return {
+    allowed: result.allowed !== false,
+    checked: !!result.checked,
+    reason: result.reason || '',
+    detailUrl: result.detailUrl || '',
+  };
+}
+
 // Cek apakah user diblokir di BP Net (>= 2 ST belum clear by SAP) saat mau Ajukan ST
 app.get('/api/pengajuan-st/check-eligibility', async (req, res) => {
   try {
     const userId = req.authUserId || DEFAULT_USER_ID;
-    const row = db.prepare('SELECT username, bp_password_enc, bp_cookies FROM users WHERE id = ?').get(userId);
-    if (!row) return res.json({ allowed: true, checked: false });
-    let bpPass = '';
-    if (row.bp_password_enc) {
-      try { bpPass = decryptSecret(row.bp_password_enc); } catch {}
-    }
-    const result = await checkPengajuanStEligibility(row.username || '', bpPass, row.bp_cookies || '');
-    if (result.cookies && result.cookies !== row.bp_cookies) {
-      db.prepare('UPDATE users SET bp_cookies = ? WHERE id = ?').run(result.cookies, userId);
-    }
-    res.json({
-      allowed: result.allowed !== false,
-      checked: !!result.checked,
-      reason: result.reason || '',
-      detailUrl: result.detailUrl || '',
-    });
+    const elig = await checkUserPengajuanEligibility(userId);
+    res.json(elig);
   } catch (err) {
     res.json({ allowed: true, checked: false, reason: err?.message || 'Gagal memeriksa status BP Net' });
   }
@@ -491,7 +496,7 @@ app.delete('/api/pengajuan-st/:id', (req, res) => {
   res.json({ success: true });
 });
 
-app.post('/api/pengajuan-st/:id/submit', (req, res) => {
+app.post('/api/pengajuan-st/:id/submit', async (req, res) => {
   const userId = req.authUserId || DEFAULT_USER_ID;
   const id = Number(req.params.id);
   const item = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
@@ -521,6 +526,12 @@ app.post('/api/pengajuan-st/:id/submit', (req, res) => {
 
   const autoSubmit = Boolean(req.body?.autoSubmit);
   try {
+    const elig = await checkUserPengajuanEligibility(userId);
+    if (elig && elig.allowed === false) {
+      return res.status(400).json({
+        error: elig.reason || 'Akses Ditolak! Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP.',
+      });
+    }
     const jobInfo = enqueuePengajuanJob(id, userId, autoSubmit);
     res.json({ success: true, ...jobInfo });
   } catch (err) {
