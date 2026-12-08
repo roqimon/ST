@@ -320,7 +320,7 @@ export function initDatabase() {
     }
   }
 
-  // Auto-migration columns for expenses table (isolasi multi-akun)
+  // Auto-migration columns for expenses table (isolasi multi-akun & penanda Non-ST manual)
   const expColumns = db.prepare('PRAGMA table_info(expenses)').all().map(c => c.name);
   if (!expColumns.includes('user_id')) {
     db.exec('ALTER TABLE expenses ADD COLUMN user_id INTEGER;');
@@ -332,6 +332,9 @@ export function initDatabase() {
       )
       WHERE user_id IS NULL;
     `);
+  }
+  if (!expColumns.includes('is_manual_non_st')) {
+    db.exec('ALTER TABLE expenses ADD COLUMN is_manual_non_st INTEGER DEFAULT 0;');
   }
 
   // Auto-migration columns for deklarasi_jobs table

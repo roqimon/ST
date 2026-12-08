@@ -546,10 +546,10 @@ app.get('/api/pengajuan-jobs/:jobId', (req, res) => {
   res.json(job);
 });
 
-// Fungsi otomatis tautkan transaksi non-ST (st_id IS NULL) ke ST yang sesuai periodenya
+// Fungsi otomatis tautkan transaksi non-ST (st_id IS NULL) ke ST aktif yang sesuai periodenya
 function autoLinkUnassignedExpensesToSt(stId) {
   const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(stId);
-  if (!st) return 0;
+  if (!st || st.status !== 'ACTIVE') return 0;
 
   // Dapatkan seluruh daily plans untuk ST ini
   const plans = db.prepare('SELECT id, date, wo_number FROM daily_plans WHERE st_id = ?').all(stId);
@@ -557,9 +557,10 @@ function autoLinkUnassignedExpensesToSt(stId) {
   plans.forEach(p => planMap.set(p.date, p));
 
   // Ambil transaksi non-ST milik user yang sama yang tanggalnya masuk dalam rentang ST ini
+  // Abaikan transaksi yang ditandai manual Non-ST agar tidak memotong ST aktif
   const unassigned = db.prepare(`
     SELECT * FROM expenses 
-    WHERE user_id = ? AND st_id IS NULL AND date >= ? AND date <= ?
+    WHERE user_id = ? AND st_id IS NULL AND COALESCE(is_manual_non_st, 0) = 0 AND date >= ? AND date <= ?
   `).all(st.user_id, st.start_date, st.end_date);
 
   const insertPlan = db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 0)');
@@ -2337,30 +2338,56 @@ app.post('/api/receipts/scan', async (req, res) => {
 
 // Single Expense Add (Bisa tanpa st_id / unassigned staging)
 app.post('/api/expenses', upload.single('receipt'), (req, res) => {
-  const { st_id, daily_plan_id, date, category, amount, keterangan, wo_number } = req.body;
+  const { st_id, daily_plan_id, date, category, amount, keterangan, wo_number, is_non_st } = req.body;
   const receipt_path = renameReceiptFile(req.file, { date, category, amount });
+  const userId = req.authUserId || DEFAULT_USER_ID;
+
+  const rawStId = st_id !== undefined && st_id !== null ? String(st_id).trim() : '';
+  const explicitNonSt = is_non_st === true || is_non_st === 'true' || is_non_st === '1' || is_non_st === 1
+    || !rawStId || rawStId === 'null' || rawStId === 'undefined';
 
   let parsedStId = null;
-  const userId = req.authUserId || DEFAULT_USER_ID;
   let parsedDailyPlanId = null;
-  if (date) {
-    const matchedSt = db.prepare(`
-      SELECT id FROM surat_tugas
-      WHERE user_id = ? AND start_date <= ? AND end_date >= ?
-      ORDER BY id DESC LIMIT 1
-    `).get(userId, date, date);
-    if (matchedSt) {
-      parsedStId = matchedSt.id;
+  let isManualNonSt = 0;
+
+  if (!explicitNonSt) {
+    const requestedStId = parseInt(rawStId, 10);
+    if (!Number.isInteger(requestedStId) || requestedStId <= 0) {
+      return res.status(400).json({ error: 'ID Surat Tugas tidak valid.' });
+    }
+    const ownedSt = db.prepare('SELECT id FROM surat_tugas WHERE id = ? AND user_id = ?').get(requestedStId, userId);
+    if (!ownedSt) {
+      return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+    }
+    parsedStId = ownedSt.id;
+
+    const requestedPlanId = daily_plan_id && daily_plan_id !== 'null' && daily_plan_id !== 'undefined'
+      ? parseInt(daily_plan_id, 10)
+      : null;
+    if (Number.isInteger(requestedPlanId) && requestedPlanId > 0) {
+      const ownedPlan = db.prepare('SELECT id FROM daily_plans WHERE id = ? AND st_id = ?').get(requestedPlanId, parsedStId);
+      parsedDailyPlanId = ownedPlan ? ownedPlan.id : null;
+    }
+    if (!parsedDailyPlanId && date) {
       db.prepare('INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount) VALUES (?, ?, 0)').run(parsedStId, date);
       const plan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(parsedStId, date);
       parsedDailyPlanId = plan ? plan.id : null;
     }
+  } else if (date) {
+    const overlappingActiveSt = db.prepare(`
+      SELECT id FROM surat_tugas
+      WHERE user_id = ? AND status = 'ACTIVE' AND start_date <= ? AND end_date >= ?
+      LIMIT 1
+    `).get(userId, date, date);
+    if (overlappingActiveSt) {
+      isManualNonSt = 1;
+    }
   }
 
   db.prepare(`
-    INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, parsedStId, parsedDailyPlanId, date, category, parseInt(amount) || 0, keterangan || '', wo_number || '', receipt_path);
+    INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_manual_non_st)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(userId, parsedStId, parsedDailyPlanId, date, category, parseInt(amount) || 0, keterangan || '', wo_number || '', receipt_path, isManualNonSt);
 
   res.json({ success: true });
 });
@@ -2386,12 +2413,18 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
     }
 
     const stmt = db.prepare(`
-      INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_shared_split)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_shared_split, is_manual_non_st)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `);
+    const checkOverlapActiveSt = db.prepare(`
+      SELECT id FROM surat_tugas
+      WHERE user_id = ? AND status = 'ACTIVE' AND start_date <= ? AND end_date >= ?
+      LIMIT 1
     `);
 
     for (const item of splits) {
       const itemStId = (item.st_id === null || item.is_non_st) ? null : parsedStId;
+      const itemManualNonSt = (!itemStId && item.date && checkOverlapActiveSt.get(userId, item.date, item.date)) ? 1 : 0;
       stmt.run(
         userId,
         itemStId,
@@ -2401,7 +2434,8 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
         parseInt(item.amount) || 0,
         item.keterangan || keterangan || '',
         item.wo_number || '',
-        receipt_path
+        receipt_path,
+        itemManualNonSt
       );
     }
 
@@ -2435,7 +2469,7 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
 
     const updateExp = db.prepare(`
       UPDATE expenses 
-      SET st_id = ?, daily_plan_id = ?
+      SET st_id = ?, daily_plan_id = ?, is_manual_non_st = 0
       WHERE id = ? AND user_id = ?
     `);
 
@@ -2551,9 +2585,13 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     targetDailyPlanId = matchedPlan ? matchedPlan.id : null;
   }
 
+  const targetManualNonSt = targetStId === null
+    ? (st_id !== undefined ? 1 : (existing.is_manual_non_st ? 1 : 0))
+    : 0;
+
   db.prepare(`
     UPDATE expenses 
-    SET st_id = ?, category = ?, amount = ?, keterangan = ?, wo_number = ?, date = ?, daily_plan_id = ?, receipt_path = ?
+    SET st_id = ?, category = ?, amount = ?, keterangan = ?, wo_number = ?, date = ?, daily_plan_id = ?, receipt_path = ?, is_manual_non_st = ?
     WHERE id = ?
   `).run(
     targetStId,
@@ -2564,6 +2602,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     newDate,
     targetDailyPlanId,
     receipt_path,
+    targetManualNonSt,
     expenseId
   );
 

@@ -1131,9 +1131,9 @@ function renderInteractiveDatePicker() {
       summaryTotal.textContent = fmtRp(totalExpense);
     } else {
       // Tanggal di luar ST (Non-ST / Staging)
-      const dayExps = allExpenses.filter(e => e.date === activeDate);
+      const dayExps = (unassignedExpensesList || []).filter(e => e.date === activeDate);
       let totalExpense = 0;
-      dayExps.forEach(e => totalExpense += e.amount);
+      dayExps.forEach(e => totalExpense += (e.amount || 0));
 
       summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> <span style="font-size:10px; background:var(--bp-orange-soft); color:var(--bp-orange-dark); padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">Non-ST (Staging)</span>`;
       summaryTotal.textContent = fmtRp(totalExpense);
@@ -3293,6 +3293,7 @@ function setupEventListeners() {
       } else {
         // Tanggal belum ada di ST aktif -> simpan murni sebagai expense non-ST kategori UPD di Staging
         const formData = new FormData();
+        formData.append('is_non_st', '1');
         formData.append('date', dateVal);
         formData.append('category', 'Upah Perjalanan Dinas');
         formData.append('amount', amount);
@@ -3356,6 +3357,7 @@ function setupEventListeners() {
         } else {
           // Tanggal di luar ST aktif -> simpan murni sebagai expense non-ST (kategori UPD) di Staging
           const formData = new FormData();
+          formData.append('is_non_st', '1');
           formData.append('date', dateVal);
           formData.append('category', 'Upah Perjalanan Dinas');
           formData.append('amount', parsed.updAmount);
@@ -3397,6 +3399,8 @@ function setupEventListeners() {
     if (!isUnassigned) {
       formData.append('st_id', currentSt.id);
       formData.append('daily_plan_id', day.id);
+    } else {
+      formData.append('is_non_st', '1');
     }
     formData.append('date', dateVal);
     formData.append('category', selectedQuickCategory);
@@ -3441,6 +3445,8 @@ function setupEventListeners() {
     if (currentSt && day) {
       bodyData.st_id = currentSt.id;
       bodyData.daily_plan_id = day.id;
+    } else {
+      bodyData.is_non_st = true;
     }
     await fetch('/api/expenses', {
       method: 'POST',
@@ -3752,6 +3758,8 @@ function setupEventListeners() {
     if (day && currentSt) {
       formData.append('st_id', currentSt.id);
       formData.append('daily_plan_id', day.id);
+    } else {
+      formData.append('is_non_st', '1');
     }
     formData.append('date', dateVal);
     formData.append('category', categoryVal);
@@ -3894,6 +3902,8 @@ function setupEventListeners() {
     if (day && currentSt) {
       formData.append('st_id', currentSt.id);
       formData.append('daily_plan_id', day.id);
+    } else {
+      formData.append('is_non_st', '1');
     }
     formData.append('date', dateVal);
     formData.append('category', selectedManualCategory);
@@ -4515,7 +4525,7 @@ function setupEventListeners() {
     });
 
     const formData = new FormData();
-    formData.append('st_id', currentSt.id);
+    formData.append('st_id', currentSt?.id || '');
     formData.append('category', cat);
     formData.append('splits_json', JSON.stringify(splits));
     formData.append('keterangan', mode === 'bulk'
@@ -4534,9 +4544,9 @@ function setupEventListeners() {
     await checkUnassignedExpenses();
   };
 
-  // Menu Review (Kartu Kompak Per Tanggal / Per Kategori + Indikator Per Item)
+  // Menu Review (Tab ST vs Non-ST, dikelompokkan per kategori + Indikator Per Item)
   let reviewFilterIncomplete = false;
-  let reviewGroupBy = 'category'; // 'category' | 'date'
+  let reviewTab = 'st'; // 'st' | 'nonst'
 
   const getExpenseCompleteness = (exp, plan, stNeedsWo = true) => {
     const catLower = (exp.category || '').trim().toLowerCase();
@@ -4614,22 +4624,27 @@ function setupEventListeners() {
     const plans = stData.days || [];
     const stExpenses = expRes.ok ? await expRes.json() : [];
     const unassignedExpenses = unassignedRes.ok ? await unassignedRes.json() : [];
-    currentExpenses = stExpenses;
     const expenses = [
       ...stExpenses,
       ...unassignedExpenses.map(e => ({ ...e, _isNonSt: true }))
     ];
+    currentExpenses = expenses;
     container.innerHTML = '';
 
     const stNeedsWo = stData?.wo_required !== 0 && stData?.wo_required !== false && currentSt?.wo_required !== 0 && currentSt?.wo_required !== false;
     const planByDate = new Map(plans.map(p => [p.date, p]));
-    const updExpenseDates = new Set(expenses.filter(e => e.category === 'Upah Perjalanan Dinas').map(e => e.date));
+    const updExpenseDates = new Set(stExpenses.filter(e => e.category === 'Upah Perjalanan Dinas').map(e => e.date));
     let totalItems = expenses.length;
     let completeItems = 0;
     let totalAllExp = 0;
+    let totalNonStExp = 0;
 
     expenses.forEach(e => {
-      totalAllExp += Number(e.amount) || 0;
+      if (e._isNonSt) {
+        totalNonStExp += Number(e.amount) || 0;
+      } else {
+        totalAllExp += Number(e.amount) || 0;
+      }
       if (getExpenseCompleteness(e, planByDate.get(e.date), stNeedsWo).complete) {
         completeItems++;
       }
@@ -4646,90 +4661,36 @@ function setupEventListeners() {
     const pct = totalItems ? Math.round((completeItems / totalItems) * 100) : 0;
     if (summaryBadge) summaryBadge.textContent = `${completeItems} / ${totalItems} Item Lengkap`;
     if (progressBar) progressBar.style.width = `${pct}%`;
-    if (summarySub) summarySub.textContent = `Total pengeluaran tercatat: Rp ${totalAllExp.toLocaleString('id-ID')}`;
+    if (summarySub) {
+      summarySub.textContent = totalNonStExp > 0
+        ? `Total ST: Rp ${totalAllExp.toLocaleString('id-ID')} • Non-ST: Rp ${totalNonStExp.toLocaleString('id-ID')}`
+        : `Total pengeluaran tercatat: Rp ${totalAllExp.toLocaleString('id-ID')}`;
+    }
 
     let renderedGroups = 0;
+    const isNonStTab = reviewTab === 'nonst';
+    const tabExpenses = isNonStTab
+      ? unassignedExpenses.map(e => ({ ...e, _isNonSt: true }))
+      : stExpenses;
 
-    if (reviewGroupBy === 'date') {
-      const expByDate = new Map();
-      expenses.forEach(e => {
-        if (!expByDate.has(e.date)) expByDate.set(e.date, []);
-        expByDate.get(e.date).push(e);
-      });
-      const allDates = Array.from(new Set([...plans.map(p => p.date), ...expByDate.keys()])).sort();
-      if (allDates.length === 0) {
-        container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Belum ada tanggal dinas tercatat.</div>';
-        return;
-      }
-
-      allDates.forEach(date => {
-        const plan = planByDate.get(date);
-        const dayExps = expByDate.get(date) || [];
-        const filteredExps = reviewFilterIncomplete
-          ? dayExps.filter(e => !getExpenseCompleteness(e, plan, stNeedsWo).complete)
-          : dayExps;
-
-        const updAmount = updExpenseDates.has(date) ? 0 : (Number(plan?.upd_amount) || 0);
-        if (updAmount <= 0 && filteredExps.length === 0) return;
-        renderedGroups++;
-
-        const total = dayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0) + updAmount;
-        const woText = plan?.wo_number || dayExps.find(e => e.wo_number)?.wo_number || 'Tanpa WO';
-        const woBg = woText === 'Tanpa WO' ? '#f1f5f9' : '#eff6ff';
-        const woColor = woText === 'Tanpa WO' ? '#64748b' : '#1d4ed8';
-
-        const updKey = plan ? `upd-${plan.id}` : '';
-        const updChecked = updKey && reviewSelectedIds.has(updKey);
-        const updHtml = updAmount > 0 ? `
-          <div class="review-upd-row" data-upd-key="${updKey}" style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:var(--bp-orange-light); border:1px solid var(--bp-orange-border); cursor:pointer;">
-            <div style="display:flex; align-items:center; gap:8px;">
-              ${reviewBulkMode && updKey ? `<input type="checkbox" class="review-bulk-cb" ${updChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#ef4444; flex-shrink:0; cursor:pointer;" />` : ''}
-              <span style="font-size:16px;">💼</span>
-              <div>
-                <div style="font-size:12px; font-weight:750; color:var(--bp-orange-dark);">UPD (Uang Perjalanan Dinas)</div>
-                <div style="font-size:11px; color:var(--bp-orange);">${escapeHtml(plan?.job_description || (updAmount === 132500 ? 'Menginap' : 'Lokal'))}</div>
-              </div>
-            </div>
-            <div style="font-size:12px; font-weight:800; color:var(--bp-orange-dark); font-variant-numeric:tabular-nums;">Rp ${updAmount.toLocaleString('id-ID')}</div>
-          </div>
-        ` : '';
-
-        const expItemsHtml = filteredExps.map(e => renderReviewItemRow(e, plan, false, stNeedsWo)).join('');
-        const itemsHtml = (updHtml || expItemsHtml)
-          ? `${updHtml}${expItemsHtml}`
-          : '<div style="font-size:12px; color:#94a3b8; font-style:italic; padding:4px 0;">Belum ada pengeluaran tercatat.</div>';
-
-        const card = document.createElement('div');
-        card.style.cssText = 'border:1px solid #e2e8f0; border-radius:14px; padding:12px 14px; background:#ffffff; box-shadow:0 2px 6px rgba(15,23,42,0.04);';
-        card.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
-            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <strong style="font-size:13.5px; color:#0f172a;">${date}</strong>
-              ${stNeedsWo ? `<span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px; background:${woBg}; color:${woColor};">${woText}</span>` : ''}
-              <button type="button" class="review-add-exp" title="Tambah Pengeluaran" data-date="${date}" style="width:22px; height:22px; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:14px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0;">+</button>
-            </div>
-            <span style="font-size:12.5px; font-weight:800; color:#0f172a;">Rp ${total.toLocaleString('id-ID')}</span>
-          </div>
-          <div style="display:flex; flex-direction:column; gap:6px;">
-            ${itemsHtml}
-          </div>
-        `;
-        container.appendChild(card);
-      });
-    } else {
+    {
       // Group by Category
       const expByCat = new Map();
-      expenses.forEach(e => {
+      tabExpenses.forEach(e => {
         const cat = e.category || 'Lainnya';
         if (!expByCat.has(cat)) expByCat.set(cat, []);
         expByCat.get(cat).push(e);
       });
-      const updPlans = expByCat.has('Upah Perjalanan Dinas')
+      const hasStUpdExpense = !isNonStTab && stExpenses.some(e => e.category === 'Upah Perjalanan Dinas');
+      const updPlans = (isNonStTab || hasStUpdExpense)
         ? []
         : plans.filter(p => (Number(p.upd_amount) || 0) > 0);
       const allCats = Array.from(expByCat.keys()).sort();
       if (allCats.length === 0 && updPlans.length === 0) {
-        container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Belum ada pengeluaran tercatat.</div>';
+        const emptyMsg = isNonStTab
+          ? 'Belum ada pengeluaran Non-ST tercatat.'
+          : 'Belum ada pengeluaran ST tercatat.';
+        container.innerHTML = `<div style="padding:16px; color:var(--muted); text-align:center;">${emptyMsg}</div>`;
         return;
       }
 
@@ -4774,7 +4735,13 @@ function setupEventListeners() {
         if (filteredExps.length === 0) return;
         renderedGroups++;
 
-        const total = catExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const stCatTotal = catExps.filter(e => !e._isNonSt).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const nonStCatTotal = catExps.filter(e => e._isNonSt).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+        const catTotalHtml = nonStCatTotal > 0 && stCatTotal === 0
+          ? `<span style="font-size:12px; font-weight:800; color:#c2410c; font-variant-numeric:tabular-nums;">Non-ST Rp ${nonStCatTotal.toLocaleString('id-ID')}</span>`
+          : (nonStCatTotal > 0
+            ? `<div style="text-align:right;"><span style="font-size:12.5px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums;">Rp ${stCatTotal.toLocaleString('id-ID')}</span><div style="font-size:10px; font-weight:750; color:#c2410c;">+ Non-ST Rp ${nonStCatTotal.toLocaleString('id-ID')}</div></div>`
+            : `<span style="font-size:12.5px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums;">Rp ${stCatTotal.toLocaleString('id-ID')}</span>`);
         const itemsHtml = filteredExps
           .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
           .map(e => renderReviewItemRow(e, planByDate.get(e.date), true, stNeedsWo))
@@ -4789,7 +4756,7 @@ function setupEventListeners() {
               <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span>
             </strong>
             <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:12.5px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums;">Rp ${total.toLocaleString('id-ID')}</span>
+              ${catTotalHtml}
               <button type="button" class="review-cat-add-btn" data-cat="${escapeHtml(cat)}" title="Tambah ${escapeHtml(cat)}" style="width:26px; height:26px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:16px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer;">+</button>
             </div>
           </div>
@@ -4974,6 +4941,7 @@ function setupEventListeners() {
           updateReviewBulkUI();
           await renderReviewModal();
           if (currentSt) await loadStDetail(currentSt.id);
+          await checkUnassignedExpenses();
         } catch (err) {
           alert('Gagal menghapus beberapa item.');
         } finally {
@@ -5093,15 +5061,15 @@ function setupEventListeners() {
     }
   };
   const updateReviewViewUI = () => {
-    const dateBtn = document.getElementById('review-view-date');
-    const catBtn = document.getElementById('review-view-category');
-    if (dateBtn && catBtn) {
-      dateBtn.style.background = reviewGroupBy === 'date' ? '#ffffff' : 'transparent';
-      dateBtn.style.color = reviewGroupBy === 'date' ? '#0f172a' : '#475569';
-      dateBtn.style.boxShadow = reviewGroupBy === 'date' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
-      catBtn.style.background = reviewGroupBy === 'category' ? '#ffffff' : 'transparent';
-      catBtn.style.color = reviewGroupBy === 'category' ? '#0f172a' : '#475569';
-      catBtn.style.boxShadow = reviewGroupBy === 'category' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+    const stBtn = document.getElementById('review-view-st');
+    const nonStBtn = document.getElementById('review-view-nonst');
+    if (stBtn && nonStBtn) {
+      stBtn.style.background = reviewTab === 'st' ? '#ffffff' : 'transparent';
+      stBtn.style.color = reviewTab === 'st' ? '#0f172a' : '#475569';
+      stBtn.style.boxShadow = reviewTab === 'st' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+      nonStBtn.style.background = reviewTab === 'nonst' ? '#ffffff' : 'transparent';
+      nonStBtn.style.color = reviewTab === 'nonst' ? '#0f172a' : '#475569';
+      nonStBtn.style.boxShadow = reviewTab === 'nonst' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
     }
   };
   if (navReviewBtn) navReviewBtn.onclick = () => {
@@ -5114,10 +5082,10 @@ function setupEventListeners() {
   if (closeReviewBtn) closeReviewBtn.onclick = () => {
     document.getElementById('nav-tab-home')?.click();
   };
-  const viewDateBtn = document.getElementById('review-view-date');
-  if (viewDateBtn) viewDateBtn.onclick = () => { reviewGroupBy = 'date'; updateReviewViewUI(); renderReviewModal(); };
-  const viewCatBtn = document.getElementById('review-view-category');
-  if (viewCatBtn) viewCatBtn.onclick = () => { reviewGroupBy = 'category'; updateReviewViewUI(); renderReviewModal(); };
+  const viewStBtn = document.getElementById('review-view-st');
+  if (viewStBtn) viewStBtn.onclick = () => { reviewTab = 'st'; updateReviewViewUI(); renderReviewModal(); };
+  const viewNonStBtn = document.getElementById('review-view-nonst');
+  if (viewNonStBtn) viewNonStBtn.onclick = () => { reviewTab = 'nonst'; updateReviewViewUI(); renderReviewModal(); };
   const filterAllBtn = document.getElementById('review-filter-all');
   if (filterAllBtn) filterAllBtn.onclick = () => { reviewFilterIncomplete = false; updateReviewFilterUI(); renderReviewModal(); };
   const filterIncBtn = document.getElementById('review-filter-incomplete');
@@ -5290,6 +5258,9 @@ function setupEventListeners() {
         await loadStDetail(currentSt.id);
       }
       await checkUnassignedExpenses();
+      if (document.getElementById('review-inline-section')?.style.display !== 'none') {
+        await renderReviewModal();
+      }
     } catch (err) {
       console.error('Error save edit expense:', err);
       alert('Terjadi kesalahan koneksi saat menyimpan pengeluaran.');
@@ -5310,7 +5281,13 @@ function setupEventListeners() {
     });
 
     closeModal('modal-edit-expense');
-    await loadStDetail(currentSt.id);
+    if (currentSt) {
+      await loadStDetail(currentSt.id);
+    }
+    await checkUnassignedExpenses();
+    if (document.getElementById('review-inline-section')?.style.display !== 'none') {
+      await renderReviewModal();
+    }
   };
 
   function formatDateDmy(iso) {
