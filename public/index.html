@@ -994,22 +994,62 @@
   </div>
 </div>
 
-<!-- ==================== MODAL 1: VOICE LISTENING ==================== -->
-<div class="modal-overlay" id="modal-voice">
-  <div class="modal-sheet">
-    <div class="modal-handle"></div>
-    <div class="voice-active-box">
-      <div class="mic-wave-pulse" id="mic-pulse-anim">🎙️</div>
-      <h3 style="font-size: 16px; margin-bottom: 6px;">Mendengarkan...</h3>
-      <p style="font-size: 13px; color: var(--muted); margin-bottom: 14px;" id="voice-transcript">
-        Sebutkan pengeluaran dan nominalnya.
-      </p>
-      <div id="voice-parse-result" style="display:none; background: var(--soft); border-radius: 14px; padding: 12px; margin-bottom: 14px; text-align: left;">
+<!-- ==================== MODAL 1: VOICE LISTENING (FLOATING THUMB-ZONE) ==================== -->
+<div class="modal-overlay voice-floating-overlay" id="modal-voice">
+  <div class="modal-sheet voice-floating-sheet">
+    <div class="voice-floating-header">
+      <div class="voice-status-left">
+        <div class="mic-wave-pulse" id="mic-pulse-anim">🎙️</div>
+        <div>
+          <h3 id="voice-status-title" style="font-size: 14.5px; font-weight: 800; margin: 0; color: var(--ink);">Mendengarkan...</h3>
+        </div>
       </div>
-      <div class="btn-row">
-        <button class="btn-secondary" id="btn-cancel-voice">Tutup</button>
-        <button class="btn-primary" id="btn-confirm-voice" style="display:none;">Simpan</button>
+      <span class="voice-source-badge" id="voice-source-badge" style="display:none;">Lokal</span>
+    </div>
+
+    <div class="voice-transcript-box" id="voice-transcript">
+      Sebutkan pengeluaran, nominal, dan No WO...
+    </div>
+
+    <div id="voice-parse-result" class="voice-parse-card" style="display:none;">
+      <div class="voice-parse-grid">
+        <label class="voice-field">
+          <span>Kategori</span>
+          <select id="voice-edit-category">
+            <option value="Fuel">Fuel</option>
+            <option value="Hotel">Hotel</option>
+            <option value="Taxi">Taxi</option>
+            <option value="Ticket">Ticket</option>
+            <option value="Airport Tax">Airport Tax</option>
+            <option value="Upah Perjalanan Dinas">Upah Perjalanan Dinas</option>
+          </select>
+        </label>
+        <label class="voice-field">
+          <span>Nominal (Rp)</span>
+          <input type="number" id="voice-edit-amount" inputmode="numeric" placeholder="0">
+        </label>
       </div>
+      <label class="voice-field" style="margin-top: 8px;">
+        <span>Keterangan</span>
+        <input type="text" id="voice-edit-notes" placeholder="Catatan pengeluaran">
+      </label>
+      <div class="voice-parse-grid" style="margin-top: 8px; opacity: 0.85;">
+        <label class="voice-field">
+          <span>Tanggal (Otomatis)</span>
+          <input type="date" id="voice-edit-date">
+        </label>
+        <label class="voice-field">
+          <span>No. WO (Opsional)</span>
+          <input type="text" id="voice-edit-wo" inputmode="numeric" placeholder="(Sesuai ST)">
+        </label>
+      </div>
+      <div id="voice-ai-note" class="voice-ai-note" style="display:none;"></div>
+    </div>
+
+    <div class="voice-thumb-actions">
+      <button type="button" class="btn-secondary voice-btn-sm" id="btn-cancel-voice">Tutup</button>
+      <button type="button" class="btn-secondary voice-btn-sm" id="btn-retry-voice" style="display:none;">Ulangi</button>
+      <button type="button" class="btn-primary voice-btn-confirm" id="btn-confirm-voice" style="display:none;">Simpan</button>
     </div>
   </div>
 </div>

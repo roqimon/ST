@@ -91,7 +91,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
   next();
 });
 const PORT = Number(process.env.PORT || 3005);
@@ -2198,6 +2198,7 @@ function renameReceiptFile(file, { date, category, amount }) {
 const DEEPSEEK_KEY_PATH = path.join(ROOT_DIR, '.deepseek-key');
 const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
 const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek-flash';
+const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat';
 const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
 const RECEIPT_CATEGORY_RULES = [
   { category: 'Fuel', keywords: ['fuel', 'bbm', 'bensin', 'solar', 'spbu', 'pertamina', 'pertamax', 'pertalite', 'dexlite', 'dex', 'shell', 'vivo'] },
@@ -2333,6 +2334,102 @@ app.post('/api/receipts/scan', async (req, res) => {
   } catch (err) {
     console.warn('[ReceiptScan] Gagal memproses nota:', err.message);
     return res.status(500).json({ error: 'Gagal membaca nota otomatis. Silakan isi manual.' });
+  }
+});
+
+// Parse & Kroscek Transkrip Suara Pengeluaran menggunakan DeepSeek
+app.post('/api/voice/parse', async (req, res) => {
+  try {
+    const apiKey = resolveDeepseekApiKey();
+    if (!apiKey) {
+      return res.status(503).json({ error: 'API key AI belum dikonfigurasi di server.' });
+    }
+
+    const rawInput = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!rawInput || rawInput.length > 1000) {
+      return res.status(400).json({ error: 'Teks suara tidak valid atau terlalu panjang.' });
+    }
+
+    const defaultDate = isValidIsoDate(req.body?.defaultDate) ? req.body.defaultDate : new Date().toISOString().slice(0, 10);
+    const availableDays = Array.isArray(req.body?.availableDays) ? req.body.availableDays.slice(0, 14) : [];
+    const daysHint = availableDays.length > 0
+      ? `Daftar tanggal & WO ST aktif: ${availableDays.map(d => `${d.date} (WO: ${d.wo_number || '-'})`).join(', ')}.`
+      : '';
+
+    const prompt = [
+      'Anda adalah asisten pencatat pengeluaran perjalanan dinas Indonesia (PT Bina Pertiwi).',
+      'Kroscek dan ekstrak data terstruktur dari transkrip suara berikut. Perbaiki salah dengar/typo umum speech-to-text Indonesia (misal "ups" -> "UPD", "tiga lima puluh ribu" -> 350000, angka terpisah).',
+      `Kategori valid (pilih persis satu): ${VALID_RECEIPT_CATEGORIES.join(', ')}.`,
+      'Panduan pemetaan kategori:',
+      '- Fuel: BBM, bensin, solar, SPBU, pertalite, pertamax, dexlite, shell.',
+      '- Hotel: hotel, penginapan, homestay, wisma, losmen, laundry.',
+      '- Taxi: tol, e-toll, parkir, taxi, taksi, grab, gojek, maxim, sewa mobil, cuci mobil.',
+      '- Ticket: tiket pesawat, kapal, ferry, kereta, boarding pass.',
+      '- Airport Tax: airport tax, wrapping koper/bagasi.',
+      '- Upah Perjalanan Dinas: UPD (79500 standar, 132500 full/menginap), makan, sarapan, makan siang/malam, warung, resto.',
+      `Tanggal default hari ini: ${defaultDate}. ${daysHint}`,
+      'Aturan:',
+      '- amount: angka bulat rupiah (tanpa titik/koma). Jika tidak ada nominal jelas, isi 0.',
+      '- wo_number: ekstrak nomor WO (8-12 digit) HANYA jika disebutkan di transkrip, jika tidak disebutkan isi "" (tidak wajib).',
+      '- date: format YYYY-MM-DD. Tanpa tanggal = tanggal default hari ini; jika hanya tanggal & bulan (misal "10 nov") = tahun ini; jika lengkap (misal "10 nov 2026") = sesuai tahun yang disebut.',
+      '- keterangan: ringkasan singkat & rapi dari transkrip TANPA mengulang nominal/harga/tanggal (misal "BBM 300k 10 nov" -> keterangan "BBM", maks 100 karakter).',
+      '- note: catatan singkat hasil kroscek jika ada yang direvisi (maks 80 karakter), atau "".',
+      `Transkrip suara: "${rawInput}"`,
+      'Balas JSON murni tanpa markdown: {"category":"Fuel","amount":0,"keterangan":"","wo_number":"","date":"YYYY-MM-DD","note":""}'
+    ].join('\n');
+
+    const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: DEEPSEEK_CHAT_MODEL,
+        temperature: 0.1,
+        max_tokens: 400,
+        messages: [{ role: 'user', content: prompt }]
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!aiRes.ok) {
+      const errBody = await aiRes.text().catch(() => '');
+      console.warn(`[VoiceParse] Upstream HTTP ${aiRes.status}:`, errBody.slice(0, 200));
+      return res.status(502).json({ error: 'Gagal memproses suara dengan AI.' });
+    }
+
+    const data = await aiRes.json();
+    const rawText = data?.choices?.[0]?.message?.content || '';
+    const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const jsonMatch = stripped.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return res.status(422).json({ error: 'AI tidak mengembalikan format JSON yang valid.' });
+    }
+
+    const parsed = JSON.parse(jsonMatch[0]);
+    const rawAmount = Number(String(parsed?.amount ?? '').replace(/[^\d.-]/g, ''));
+    const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? Math.round(rawAmount) : 0;
+    const keterangan = typeof parsed?.keterangan === 'string' && parsed.keterangan.trim()
+      ? parsed.keterangan.trim().slice(0, 120)
+      : rawInput.slice(0, 120);
+    const category = normalizeReceiptCategory(parsed?.category, keterangan) || 'Fuel';
+    const wo_number = typeof parsed?.wo_number === 'string' ? parsed.wo_number.replace(/[^\d]/g, '').slice(0, 16) : '';
+    const date = isValidIsoDate(parsed?.date) ? parsed.date : defaultDate;
+    const note = typeof parsed?.note === 'string' ? parsed.note.trim().slice(0, 100) : '';
+
+    return res.json({
+      success: true,
+      category,
+      amount,
+      keterangan,
+      wo_number,
+      date,
+      note
+    });
+  } catch (err) {
+    console.warn('[VoiceParse] Gagal memproses suara:', err.message);
+    return res.status(500).json({ error: 'Gagal memproses suara dengan AI.' });
   }
 });
 

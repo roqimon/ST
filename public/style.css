@@ -1468,6 +1468,189 @@ body {
   justify-content: center;
   line-height: 1;
   box-shadow: 0 4px 12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  transition: transform 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.nav-fab-btn {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+.nav-fab-btn.is-holding .nav-fab-circle {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 6px rgba(234, 88, 12, 0.24), 0 6px 16px var(--accent-glow);
+}
+
+.nav-fab-btn.is-voice-active .nav-fab-circle {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.24), 0 6px 16px rgba(220, 38, 38, 0.35);
+  animation: pulseMic 1.4s infinite;
+}
+
+@keyframes pulseMic {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.42); }
+  70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+/* Floating Voice Pop-up (Thumb-Zone above Bottom Nav) */
+.voice-floating-overlay {
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  z-index: 95;
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(2px);
+  padding: 12px;
+  align-items: flex-end;
+}
+
+.voice-floating-sheet {
+  border-radius: 22px;
+  padding: 14px 14px 12px;
+  margin-bottom: 2px;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.18);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+
+.voice-floating-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.voice-status-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mic-wave-pulse {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.voice-source-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.voice-source-badge.is-ai {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.voice-source-badge.is-local {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.voice-transcript-box {
+  background: var(--soft, #f8fafc);
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink, #0f172a);
+  line-height: 1.4;
+  margin-bottom: 10px;
+}
+
+.voice-parse-card {
+  background: #ffffff;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 14px;
+  padding: 10px;
+  margin-bottom: 12px;
+}
+
+.voice-parse-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted, #64748b);
+}
+
+.voice-field input,
+.voice-field select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink, #0f172a);
+  box-sizing: border-box;
+}
+
+.voice-ai-note {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.voice-thumb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.voice-thumb-actions .voice-btn-sm {
+  flex: 1;
+  min-height: 46px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.voice-thumb-actions .voice-btn-confirm {
+  flex: 1.6;
+  min-height: 48px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
 }
 
 /* Quick Capture Modal (Catat Cepat) */

@@ -2762,29 +2762,163 @@ function applySelectedWoToDay(woNum, customer, jobDesc) {
 }
 
 // ==================== 1. VOICE RECOGNITION ====================
+let voiceSilenceTimer = null;
+let voiceLastTranscript = '';
+let voiceHasFinalResult = false;
+let voiceStoppingIntentionally = false;
+const VOICE_HOLD_MS = 600;
+const VOICE_SILENCE_TIMEOUT_MS = 5000;
+
+function clearVoiceSilenceTimer() {
+  if (voiceSilenceTimer) {
+    clearTimeout(voiceSilenceTimer);
+    voiceSilenceTimer = null;
+  }
+}
+
+function setVoiceUiActive(active) {
+  const fabBtn = document.getElementById('nav-tab-quick-capture');
+  if (fabBtn) fabBtn.classList.toggle('is-voice-active', Boolean(active));
+  const micAnim = document.getElementById('mic-pulse-anim');
+  if (micAnim) micAnim.style.animation = active ? 'pulseMic 1.5s infinite' : 'none';
+  const titleEl = document.getElementById('voice-status-title');
+  if (titleEl && active) titleEl.textContent = 'Mendengarkan...';
+}
+
+function resetVoiceSilenceTimer() {
+  clearVoiceSilenceTimer();
+  voiceSilenceTimer = setTimeout(() => {
+    if (isListeningVoice) {
+      stopVoiceListening('silence');
+    }
+  }, VOICE_SILENCE_TIMEOUT_MS);
+}
+
+function stopVoiceListening(reason = 'manual') {
+  clearVoiceSilenceTimer();
+  const wasListening = isListeningVoice;
+  isListeningVoice = false;
+  setVoiceUiActive(false);
+
+  if (speechRecognizer && wasListening) {
+    voiceStoppingIntentionally = true;
+    try {
+      speechRecognizer.stop();
+    } catch (_) {
+      voiceStoppingIntentionally = false;
+    }
+  }
+
+  if (reason === 'silence' && !voiceHasFinalResult) {
+    const trimmed = voiceLastTranscript.trim();
+    if (trimmed) {
+      parseVoiceInput(trimmed);
+    } else {
+      closeModal('modal-voice');
+    }
+  } else if (reason === 'toggle' || reason === 'manual') {
+    const trimmed = voiceLastTranscript.trim();
+    if (reason === 'toggle' && trimmed && !voiceHasFinalResult) {
+      parseVoiceInput(trimmed);
+    } else if (!voiceHasFinalResult) {
+      closeModal('modal-voice');
+    }
+  }
+}
+
 function initSpeechRecognition() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) return;
 
   speechRecognizer = new SpeechRecognition();
   speechRecognizer.lang = 'id-ID';
-  speechRecognizer.continuous = false;
-  speechRecognizer.interimResults = false;
+  speechRecognizer.continuous = true;
+  speechRecognizer.interimResults = true;
+
+  speechRecognizer.onspeechstart = () => {
+    if (isListeningVoice) resetVoiceSilenceTimer();
+  };
+
+  speechRecognizer.onsoundstart = () => {
+    if (isListeningVoice) resetVoiceSilenceTimer();
+  };
 
   speechRecognizer.onresult = (event) => {
-    const text = event.results[0][0].transcript;
-    document.getElementById('voice-transcript').innerHTML = `Terdengar: <strong>"${text}"</strong>`;
-    parseVoiceInput(text);
+    if (!isListeningVoice) return;
+    resetVoiceSilenceTimer();
+
+    let finalPart = '';
+    let interimPart = '';
+    for (let i = 0; i < event.results.length; i++) {
+      const res = event.results[i];
+      if (res.isFinal) {
+        finalPart += res[0].transcript + ' ';
+      } else {
+        interimPart += res[0].transcript + ' ';
+      }
+    }
+
+    const combined = (finalPart + interimPart).trim();
+    if (combined) {
+      voiceLastTranscript = combined;
+      const transcriptEl = document.getElementById('voice-transcript');
+      if (transcriptEl) {
+        transcriptEl.innerHTML = `Terdengar: <strong>"${combined}"</strong>`;
+      }
+    }
+
+    if (finalPart.trim()) {
+      voiceHasFinalResult = true;
+      const finalClean = finalPart.trim();
+      stopVoiceListening('final');
+      parseVoiceInput(finalClean);
+    }
   };
 
   speechRecognizer.onerror = (event) => {
-    document.getElementById('voice-transcript').textContent = 'Gagal mendengar suara: ' + event.error;
-    document.getElementById('mic-pulse-anim').style.animation = 'none';
+    clearVoiceSilenceTimer();
+    isListeningVoice = false;
+    setVoiceUiActive(false);
+    if (voiceStoppingIntentionally && event.error === 'aborted') {
+      voiceStoppingIntentionally = false;
+      return;
+    }
+    if (event.error === 'no-speech') {
+      closeModal('modal-voice');
+      return;
+    }
+    const titleEl = document.getElementById('voice-status-title');
+    const transcriptEl = document.getElementById('voice-transcript');
+    const retryBtn = document.getElementById('btn-retry-voice');
+    if (titleEl) titleEl.textContent = 'Gagal Mendengar';
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      if (transcriptEl) {
+        transcriptEl.textContent = 'Akses mikrofon / suara diblokir browser. Ketuk "Izinkan & Coba" atau aktifkan izin Mikrofon di pengaturan situs (jika di Brave tidak didukung, gunakan Chrome).';
+      }
+      if (retryBtn) {
+        retryBtn.textContent = 'Izinkan & Coba';
+        retryBtn.style.display = 'inline-flex';
+      }
+    } else {
+      if (transcriptEl) transcriptEl.textContent = 'Gagal mendengar suara: ' + event.error;
+      if (retryBtn) {
+        retryBtn.textContent = 'Ulangi';
+        retryBtn.style.display = 'inline-flex';
+      }
+    }
   };
 
   speechRecognizer.onend = () => {
+    clearVoiceSilenceTimer();
     isListeningVoice = false;
-    document.getElementById('mic-pulse-anim').style.animation = 'none';
+    voiceStoppingIntentionally = false;
+    setVoiceUiActive(false);
+
+    const parseVisible = document.getElementById('voice-parse-result')?.style.display !== 'none';
+    const retryVisible = document.getElementById('btn-retry-voice')?.style.display !== 'none';
+    if (!voiceHasFinalResult && !voiceLastTranscript.trim() && !parseVisible && !retryVisible) {
+      closeModal('modal-voice');
+    }
   };
 }
 
@@ -2796,119 +2930,433 @@ function initSpeechRecognition() {
 // 4. Ticket (tiket pesawat, kapal, kereta, boarding)
 // 5. Airport Tax (wrapping koper/bagasi, airport tax)
 // 6. Upah Perjalanan Dinas (UPD / makan lapangan)
-function parseTextToExpense(text) {
+const EXPENSE_CATEGORY_RULES = [
+  {
+    category: 'Upah Perjalanan Dinas',
+    keywords: ['upah perjalanan dinas', 'upd full', 'upd menginap', 'uang makan', 'uang saku', 'makan siang', 'makan malam', 'makan pagi', 'sarapan', 'breakfast', 'lunch', 'dinner', 'supper', 'gofood', 'grabfood', 'shopeefood', 'upd', 'ups', 'makan', 'resto', 'restoran', 'warung', 'warteg', 'padang', 'kafe', 'cafe', 'kopi', 'ngopi', 'snack', 'jajan', 'nasi', 'bakso', 'mie', 'ayam', 'soto', 'sate']
+  },
+  {
+    category: 'Hotel',
+    keywords: ['cuci baju', 'guest house', 'guesthouse', 'home stay', 'homestay', 'penginapan', 'menginap', 'nginap', 'inap', 'hotel', 'kamar', 'wisma', 'losmen', 'kost', 'kosan', 'resort', 'villa', 'reddoorz', 'oyo', 'fave', 'swissbel', 'aston', 'ibis', 'santika', 'laundry', 'londri', 'setrika']
+  },
+  {
+    category: 'Airport Tax',
+    keywords: ['airport tax', 'airporttax', 'pajak bandara', 'wrapping koper', 'bungkus koper', 'plastik koper', 'excess baggage', 'kelebihan bagasi', 'wrapping', 'wrap', 'bagasi', 'porter', 'troli', 'packing', 'psc']
+  },
+  {
+    category: 'Ticket',
+    keywords: ['boarding pass', 'tiket pesawat', 'tiket kapal', 'tiket kereta', 'speed boat', 'speedboat', 'super air jet', 'nam air', 'tiket', 'ticket', 'pesawat', 'flight', 'garuda', 'lion', 'batik', 'citilink', 'airasia', 'pelita', 'sriwijaya', 'wings', 'kapal', 'ferry', 'feri', 'asdp', 'pelni', 'perahu', 'kereta', 'kai', 'whoosh', 'krl', 'mrt', 'lrt', 'damri', 'bus', 'bis', 'boarding']
+  },
+  {
+    category: 'Taxi',
+    keywords: ['cuci mobil', 'car wash', 'sewa mobil', 'rent car', 'top up tol', 'topup tol', 'e-toll', 'etoll', 'jasa marga', 'blue bird', 'bluebird', 'tambal ban', 'isi angin', 'taxi', 'taksi', 'grab', 'gojek', 'gocar', 'goride', 'maxim', 'indrive', 'ojol', 'ojek', 'angkot', 'travel', 'shuttle', 'sewa', 'rental', 'carter', 'tol', 'parkir', 'parking', 'valet', 'steam']
+  },
+  {
+    category: 'Fuel',
+    keywords: ['isi bensin', 'isi solar', 'isi bbm', 'bio solar', 'biosolar', 'pertamax turbo', 'pertamina dex', 'pom bensin', 'full tank', 'fulltank', 'bensin', 'solar', 'bbm', 'fuel', 'spbu', 'pertalite', 'pertamax', 'dexlite', 'dex', 'shell', 'vivo']
+  }
+];
+
+const ID_SPOKEN_DIGITS = {
+  nol: 0, satu: 1, se: 1, dua: 2, tiga: 3, empat: 4,
+  lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9
+};
+
+function wordsToSmallNumber(words) {
+  let total = 0;
+  let current = 0;
+  for (const w of words) {
+    if (w === 'seratus') {
+      total += 100;
+      current = 0;
+    } else if (w === 'sepuluh') {
+      total += 10;
+      current = 0;
+    } else if (w === 'sebelas') {
+      total += 11;
+      current = 0;
+    } else if (w === 'ratus') {
+      total += (current || 1) * 100;
+      current = 0;
+    } else if (w === 'puluh') {
+      total += (current || 1) * 10;
+      current = 0;
+    } else if (w === 'belas') {
+      total += (current || 1) + 10;
+      current = 0;
+    } else if (Object.prototype.hasOwnProperty.call(ID_SPOKEN_DIGITS, w)) {
+      current += ID_SPOKEN_DIGITS[w];
+    }
+  }
+  total += current;
+  return total;
+}
+
+function parseSpokenIndonesianAmount(text) {
   const lower = text.toLowerCase().trim();
-  let category = 'Fuel';
-  let amount = 0;
-  let isUpdShortcut = false;
 
-  // Shortcut teks spesifik UPD:
-  // "upd", "ups" (typo), "upd full", "upd menginap"
-  if (lower === 'upd full' || lower === 'upd menginap') {
-    category = 'Upah Perjalanan Dinas';
-    amount = 132500;
-    isUpdShortcut = true;
-    return { category, amount, keterangan: 'UPD FULL 132.500', isUpdShortcut, updAmount: 132500 };
-  } else if (lower === 'upd' || lower === 'ups' || lower === 'upd 79' || lower === 'upd 79500' || lower === 'upd 79.500') {
-    category = 'Upah Perjalanan Dinas';
-    amount = 79500;
-    isUpdShortcut = true;
-    return { category, amount, keterangan: 'UPD 79.500', isUpdShortcut, updAmount: 79500 };
+  // 1. Format angka + satuan (1.5 jt, 300k, 300 rb, 300 ribu)
+  const jtMatch = lower.match(/\b(\d+(?:[.,]\d+)?)\s*(?:juta|jt)\b/);
+  if (jtMatch) {
+    return {
+      amount: Math.round(parseFloat(jtMatch[1].replace(',', '.')) * 1000000),
+      matchedPhrase: jtMatch[0]
+    };
+  }
+  const rbMatch = lower.match(/\b(\d+(?:[.,]\d+)?)\s*(?:ribu|rb|k)\b/);
+  if (rbMatch) {
+    const val = parseFloat(rbMatch[1].replace(',', '.'));
+    return { amount: Math.round(val * 1000), matchedPhrase: rbMatch[0] };
   }
 
-  if (lower.includes('hotel') || lower.includes('inap') || lower.includes('kamar') || lower.includes('wisma') || lower.includes('losmen')) {
-    category = 'Hotel';
-  } else if (lower.includes('laundry') || lower.includes('cuci baju')) {
-    category = 'Hotel';
-  } else if (lower.includes('wrapping') || lower.includes('wrap') || lower.includes('airport tax') || lower.includes('airporttax') || lower.includes('bagasi') || lower.includes('packing')) {
-    category = 'Airport Tax';
-  } else if (lower.includes('tiket') || lower.includes('ticket') || lower.includes('pesawat') || lower.includes('boarding') || lower.includes('kapal') || lower.includes('ferry') || lower.includes('kereta')) {
-    category = 'Ticket';
-  } else if (lower.includes('bensin') || lower.includes('solar') || lower.includes('bbm') || lower.includes('fuel') || lower.includes('spbu') || lower.includes('pertalite') || lower.includes('dex') || lower.includes('pertamax')) {
-    category = 'Fuel';
-  } else if (lower.includes('taxi') || lower.includes('taksi') || lower.includes('grab') || lower.includes('gojek') || lower.includes('maxim') || lower.includes('sewa') || lower.includes('rental')) {
-    category = 'Taxi';
-  } else if (lower.includes('tol') || lower.includes('etoll') || lower.includes('e-toll')) {
-    category = 'Taxi';
-  } else if (lower.includes('parkir') || lower.includes('parking')) {
-    category = 'Taxi';
-  } else if (lower.includes('cuci') || lower.includes('steam')) {
-    category = 'Taxi';
-  } else if (lower.includes('upd full') || lower.includes('upd menginap')) {
-    category = 'Upah Perjalanan Dinas';
-    amount = 132500;
-  } else if (lower.includes('upd') || lower.includes('ups') || lower.includes('makan') || lower.includes('lunch') || lower.includes('dinner') || lower.includes('sarapan') || lower.includes('resto') || lower.includes('warung')) {
-    category = 'Upah Perjalanan Dinas';
+  // 2. Terbilang kata Indonesia ("satu setengah juta", "satu juta dua ratus ribu", "tiga ratus lima puluh ribu")
+  const numWordList = 'satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|seratus|ratus|puluh|belas';
+  const spokenJutaRe = new RegExp(`\\b((?:${numWordList}|setengah|\\s)+)\\s*juta(?:\\s+((?:${numWordList}|\\s)+)(?:\\s*ribu)?)?\\b`);
+  const spokenJutaMatch = lower.match(spokenJutaRe);
+  if (spokenJutaMatch) {
+    const preWords = spokenJutaMatch[1].trim().split(/\s+/);
+    const hasSetengah = preWords.includes('setengah');
+    const baseJuta = wordsToSmallNumber(preWords.filter(w => w !== 'setengah'));
+    let total = (baseJuta || (hasSetengah ? 0 : 1)) * 1000000 + (hasSetengah ? 500000 : 0);
+    if (spokenJutaMatch[2]) {
+      const rem = wordsToSmallNumber(spokenJutaMatch[2].trim().split(/\s+/));
+      if (rem > 0) total += rem * 1000;
+    }
+    if (total > 0) return { amount: total, matchedPhrase: spokenJutaMatch[0] };
   }
 
-  // Amount parsing (jika belum ditentukan oleh shortcut UPD)
-  if (!amount) {
-    const jtMatch = lower.match(/(\d+(?:[.,]\d+)?)\s*(?:juta|jt)/);
-    if (jtMatch) {
-      amount = Math.round(parseFloat(jtMatch[1].replace(',', '.')) * 1000000);
-    } else {
-      const ribuMatch = lower.match(/(\d+)\s*(?:ribu|rb|k)/);
-      if (ribuMatch) {
-        amount = parseInt(ribuMatch[1]) * 1000;
-      } else {
-        const numMatch = lower.match(/\d[\d.,]*/g);
-        if (numMatch) {
-          // Ambil angka terbesar yang bukan pola nomor WO (bukan 10 digit 600...)
-          const validNums = numMatch
-            .map(n => parseInt(n.replace(/[.,]/g, '')))
-            .filter(n => n > 0 && n < 100000000 && !String(n).startsWith('600') && !String(n).startsWith('610'));
-          if (validNums.length > 0) amount = validNums[0];
-        }
+  const spokenRibuRe = new RegExp(`\\b((?:${numWordList}|\\s)+)\\s*ribu\\b`);
+  const spokenRibuMatch = lower.match(spokenRibuRe);
+  if (spokenRibuMatch) {
+    const val = wordsToSmallNumber(spokenRibuMatch[1].trim().split(/\s+/));
+    if (val > 0) return { amount: val * 1000, matchedPhrase: spokenRibuMatch[0] };
+  }
+
+  // 3. Bahasa gaul/slang nominal
+  const slangMap = [
+    [/\bsetengah\s+juta\b/, 500000],
+    [/\bsejuta\b/, 1000000],
+    [/\bseribu\b/, 1000],
+    [/\bgopek\b/, 500000],
+    [/\bcepek\b/, 100000],
+    [/\bgoban\b/, 50000],
+    [/\bgocap\b/, 50000],
+    [/\bceban\b/, 10000],
+    [/\bgoceng\b/, 5000],
+    [/\bseceng\b/, 1000]
+  ];
+  for (const [re, val] of slangMap) {
+    const m = lower.match(re);
+    if (m) return { amount: val, matchedPhrase: m[0] };
+  }
+
+  // 4. Angka polos (misal 300.000, 300000, 79500) bukan nomor WO
+  const numMatch = lower.match(/\d[\d.,]*/g);
+  if (numMatch) {
+    for (const raw of numMatch) {
+      const n = parseInt(raw.replace(/[.,]/g, ''), 10);
+      if (n > 0 && n < 100000000 && !String(n).startsWith('600') && !String(n).startsWith('610')) {
+        return { amount: n, matchedPhrase: raw };
       }
     }
   }
 
-  // Bersihkan teks keterangan
-  let keterangan = text
-    .replace(/\b(\d+)\s*(ribu|rb|k|juta|jt)\b/gi, '')
+  return { amount: 0, matchedPhrase: '' };
+}
+
+function matchExpenseCategory(lowerText) {
+  for (const rule of EXPENSE_CATEGORY_RULES) {
+    for (const kw of rule.keywords) {
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`\\b${escaped}\\b`, 'i');
+      if (re.test(lowerText)) {
+        return { category: rule.category, matchedCategory: true };
+      }
+    }
+  }
+  return { category: 'Fuel', matchedCategory: false };
+}
+
+function parseTextToExpense(text) {
+  const lower = String(text || '').toLowerCase().trim();
+  let isUpdShortcut = false;
+
+  // Shortcut teks spesifik UPD:
+  if (lower === 'upd full' || lower === 'upd menginap') {
+    return {
+      category: 'Upah Perjalanan Dinas',
+      amount: 132500,
+      keterangan: 'UPD FULL 132.500',
+      isUpdShortcut: true,
+      matchedCategory: true,
+      updAmount: 132500
+    };
+  }
+  if (lower === 'upd' || lower === 'ups' || lower === 'upd 79' || lower === 'upd 79500' || lower === 'upd 79.500') {
+    return {
+      category: 'Upah Perjalanan Dinas',
+      amount: 79500,
+      keterangan: 'UPD 79.500',
+      isUpdShortcut: true,
+      matchedCategory: true,
+      updAmount: 79500
+    };
+  }
+
+  const { category, matchedCategory } = matchExpenseCategory(lower);
+  const { amount, matchedPhrase } = parseSpokenIndonesianAmount(text);
+
+  // Bersihkan teks keterangan (hapus nominal, frasa terbilang, & satuan rupiah)
+  let keterangan = String(text || '');
+  if (matchedPhrase) {
+    const escapedPhrase = matchedPhrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    keterangan = keterangan.replace(new RegExp(escapedPhrase, 'gi'), ' ');
+  }
+  keterangan = keterangan
+    .replace(/\b(\d+(?:[.,]\d+)?)\s*(ribu|rb|k|juta|jt)\b/gi, '')
+    .replace(/\b(?:rp\.?\s*)?\d{1,3}(?:[.,]\d{3})+\b/gi, '')
+    .replace(/\b(?:rp\.?\s*)?\d{4,7}\b/gi, '')
+    .replace(/\b(rp|rupiah|sebesar|senilai|harga|bayar|beli)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  return { category, amount, keterangan };
+  if (!keterangan) keterangan = category;
+
+  return { category, amount, keterangan, isUpdShortcut, matchedCategory };
 }
 
 let parsedVoiceExpense = null;
 
-function parseVoiceInput(text) {
-  const parsed = parseTextToExpense(text);
+function isVoiceLocalParseClear(text, parsed) {
+  if (!parsed || parsed.amount <= 0) return false;
+  if (parsed.isUpdShortcut) return true;
+  if (!parsed.matchedCategory) return false;
+
+  const lower = text.toLowerCase().trim();
+  const words = lower.split(/\s+/).filter(Boolean);
+  if (words.length > 16) return false;
+
+  // Multi-item atau kalimat majemuk lebih aman dikroscek AI
+  if (/\b(sama|lalu|kemudian|terus|plus)\b/.test(lower)) return false;
+
+  return true;
+}
+
+function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '') {
+  parsedVoiceExpense = expense;
+
+  const resBox = document.getElementById('voice-parse-result');
+  const badgeEl = document.getElementById('voice-source-badge');
+  const titleEl = document.getElementById('voice-status-title');
+  const noteEl = document.getElementById('voice-ai-note');
+  const confirmBtn = document.getElementById('btn-confirm-voice');
+  const retryBtn = document.getElementById('btn-retry-voice');
+
+  if (titleEl) titleEl.textContent = 'Konfirmasi Data Suara';
+  if (badgeEl) {
+    badgeEl.style.display = 'inline-block';
+    badgeEl.classList.remove('is-ai', 'is-local');
+    if (sourceMode === 'ai') {
+      badgeEl.textContent = '✨ AI Koreksi';
+      badgeEl.classList.add('is-ai');
+    } else if (sourceMode === 'ai-loading') {
+      badgeEl.textContent = '✨ Kroscek AI...';
+      badgeEl.classList.add('is-ai');
+    } else {
+      badgeEl.textContent = '⚡ Lokal';
+      badgeEl.classList.add('is-local');
+    }
+  }
+
+  const catEl = document.getElementById('voice-edit-category');
+  const amtEl = document.getElementById('voice-edit-amount');
+  const dateEl = document.getElementById('voice-edit-date');
+  const woEl = document.getElementById('voice-edit-wo');
+  const notesEl = document.getElementById('voice-edit-notes');
+
+  if (catEl) catEl.value = expense.category || 'Fuel';
+  if (amtEl) amtEl.value = expense.amount > 0 ? String(expense.amount) : '';
+  if (dateEl) dateEl.value = expense.date || getTodayDateStr();
+  if (woEl) woEl.value = expense.wo_number || '';
+  if (notesEl) notesEl.value = expense.keterangan || '';
+
+  if (noteEl) {
+    if (aiNote) {
+      noteEl.textContent = aiNote;
+      noteEl.style.display = 'block';
+    } else {
+      noteEl.style.display = 'none';
+    }
+  }
+
+  if (resBox) resBox.style.display = 'block';
+  if (confirmBtn) confirmBtn.style.display = 'inline-flex';
+  if (retryBtn) retryBtn.style.display = 'inline-flex';
+}
+
+const ID_MONTH_MAP = {
+  jan: 1, januari: 1, january: 1,
+  feb: 2, februari: 2, february: 2,
+  mar: 3, maret: 3, march: 3,
+  apr: 4, april: 4,
+  mei: 5, may: 5,
+  jun: 6, juni: 6, june: 6,
+  jul: 7, juli: 7, july: 7,
+  agu: 8, agus: 8, agustus: 8, aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  okt: 10, oktober: 10, oct: 10, october: 10,
+  nov: 11, november: 11,
+  des: 12, desember: 12, dec: 12, december: 12
+};
+
+function formatLocalIsoDate(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function isValidCalendarYmd(year, month, day) {
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
+
+function extractDateFromVoiceText(text, fallbackDate) {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  let date = fallbackDate || getTodayDateStr();
+  let cleanedText = String(text || '');
+
+  // 1. Tanggal & bulan nama Indonesia/Inggris: "(tgl|tanggal) 10 nov (2026)"
+  const monthNamesPattern = Object.keys(ID_MONTH_MAP).join('|');
+  const namedDateRe = new RegExp(`\\b(?:(?:tanggal|tgl)\\s+)?(\\d{1,2})\\s+(${monthNamesPattern})(?:\\s+(\\d{4}))?\\b`, 'i');
+  const namedMatch = cleanedText.match(namedDateRe);
+  if (namedMatch) {
+    const day = parseInt(namedMatch[1], 10);
+    const month = ID_MONTH_MAP[namedMatch[2].toLowerCase()];
+    const year = namedMatch[3] ? parseInt(namedMatch[3], 10) : currentYear;
+    if (isValidCalendarYmd(year, month, day)) {
+      date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      cleanedText = cleanedText.replace(namedMatch[0], ' ').replace(/\s+/g, ' ').trim();
+      return { date, cleanedText };
+    }
+  }
+
+  // 2. Format numerik DD/MM/YYYY, DD-MM-YYYY, DD/MM, DD-MM
+  const numDateRe = /\b(?:(?:tanggal|tgl)\s+)?(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/i;
+  const numMatch = cleanedText.match(numDateRe);
+  if (numMatch) {
+    const day = parseInt(numMatch[1], 10);
+    const month = parseInt(numMatch[2], 10);
+    let year = numMatch[3] ? parseInt(numMatch[3], 10) : currentYear;
+    if (year < 100) year += 2000;
+    if (isValidCalendarYmd(year, month, day)) {
+      date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      cleanedText = cleanedText.replace(numMatch[0], ' ').replace(/\s+/g, ' ').trim();
+      return { date, cleanedText };
+    }
+  }
+
+  // 3. Kata relatif: N hari lalu, minggu lalu, kemarin, hari ini, besok, lusa
+  const daysAgoMatch = cleanedText.match(/\b(\d+)\s+hari\s+(?:yang\s+)?lalu\b/i);
+  if (daysAgoMatch) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - parseInt(daysAgoMatch[1], 10));
+    date = formatLocalIsoDate(d);
+    cleanedText = cleanedText.replace(daysAgoMatch[0], ' ').replace(/\s+/g, ' ').trim();
+  } else if (/\bminggu\s+(?:yang\s+)?lalu\b/i.test(cleanedText)) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 7);
+    date = formatLocalIsoDate(d);
+    cleanedText = cleanedText.replace(/\bminggu\s+(?:yang\s+)?lalu\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  } else if (/\bkemarin\b/i.test(cleanedText)) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 1);
+    date = formatLocalIsoDate(d);
+    cleanedText = cleanedText.replace(/\bkemarin\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  } else if (/\bhari ini\b/i.test(cleanedText)) {
+    date = formatLocalIsoDate(now);
+    cleanedText = cleanedText.replace(/\bhari ini\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  } else if (/\bbesok\b/i.test(cleanedText)) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + 1);
+    date = formatLocalIsoDate(d);
+    cleanedText = cleanedText.replace(/\bbesok\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  } else if (/\blusa\b/i.test(cleanedText)) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + 2);
+    date = formatLocalIsoDate(d);
+    cleanedText = cleanedText.replace(/\blusa\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  return { date, cleanedText };
+}
+
+async function parseVoiceInput(text) {
+  const todayStr = getTodayDateStr();
+  const { date: targetDate, cleanedText } = extractDateFromVoiceText(text, todayStr);
+
+  // Ekstrak WO hanya jika disebut eksplisit (tidak wajib diisi)
+  let wo = '';
+  const woMatch = cleanedText.match(/\b\d{8,12}\b/);
+  const textForExpense = woMatch
+    ? cleanedText.replace(woMatch[0], ' ').replace(/\s+/g, ' ').trim()
+    : cleanedText;
+  if (woMatch) {
+    wo = woMatch[0];
+  }
+
+  const parsed = parseTextToExpense(textForExpense || text);
   const category = parsed.category;
   const amount = parsed.amount;
 
-  // Extract WO if spoken like 6000073004
-  let wo = '';
-  const woMatch = text.match(/\b\d{8,12}\b/);
-  if (woMatch) {
-    wo = woMatch[0];
-  } else if (currentDays.length > 0) {
-    wo = currentDays[0].wo_number || '';
-  }
-
-  const quickDateVal = document.getElementById('quick-input-date')?.value;
-  const targetDate = quickDateVal || getTodayDateStr();
-
-  parsedVoiceExpense = {
+  const localExpense = {
     category,
     amount,
-    keterangan: text,
+    keterangan: parsed.keterangan || category,
     wo_number: wo,
     date: targetDate
   };
 
-  const resBox = document.getElementById('voice-parse-result');
-  resBox.style.display = 'block';
-  resBox.innerHTML = `
-    <div style="font-size:12px; font-weight:800; color:var(--green); margin-bottom:4px;">Hasil Deteksi Suara:</div>
-    <div>Tanggal: <strong>${formatShortDate(targetDate)}</strong></div>
-    <div>Kategori: <strong>${category}</strong></div>
-    <div>Nominal: <strong>${fmtRp(amount)}</strong></div>
-    <div>Pembebanan WO: <strong>${wo || '(Sesuai Hari Ini)'}</strong></div>
-  `;
-  document.getElementById('btn-confirm-voice').style.display = 'block';
+  if (isVoiceLocalParseClear(textForExpense || text, parsed)) {
+    renderVoiceParseResult(localExpense, 'local');
+    return;
+  }
+
+  // Kalimat kompleks / nominal atau kategori kurang jelas -> kroscek & revisi dengan AI
+  renderVoiceParseResult(localExpense, 'ai-loading', 'Sedang mengkroscek kalimat dengan AI...');
+  try {
+    const availableDays = Array.isArray(currentDays)
+      ? currentDays.map(d => ({ date: d.date, wo_number: d.wo_number || '' }))
+      : [];
+    const res = await fetch('/api/voice/parse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        defaultDate: targetDate,
+        availableDays
+      })
+    });
+    if (!res.ok) throw new Error('AI voice parse HTTP ' + res.status);
+    const aiData = await res.json();
+    if (aiData && aiData.success) {
+      const revisedExpense = {
+        category: aiData.category || localExpense.category,
+        amount: aiData.amount > 0 ? aiData.amount : localExpense.amount,
+        keterangan: aiData.keterangan || localExpense.keterangan,
+        wo_number: aiData.wo_number || localExpense.wo_number,
+        date: aiData.date || localExpense.date
+      };
+      renderVoiceParseResult(revisedExpense, 'ai', aiData.note || '');
+      return;
+    }
+  } catch (err) {
+    console.warn('[VoiceParse] Fallback ke lokal:', err.message);
+  }
+
+  renderVoiceParseResult(localExpense, 'local', 'AI tidak tersedia — silakan cek/lengkapi data sebelum simpan.');
 }
 
 // ==================== EVENT LISTENERS ====================
@@ -3186,25 +3634,48 @@ function setupEventListeners() {
 
   // Quick Action Buttons
   const handleOpenVoice = () => {
+    clearVoiceSilenceTimer();
+    voiceLastTranscript = '';
+    voiceHasFinalResult = false;
+    voiceStoppingIntentionally = false;
+    parsedVoiceExpense = null;
+
     openModal('modal-voice');
     document.getElementById('voice-parse-result').style.display = 'none';
     document.getElementById('btn-confirm-voice').style.display = 'none';
+    document.getElementById('btn-retry-voice').style.display = 'none';
+    const badgeEl = document.getElementById('voice-source-badge');
+    if (badgeEl) badgeEl.style.display = 'none';
+    const noteEl = document.getElementById('voice-ai-note');
+    if (noteEl) noteEl.style.display = 'none';
+
     document.getElementById('voice-transcript').textContent = 'Silakan bicara: sebutkan pengeluaran, nominal, dan No WO...';
-    document.getElementById('mic-pulse-anim').style.animation = 'pulseMic 1.5s infinite';
+    setVoiceUiActive(true);
 
     if (speechRecognizer) {
       try {
         speechRecognizer.start();
         isListeningVoice = true;
+        resetVoiceSilenceTimer();
       } catch (e) {
         console.log('Voice start error:', e);
+        isListeningVoice = false;
+        setVoiceUiActive(false);
+        const retryBtn = document.getElementById('btn-retry-voice');
+        if (retryBtn) retryBtn.style.display = 'inline-flex';
       }
     } else {
+      isListeningVoice = true;
+      resetVoiceSilenceTimer();
       setTimeout(() => {
+        if (!isListeningVoice) return;
         const dummyText = 'Beli bensin solar 350 ribu SPBU Tanjung Pandan bebankan ke WO 6000073004';
+        voiceLastTranscript = dummyText;
+        voiceHasFinalResult = true;
+        stopVoiceListening('final');
         document.getElementById('voice-transcript').innerHTML = `Simulasi Suara: <strong>"${dummyText}"</strong>`;
         parseVoiceInput(dummyText);
-      }, 1500);
+      }, 1200);
     }
   };
 
@@ -3262,7 +3733,62 @@ function setupEventListeners() {
     openModal('modal-camera');
   };
 
-  document.getElementById('nav-tab-quick-capture')?.addEventListener('click', handleOpenCamera);
+  const quickCaptureFab = document.getElementById('nav-tab-quick-capture');
+  if (quickCaptureFab) {
+    let fabHoldTimer = null;
+    let fabLongPressTriggered = false;
+    let fabHandledVoiceToggle = false;
+
+    const clearFabHold = () => {
+      if (fabHoldTimer) {
+        clearTimeout(fabHoldTimer);
+        fabHoldTimer = null;
+      }
+      quickCaptureFab.classList.remove('is-holding');
+    };
+
+    quickCaptureFab.addEventListener('pointerdown', (e) => {
+      if (e.button && e.button !== 0) return;
+      fabLongPressTriggered = false;
+      fabHandledVoiceToggle = false;
+
+      if (isListeningVoice) {
+        fabHandledVoiceToggle = true;
+        stopVoiceListening('toggle');
+        return;
+      }
+
+      quickCaptureFab.classList.add('is-holding');
+      fabHoldTimer = setTimeout(() => {
+        fabHoldTimer = null;
+        fabLongPressTriggered = true;
+        quickCaptureFab.classList.remove('is-holding');
+        if (navigator.vibrate) navigator.vibrate(30);
+        handleOpenVoice();
+      }, VOICE_HOLD_MS);
+    });
+
+    quickCaptureFab.addEventListener('pointerup', clearFabHold);
+    quickCaptureFab.addEventListener('pointercancel', clearFabHold);
+    quickCaptureFab.addEventListener('pointerleave', clearFabHold);
+    quickCaptureFab.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    quickCaptureFab.addEventListener('click', (e) => {
+      if (fabLongPressTriggered || fabHandledVoiceToggle) {
+        e.preventDefault();
+        e.stopPropagation();
+        fabLongPressTriggered = false;
+        fabHandledVoiceToggle = false;
+        return;
+      }
+      if (isListeningVoice) {
+        e.preventDefault();
+        stopVoiceListening('toggle');
+        return;
+      }
+      handleOpenCamera();
+    });
+  }
   document.getElementById('btn-quick-voice')?.addEventListener('click', handleOpenVoice);
   document.getElementById('btn-input-voice')?.addEventListener('click', handleOpenVoice);
 
@@ -3437,14 +3963,25 @@ function setupEventListeners() {
   if (btnInpVoice) btnInpVoice.onclick = handleOpenVoice;
 
   document.getElementById('btn-confirm-voice').onclick = async () => {
-    if (!parsedVoiceExpense) return;
-    const day = currentDays.find(d => d.date === parsedVoiceExpense.date);
+    const category = document.getElementById('voice-edit-category')?.value || parsedVoiceExpense?.category || 'Fuel';
+    const amount = parseInt(document.getElementById('voice-edit-amount')?.value || '0', 10) || 0;
+    const targetDate = document.getElementById('voice-edit-date')?.value || parsedVoiceExpense?.date || getTodayDateStr();
+    const wo_number = (document.getElementById('voice-edit-wo')?.value || '').trim();
+    const keterangan = (document.getElementById('voice-edit-notes')?.value || parsedVoiceExpense?.keterangan || '').trim();
+
+    if (amount <= 0) {
+      alert('Nominal harus lebih dari 0.');
+      document.getElementById('voice-edit-amount')?.focus();
+      return;
+    }
+
+    const day = currentDays.find(d => d.date === targetDate);
     const bodyData = {
-      date: parsedVoiceExpense.date,
-      category: parsedVoiceExpense.category,
-      amount: parsedVoiceExpense.amount,
-      keterangan: parsedVoiceExpense.keterangan,
-      wo_number: parsedVoiceExpense.wo_number
+      date: targetDate,
+      category,
+      amount,
+      keterangan,
+      wo_number
     };
     if (currentSt && day) {
       bodyData.st_id = currentSt.id;
@@ -3457,6 +3994,7 @@ function setupEventListeners() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(bodyData)
     });
+    stopVoiceListening('manual');
     closeModal('modal-voice');
     if (currentSt) {
       await loadStDetail(currentSt.id);
@@ -3464,8 +4002,26 @@ function setupEventListeners() {
     await checkUnassignedExpenses();
   };
 
+  document.getElementById('btn-retry-voice').onclick = async () => {
+    const retryBtn = document.getElementById('btn-retry-voice');
+    if (retryBtn) retryBtn.textContent = 'Ulangi';
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach(t => t.stop());
+      } catch (err) {
+        const transcriptEl = document.getElementById('voice-transcript');
+        if (transcriptEl) {
+          transcriptEl.textContent = 'Izin mikrofon ditolak (' + (err.name || 'NotAllowedError') + '). Aktifkan izin Mikrofon di pengaturan browser lalu coba lagi.';
+        }
+        return;
+      }
+    }
+    handleOpenVoice();
+  };
+
   document.getElementById('btn-cancel-voice').onclick = () => {
-    if (speechRecognizer && isListeningVoice) speechRecognizer.stop();
+    stopVoiceListening('manual');
     closeModal('modal-voice');
   };
 
