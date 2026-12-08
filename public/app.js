@@ -246,6 +246,7 @@ const catIcons = {
   'Laundry': '🧺',
   'Cuci Mobil': '🚗'
 };
+const displayCategory = (cat) => (cat === 'Upah Perjalanan Dinas' ? 'UPD' : (cat || 'Lainnya'));
 
 function getUpdDailyRate() {
   try {
@@ -1945,7 +1946,7 @@ function renderStHierarchy() {
             ${checkboxHtml}
             <div class="tx-icon-box">${icon}</div>
             <div>
-              <div class="tx-name">${escapeHtml(exp.category)}</div>
+              <div class="tx-name">${escapeHtml(displayCategory(exp.category))}</div>
               <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
                 ${expWoChip}
                 ${ketHtml}
@@ -2093,7 +2094,7 @@ function renderStHierarchy() {
           ${checkboxHtml}
           <div class="tx-icon-box" style="background:#fef3c7; border:1px solid #fde68a;">${icon}</div>
           <div>
-            <div class="tx-name">${dateBadge} ${escapeHtml(exp.category)}</div>
+            <div class="tx-name">${dateBadge} ${escapeHtml(displayCategory(exp.category))}</div>
             <div class="tx-desc">
               ${exp.wo_number ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>` : ''}
               <span>${escapeHtml(displayKet || 'Non-ST')}</span>
@@ -4574,7 +4575,7 @@ function setupEventListeners() {
     const pillBg = status.complete ? '#dcfce7' : '#fee2e2';
     const pillColor = status.complete ? '#166534' : '#991b1b';
     const statusLabel = status.complete ? 'Lengkap' : `Kurang ${status.missing.join(' & ')}`;
-    const primaryLabel = showDateInsteadOfCategory ? formatDateDmy(exp.date) : exp.category;
+    const primaryLabel = showDateInsteadOfCategory ? formatDateDmy(exp.date) : displayCategory(exp.category);
     const subParts = [];
     const rawDesc = (exp.description || '').trim();
     if (rawDesc && !/^Bulk\s+/i.test(rawDesc)) subParts.push(rawDesc);
@@ -4756,7 +4757,7 @@ function setupEventListeners() {
         card.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
             <strong style="font-size:13.5px; color:#0f172a;">
-              <span>${catIcons[cat] || '🏷️'} ${cat}</span>
+              <span>${catIcons[cat] || '🏷️'} ${displayCategory(cat)}</span>
               <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span>
             </strong>
             <div style="display:flex; align-items:center; gap:8px;">
@@ -7041,7 +7042,7 @@ function computePengajuanRincianTotal() {
       : '';
 
     const rows = [
-      { label: `Upah Perjalanan Dinas${updDetail}`, val: upd },
+      { label: `UPD${updDetail}`, val: upd },
       { label: 'Taxi', val: taxi },
       { label: 'Airport Tax', val: atax },
       { label: 'Fuel (BBM)', val: bbm },
