@@ -101,12 +101,17 @@ export function parseCookieHeader(cookieHeader) {
 /**
  * Menjalankan headless Playwright untuk mengisi form deklarasi Bitrix24.
  */
-function formatDeklarasiKeterangan(rawKet, woContext) {
+const FALLBACK_SUBCATEGORIES = new Set(['fuel', 'cuci mobil', 'tol', 'parkir']);
+
+function formatDeklarasiKeterangan(rawKet, woContext, category = '') {
   let ket = (rawKet || '').trim();
   if (/^bulk\s+upah\s+perjalanan\s+dinas(\s*\(\d+\s*hari\))?$/i.test(ket)) {
     ket = 'Perjalanan Dinas';
   } else if (/^split\s+hotel(\s*\(\d+\s*hari\))?$/i.test(ket)) {
     ket = 'Penginapan Hotel';
+  }
+  if (!ket && category && FALLBACK_SUBCATEGORIES.has(category.trim().toLowerCase())) {
+    ket = category.trim();
   }
   if (ket && woContext) return `${ket} - ${woContext}`;
   return ket || woContext;
@@ -415,7 +420,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
 
       const woDetail = [exp.wo_job_description, exp.wo_unit_model, exp.wo_serial_number].filter(Boolean).join(' ');
       const woContext = [woDetail, exp.wo_customer].filter(Boolean).join(' - ');
-      const finalKeterangan = formatDeklarasiKeterangan(exp.keterangan, woContext);
+      const finalKeterangan = formatDeklarasiKeterangan(exp.keterangan, woContext, exp.category);
       if (finalKeterangan) {
         await page.locator(`#${mapping.prefix}Keterangan_${idx}`).fill(finalKeterangan).catch(() => {});
       }

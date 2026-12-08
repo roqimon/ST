@@ -2085,6 +2085,9 @@ function renderStHierarchy() {
         ? `<input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation();" onchange="if(this.checked) selectedExpenseIds.add(${exp.id}); else selectedExpenseIds.delete(${exp.id}); updateBulkActionBar(); renderStHierarchy();" style="width:18px; height:18px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
         : '';
 
+      const rawKet = (exp.keterangan || '').trim();
+      const displayKet = /^Bulk\s+/i.test(rawKet) ? '' : rawKet;
+
       row.innerHTML = `
         <div class="tx-left">
           ${checkboxHtml}
@@ -2093,7 +2096,7 @@ function renderStHierarchy() {
             <div class="tx-name">${dateBadge} ${escapeHtml(exp.category)}</div>
             <div class="tx-desc">
               ${exp.wo_number ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>` : ''}
-              <span>${escapeHtml(exp.keterangan || 'Non-ST')}</span>
+              <span>${escapeHtml(displayKet || 'Non-ST')}</span>
             </div>
           </div>
         </div>
@@ -4519,7 +4522,7 @@ function setupEventListeners() {
         amount: perDay,
         wo_number: assignedWo,
         keterangan: mode === 'bulk'
-          ? `Bulk ${cat} (${checkedBoxes.length} hari)`
+          ? ''
           : `Split ${cat} (${checkedBoxes.length} hari)`
       });
     });
@@ -4529,7 +4532,7 @@ function setupEventListeners() {
     formData.append('category', cat);
     formData.append('splits_json', JSON.stringify(splits));
     formData.append('keterangan', mode === 'bulk'
-      ? `Bulk ${cat} ${fmtRp(totalAmount)} x ${checkedBoxes.length} hari`
+      ? ''
       : `Split ${cat} total ${fmtRp(totalAmount)}`);
 
     if (splitSelectedFile && cat !== 'Upah Perjalanan Dinas') {
@@ -4573,7 +4576,8 @@ function setupEventListeners() {
     const statusLabel = status.complete ? 'Lengkap' : `Kurang ${status.missing.join(' & ')}`;
     const primaryLabel = showDateInsteadOfCategory ? formatDateDmy(exp.date) : exp.category;
     const subParts = [];
-    if (exp.description) subParts.push(exp.description);
+    const rawDesc = (exp.description || '').trim();
+    if (rawDesc && !/^Bulk\s+/i.test(rawDesc)) subParts.push(rawDesc);
     if (status.woText) subParts.push(`WO: ${status.woText}`);
     const subText = subParts.join(' • ');
     const receiptLinkHtml = status.receiptSrc
