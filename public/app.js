@@ -5101,9 +5101,9 @@ function setupEventListeners() {
         date: cb.dataset.date,
         amount: perDay,
         wo_number: assignedWo,
-        keterangan: mode === 'bulk'
-          ? ''
-          : `Split ${cat} (${checkedBoxes.length} hari)`
+        keterangan: cat === 'Upah Perjalanan Dinas'
+          ? (perDay >= 100000 ? 'UPD FULL' : 'UPD')
+          : cat
       });
     });
 
@@ -5111,9 +5111,7 @@ function setupEventListeners() {
     formData.append('st_id', currentSt?.id || '');
     formData.append('category', cat);
     formData.append('splits_json', JSON.stringify(splits));
-    formData.append('keterangan', mode === 'bulk'
-      ? ''
-      : `Split ${cat} total ${fmtRp(totalAmount)}`);
+    formData.append('keterangan', cat === 'Upah Perjalanan Dinas' ? 'UPD' : cat);
 
     if (splitSelectedFile && cat !== 'Upah Perjalanan Dinas') {
       formData.append('receipt', await compressReceiptImage(splitSelectedFile));
