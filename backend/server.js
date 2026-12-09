@@ -2525,6 +2525,19 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
     }
   }
 
+  if (category === 'Upah Perjalanan Dinas' && date) {
+    const existingUpd = db.prepare(`
+      SELECT id FROM expenses
+      WHERE user_id = ? AND date = ? AND category = 'Upah Perjalanan Dinas'
+      LIMIT 1
+    `).get(userId, date);
+    if (existingUpd) {
+      return res.status(400).json({
+        error: `UPD untuk tanggal ${date} sudah ada. Maksimal hanya boleh 1 UPD per hari.`,
+      });
+    }
+  }
+
   db.prepare(`
     INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_manual_non_st)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2551,6 +2564,24 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
     if (parsedStId) {
       const ownedSt = db.prepare('SELECT id FROM surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
       if (!ownedSt) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+    }
+
+    if (category === 'Upah Perjalanan Dinas') {
+      const seenDates = new Set();
+      const checkUpdStmt = db.prepare(`
+        SELECT id FROM expenses
+        WHERE user_id = ? AND date = ? AND category = 'Upah Perjalanan Dinas'
+        LIMIT 1
+      `);
+      for (const item of splits) {
+        if (!item.date) continue;
+        if (seenDates.has(item.date) || checkUpdStmt.get(userId, item.date)) {
+          return res.status(400).json({
+            error: `UPD untuk tanggal ${item.date} sudah ada. Maksimal hanya boleh 1 UPD per hari.`,
+          });
+        }
+        seenDates.add(item.date);
+      }
     }
 
     const stmt = db.prepare(`
