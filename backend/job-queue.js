@@ -4,6 +4,196 @@ import { db } from './db.js';
 import { decryptSecret } from './crypto-utils.js';
 import { runBitrixAutofill, runBitrixPengajuanAutofill, runBitrixLemburAutofill } from './bitrix-autofill.js';
 import { broadcastUserEvent } from './realtime-sync.js';
+import { fetchDeklarasiStFast, fetchPengajuanStFast } from './bp-sync.js';
+import { fetchLemburHistoryFast } from './bp-fast-lembur.js';
+
+const POST_SUBMIT_VERIFY_DELAY_MS = 2000;
+
+function getUserBpAuth(userId) {
+  const user = db.prepare('SELECT id, bp_login, bp_password, bp_cookies, nrp FROM users WHERE id = ?').get(userId);
+  if (!user || !user.bp_login || !user.bp_password) return null;
+  let bpPassword = '';
+  try {
+    bpPassword = decryptSecret(user.bp_password);
+  } catch {
+    return null;
+  }
+  if (!bpPassword) return null;
+  return {
+    bpLogin: user.bp_login,
+    bpPassword,
+    bpCookies: user.bp_cookies || null,
+    nrp: user.nrp || '',
+  };
+}
+
+function saveRefreshedCookies(userId, refreshedCookies) {
+  if (!refreshedCookies) return;
+  db.prepare(`
+    UPDATE users
+    SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(refreshedCookies, userId);
+}
+
+function schedulePostSubmitVerify(scope, userId, taskFn) {
+  setTimeout(async () => {
+    try {
+      await taskFn();
+    } catch (err) {
+      console.warn(`[PostSubmitVerify:${scope}] user=${userId} gagal cek ulang:`, err.message);
+    }
+  }, POST_SUBMIT_VERIFY_DELAY_MS);
+}
+
+async function verifyDeklarasiAfterSubmit(userId, stId, stNumber) {
+  const auth = getUserBpAuth(userId);
+  if (!auth) return;
+  const res = await fetchDeklarasiStFast(auth.bpLogin, auth.bpPassword, auth.bpCookies, { targetStNumber: stNumber });
+  saveRefreshedCookies(userId, res.refreshedCookies);
+  const stList = res.stList || [];
+  const matched = stList.find((s) => s.st_number === stNumber);
+  if (matched) {
+    db.prepare(`
+      UPDATE surat_tugas
+      SET status = ?,
+          raw_status = COALESCE(NULLIF(?, ''), raw_status),
+          ess_form_id = COALESCE(?, ess_form_id),
+          wo_required = COALESCE(?, wo_required),
+          advance_money = CASE WHEN ? > 0 THEN ? ELSE advance_money END
+      WHERE id = ? AND user_id = ?
+    `).run(
+      matched.status || 'ON_PROGRESS',
+      matched.raw_status || '',
+      matched.ess_form_id || null,
+      matched.wo_required !== undefined ? matched.wo_required : null,
+      matched.advance_money || 0,
+      matched.advance_money || 0,
+      stId,
+      userId
+    );
+  }
+  broadcastUserEvent(userId, 'sync_update', {
+    scope: 'deklarasi',
+    stId: Number(stId),
+    stNumber,
+    verified: Boolean(matched),
+  });
+}
+
+async function verifyPengajuanAfterSubmit(userId, pengajuanId) {
+  const auth = getUserBpAuth(userId);
+  if (!auth) return;
+  const res = await fetchPengajuanStFast(auth.bpLogin, auth.bpPassword, auth.bpCookies);
+  saveRefreshedCookies(userId, res.refreshedCookies);
+  const pengajuanList = res.pengajuanList || [];
+
+  const checkStmt = db.prepare("SELECT id FROM pengajuan_st WHERE user_id = ? AND st_number = ? AND source = 'BP_ESS'");
+  const insStmt = db.prepare(`
+    INSERT INTO pengajuan_st (
+      user_id, st_number, ess_pengajuan_id, detail_path, pemohon, nrp, dept,
+      start_date, end_date, keperluan, customer, lokasi, raw_status, status, source, synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BP_ESS', CURRENT_TIMESTAMP)
+  `);
+  const updStmt = db.prepare(`
+    UPDATE pengajuan_st
+    SET ess_pengajuan_id = COALESCE(?, ess_pengajuan_id),
+        detail_path = COALESCE(NULLIF(?, ''), detail_path),
+        pemohon = ?, nrp = ?, dept = ?,
+        start_date = ?, end_date = ?, keperluan = ?, customer = ?, lokasi = ?,
+        raw_status = ?, status = ?, synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const p of pengajuanList) {
+      if (!p.st_number || !p.start_date || !p.end_date) continue;
+      const existing = checkStmt.get(userId, p.st_number);
+      if (existing) {
+        updStmt.run(
+          p.ess_pengajuan_id || null, p.detail_path || '',
+          p.pemohon || '', p.nrp || '', p.dept || '',
+          p.start_date, p.end_date, p.keperluan || 'Dinas Lapangan', p.customer || '', p.lokasi || '',
+          p.raw_status || 'Menunggu Approval', p.status || 'PENDING', existing.id
+        );
+      } else {
+        insStmt.run(
+          userId, p.st_number, p.ess_pengajuan_id || null, p.detail_path || '',
+          p.pemohon || '', p.nrp || '', p.dept || '',
+          p.start_date, p.end_date, p.keperluan || 'Dinas Lapangan', p.customer || '', p.lokasi || '',
+          p.raw_status || 'Menunggu Approval', p.status || 'PENDING'
+        );
+      }
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    throw err;
+  }
+
+  broadcastUserEvent(userId, 'sync_update', {
+    scope: 'pengajuan',
+    pengajuanId: Number(pengajuanId),
+    verified: pengajuanList.length > 0,
+  });
+}
+
+async function verifyLemburAfterSubmit(userId, lemburId, noRegistrasi) {
+  const auth = getUserBpAuth(userId);
+  if (!auth) return;
+  const res = await fetchLemburHistoryFast({
+    cookies: auth.bpCookies,
+    username: auth.bpLogin,
+    password: auth.bpPassword,
+    maxDetails: 1,
+    selfOnly: true,
+    selfNrp: auth.nrp,
+    pageOneOnly: true,
+    targetNoRegistrasi: noRegistrasi || '',
+  });
+  saveRefreshedCookies(userId, res.refreshedCookies);
+
+  const splList = res.splList || [];
+  const targetReg = String(noRegistrasi || '').trim().toUpperCase();
+  const matched = targetReg
+    ? splList.find((s) => String(s.no_registrasi || '').trim().toUpperCase() === targetReg)
+    : splList[0];
+
+  if (matched) {
+    db.prepare(`
+      UPDATE lembur_requests
+      SET ess_lembur_id = COALESCE(?, ess_lembur_id),
+          no_registrasi = COALESCE(NULLIF(?, ''), no_registrasi),
+          periode = COALESCE(NULLIF(?, ''), periode),
+          status = ?,
+          raw_status = COALESCE(NULLIF(?, ''), raw_status),
+          total_jam = CASE WHEN ? > 0 THEN ? ELSE total_jam END,
+          total_faktor = CASE WHEN ? > 0 THEN ? ELSE total_faktor END,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND user_id = ?
+    `).run(
+      matched.ess_lembur_id || null,
+      matched.no_registrasi || '',
+      matched.periode || '',
+      matched.status || 'PENDING',
+      matched.raw_status || '',
+      Number(matched.total_jam || 0),
+      Number(matched.total_jam || 0),
+      Number(matched.total_faktor || 0),
+      Number(matched.total_faktor || 0),
+      lemburId,
+      userId
+    );
+  }
+
+  broadcastUserEvent(userId, 'sync_update', {
+    scope: 'lembur',
+    lemburId: Number(lemburId),
+    noRegistrasi: matched?.no_registrasi || noRegistrasi || '',
+    verified: Boolean(matched),
+  });
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
@@ -166,6 +356,9 @@ async function runSingleJob(job, uploadsDir) {
 
     if (autoSubmit) {
       db.prepare("UPDATE surat_tugas SET status = 'ON_PROGRESS' WHERE id = ?").run(job.st_id);
+      schedulePostSubmitVerify('deklarasi', job.user_id, () =>
+        verifyDeklarasiAfterSubmit(job.user_id, job.st_id, st.st_number)
+      );
     }
 
     db.prepare(`
@@ -357,6 +550,9 @@ async function runSinglePengajuanJob(job, uploadsDir) {
         SET status = 'PENDING', raw_status = 'Submitted ke Bitrix (Menunggu Approval)', updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `).run(job.pengajuan_id);
+      schedulePostSubmitVerify('pengajuan', job.user_id, () =>
+        verifyPengajuanAfterSubmit(job.user_id, job.pengajuan_id)
+      );
     }
 
     db.prepare(`
@@ -508,6 +704,9 @@ async function runSingleLemburJob(job, uploadsDir) {
         Number(result.totalLembur) || lembur.total_jam || 0,
         Number(result.totalFaktor) || lembur.total_faktor || 0,
         job.lembur_id
+      );
+      schedulePostSubmitVerify('lembur', job.user_id, () =>
+        verifyLemburAfterSubmit(job.user_id, job.lembur_id, result.noRegistrasi || lembur.no_registrasi || '')
       );
     }
 

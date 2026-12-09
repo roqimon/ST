@@ -6,7 +6,7 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { db, initDatabase, checkpointWal } from './db.js';
 import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
-import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP, checkPengajuanStEligibility } from './bp-sync.js';
+import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP, checkPengajuanStEligibility, fetchPengajuanDetailFast } from './bp-sync.js';
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import {
@@ -356,6 +356,49 @@ app.get('/api/pengajuan-st', (req, res) => {
       }
     : null;
   res.json({ items, profile, form_schema: formSchema });
+});
+
+app.get('/api/pengajuan-st/:id/detail', async (req, res) => {
+  try {
+    const userId = req.authUserId || DEFAULT_USER_ID;
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'ID pengajuan tidak valid.' });
+
+    const row = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+    if (!row) return res.status(404).json({ error: 'Pengajuan ST tidak ditemukan.' });
+
+    const forceRefresh = req.query.refresh === '1';
+    if (!forceRefresh && row.detail_json) {
+      const cached = parseJsonSafe(row.detail_json, null);
+      if (cached) return res.json({ success: true, cached: true, detail: cached });
+    }
+
+    if (!row.detail_path) {
+      return res.json({ success: true, cached: false, detail: null });
+    }
+
+    const user = db.prepare('SELECT bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
+    if (!user?.bp_login || !user?.bp_password) {
+      return res.status(400).json({ error: 'Kredensial BP NET belum diatur.' });
+    }
+
+    let bpPassword = '';
+    try { bpPassword = decryptSecret(user.bp_password); } catch {}
+    if (!bpPassword) return res.status(400).json({ error: 'Gagal mendekripsi kredensial BP NET.' });
+
+    const fetched = await fetchPengajuanDetailFast(user.bp_login, bpPassword, user.bp_cookies || null, row.detail_path);
+    if (fetched.refreshedCookies) {
+      db.prepare('UPDATE users SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(fetched.refreshedCookies, userId);
+    }
+
+    db.prepare('UPDATE pengajuan_st SET detail_json = ? WHERE id = ? AND user_id = ?')
+      .run(JSON.stringify(fetched.detail), id, userId);
+
+    res.json({ success: true, cached: false, detail: fetched.detail });
+  } catch (err) {
+    console.error('[Pengajuan Detail Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal mengambil detail pengajuan ST.' });
+  }
 });
 
 async function checkUserPengajuanEligibility(userId) {
@@ -1873,7 +1916,8 @@ function validateLemburItemsAgainstAttendance(userId, items, holidayMap) {
       throw err;
     }
 
-    const allowedStartMin = timeToMinutes(eligibleEval.start_time);
+    const allowedStartTime = eligibleEval.min_start_time || eligibleEval.start_time;
+    const allowedStartMin = timeToMinutes(allowedStartTime);
     const allowedEndMin = timeToMinutes(eligibleEval.end_time);
     const itemStartMin = timeToMinutes(it.start_time);
     const itemEndMin = timeToMinutes(it.end_time);
@@ -1887,7 +1931,7 @@ function validateLemburItemsAgainstAttendance(userId, items, holidayMap) {
       || itemEndMin > allowedEndMin
     ) {
       const err = new Error(
-        `Tanggal ${formatDateDMY(it.work_date)}: Jam lembur (${it.start_time}–${it.end_time}) tidak sesuai dengan data absen (${eligibleEval.start_time}–${eligibleEval.end_time}).`
+        `Tanggal ${formatDateDMY(it.work_date)}: Jam lembur (${it.start_time}–${it.end_time}) tidak sesuai dengan data absen (${allowedStartTime}–${eligibleEval.end_time}).`
       );
       err.statusCode = 400;
       throw err;

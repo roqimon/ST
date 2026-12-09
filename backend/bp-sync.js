@@ -1134,6 +1134,166 @@ export async function syncBitrixData(username, password, existingCookies = null,
 }
 
 // Backward compatibility helper
+async function withBitrixCookie(username, password, existingCookies, runner) {
+  if (existingCookies) {
+    try {
+      const data = await runner(existingCookies);
+      return { ...data, cookies: existingCookies, refreshedCookies: null };
+    } catch (err) {
+      if (err.message !== 'AUTH_EXPIRED') throw err;
+    }
+  }
+  const freshCookie = await authenticateBP(username, password);
+  const data = await runner(freshCookie);
+  return { ...data, cookies: freshCookie, refreshedCookies: freshCookie };
+}
+
+/**
+ * Tarik cepat khusus daftar Deklarasi ST (+ opsional 1 detail ST target).
+ */
+export async function fetchDeklarasiStFast(username, password, existingCookies = null, { targetStNumber = '' } = {}) {
+  return withBitrixCookie(username, password, existingCookies, async (cookie) => {
+    const stHtml = await fetchPageHtml(LIST_ST_URL, cookie, LIST_WO_URL, 20000);
+    const parsed = parseSuratTugasHtml(stHtml);
+    const stList = parsed.stList || [];
+
+    if (targetStNumber) {
+      const target = stList.find((s) => s.st_number === targetStNumber && s.detail_path);
+      if (target) {
+        try {
+          const detailUrl = target.detail_path.startsWith('http') ? target.detail_path : `${BASE_URL}${target.detail_path}`;
+          const dHtml = await fetchPageHtml(detailUrl, cookie, LIST_ST_URL, 12000);
+          const detail = parseSuratTugasDetailHtml(dHtml);
+          target.expenses = detail.expenses;
+          target.wo_required = detail.woRequired ? 1 : 0;
+          if (detail.totalAdvance > 0) target.advance_money = detail.totalAdvance;
+        } catch {
+          // Abaikan error detail per-ST agar daftar tetap tersinkron
+        }
+      }
+    }
+
+    return { stList, employeeProfile: parsed.employeeProfile || null };
+  });
+}
+
+/**
+ * Tarik cepat khusus daftar Pengajuan ST.
+ */
+export async function fetchPengajuanStFast(username, password, existingCookies = null) {
+  return withBitrixCookie(username, password, existingCookies, async (cookie) => {
+    const pengHtml = await fetchPageHtml(LIST_PENGAJUAN_URL, cookie, LIST_WO_URL, 20000);
+    const parsed = parsePengajuanDinasHtml(pengHtml);
+    return { pengajuanList: parsed.pengajuanList || [], employeeProfile: parsed.employeeProfile || null };
+  });
+}
+
+function stripTagsClean(raw) {
+  return String(raw || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseIdrFloat(raw) {
+  const cleaned = String(raw || '').replace(/[^0-9.,-]/g, '').trim();
+  if (!cleaned) return 0;
+  // Format Bitrix ESS umumnya desimal titik: "132500.00" atau "1,987,500.00"
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+    return parseFloat(cleaned.replace(/,/g, '')) || 0;
+  }
+  if (/^\d+(\.\d+)?$/.test(cleaned)) {
+    return parseFloat(cleaned) || 0;
+  }
+  return parseFloat(cleaned.replace(/\./g, '').replace(',', '.')) || 0;
+}
+
+/**
+ * Parsing detail Pengajuan ST (/ess/form_pengajuandinas.php?id=...)
+ * Mengambil info pengajuan (akomodasi, status perjalanan, keterangan) dan rincian biaya (UPD, Fuel, Hotel, dll).
+ */
+export function parsePengajuanDetailHtml(html) {
+  if (!html || /name=["']USER_LOGIN["']/i.test(html) || /FORM_AUTH/i.test(html)) {
+    throw new Error('AUTH_EXPIRED');
+  }
+
+  const info = {};
+  const rincian = [];
+  let totalBiaya = 0;
+  let comment = '';
+
+  const tables = html.match(/<table[\s\S]*?<\/table>/gi) || [];
+  for (const tbl of tables) {
+    const trMatches = tbl.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+    const rows = trMatches
+      .map((tr) => (tr.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) || []).map((cell) => stripTagsClean(cell)))
+      .filter((r) => r.some(Boolean));
+    if (rows.length === 0) continue;
+
+    // 1. Tabel Info (4 kolom: Label1, Val1, Label2, Val2)
+    const hasInfoHeader = rows.some((r) => r.some((c) => /No\.\s*Register\s*Pengajuan|Akomodasi|Status\s*Perjalanan/i.test(c)));
+    if (hasInfoHeader) {
+      for (const r of rows) {
+        if (r.length >= 2 && r[0] && r[1] && !/Pengajuan Surat Tugas/i.test(r[0])) {
+          info[r[0].toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = r[1];
+        }
+        if (r.length >= 4 && r[2] && r[3]) {
+          info[r[2].toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = r[3];
+        }
+      }
+      continue;
+    }
+
+    // 2. Tabel Rincian Biaya (Rincian | Hari | Biaya | Total Biaya)
+    const hasRincianHeader = rows.some((r) => r[0] === 'Rincian' && r.some((c) => /Total\s*Biaya/i.test(c)));
+    if (hasRincianHeader) {
+      for (const r of rows) {
+        const nama = r[0] || '';
+        if (!nama || /^Rincian$/i.test(nama)) continue;
+        if (/^TOTAL$/i.test(nama)) {
+          totalBiaya = parseIdrFloat(r[r.length - 1]);
+          continue;
+        }
+        const hari = r.length >= 4 ? (r[1] || '') : '';
+        const biaya = r.length >= 4 ? parseIdrFloat(r[2]) : 0;
+        const rowTotal = parseIdrFloat(r[r.length - 1]);
+        rincian.push({ nama, hari, biaya, total_biaya: rowTotal });
+      }
+      continue;
+    }
+
+    // 3. Tabel Comment
+    const hasCommentHeader = rows[0]?.[0] === 'Comment';
+    if (hasCommentHeader && rows.length > 1) {
+      const comments = rows.slice(1).map((r) => r.slice(1).filter(Boolean).join(' ')).filter(Boolean);
+      if (comments.length > 0) comment = comments.join(' • ');
+    }
+  }
+
+  if (totalBiaya === 0 && rincian.length > 0) {
+    totalBiaya = rincian.reduce((sum, it) => sum + (Number(it.total_biaya) || 0), 0);
+  }
+
+  return { info, rincian, total_biaya: totalBiaya, comment };
+}
+
+/**
+ * Tarik cepat detail Pengajuan ST (/ess/form_pengajuandinas.php?id=...)
+ */
+export async function fetchPengajuanDetailFast(username, password, existingCookies = null, detailPath = '') {
+  if (!detailPath) throw new Error('Detail path pengajuan tidak tersedia.');
+  const targetUrl = detailPath.startsWith('http')
+    ? detailPath
+    : `${BASE_URL}${detailPath.startsWith('/') ? '' : '/ess/'}${detailPath}`;
+  return withBitrixCookie(username, password, existingCookies, async (cookie) => {
+    const html = await fetchPageHtml(targetUrl, cookie, LIST_PENGAJUAN_URL, 15000);
+    const detail = parsePengajuanDetailHtml(html);
+    return { detail };
+  });
+}
+
 export async function fetchWorkOrdersFromBP(username, password, existingCookies = null, options = {}) {
   const result = await syncBitrixData(username, password, existingCookies, { skipSt: true, ...options });
   return {

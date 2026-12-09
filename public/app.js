@@ -2591,19 +2591,23 @@ function renderFullWoPickerList(filterKeyword = '') {
   if (!container) return;
   container.innerHTML = '';
 
-  const currentSelectedNum = activeWoPickerTarget === 'manual'
-    ? document.getElementById('manual-wo')?.value?.trim()
-    : (activeWoPickerTarget === 'pengajuan'
-        ? document.getElementById('pengajuan-wo-number')?.value?.trim()
-        : (activeWoPickerTarget.startsWith('lembur-row-')
-            ? getLemburRowWoNumber(Number(activeWoPickerTarget.replace('lembur-row-', '')))
-        : (activeWoPickerTarget === 'camera'
-            ? document.getElementById('camera-wo-input')?.value?.trim()
-            : (activeWoPickerTarget === 'edit-expense'
-                ? document.getElementById('edit-exp-wo')?.value?.trim()
-                : (activeWoPickerTarget.startsWith('split-day-')
-                    ? document.querySelector(`input[data-split-wo-for="${activeWoPickerTarget.replace('split-day-', '')}"]`)?.value?.trim()
-                    : document.getElementById('input-wo-number')?.value?.trim())))));
+  const woInputIdByTarget = {
+    manual: 'manual-wo',
+    pengajuan: 'pengajuan-wo-number',
+    camera: 'camera-wo-input',
+    'edit-expense': 'edit-exp-wo',
+    voice: 'voice-edit-wo'
+  };
+  let currentSelectedNum = '';
+  if (activeWoPickerTarget.startsWith('lembur-row-')) {
+    currentSelectedNum = getLemburRowWoNumber(Number(activeWoPickerTarget.replace('lembur-row-', '')));
+  } else if (activeWoPickerTarget.startsWith('split-day-')) {
+    const dayId = activeWoPickerTarget.replace('split-day-', '');
+    currentSelectedNum = document.querySelector(`input[data-split-wo-for="${dayId}"]`)?.value?.trim() || '';
+  } else {
+    const targetId = woInputIdByTarget[activeWoPickerTarget] || 'input-wo-number';
+    currentSelectedNum = document.getElementById(targetId)?.value?.trim() || '';
+  }
 
   // Opsi 1: Kosongkan / Tanpa WO
   const emptyCard = document.createElement('div');
@@ -2641,6 +2645,8 @@ function renderFullWoPickerList(filterKeyword = '') {
       applySelectedWoToCamera('', '', true);
     } else if (activeWoPickerTarget === 'edit-expense') {
       updateEditExpWoCard('', true);
+    } else if (activeWoPickerTarget === 'voice') {
+      applySelectedWoToVoice('');
     } else if (activeWoPickerTarget === 'split-all') {
       applySelectedWoToAllSplitDays('');
     } else if (activeWoPickerTarget.startsWith('split-day-')) {
@@ -2726,6 +2732,8 @@ function renderFullWoPickerList(filterKeyword = '') {
         applySelectedWoToCamera(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`, true);
       } else if (activeWoPickerTarget === 'edit-expense') {
         updateEditExpWoCard(wo.wo_number, true);
+      } else if (activeWoPickerTarget === 'voice') {
+        applySelectedWoToVoice(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`);
       } else if (activeWoPickerTarget === 'split-all') {
         applySelectedWoToAllSplitDays(wo.wo_number);
       } else if (activeWoPickerTarget.startsWith('split-day-')) {
@@ -2739,6 +2747,17 @@ function renderFullWoPickerList(filterKeyword = '') {
 
     container.appendChild(card);
   });
+}
+
+function applySelectedWoToVoice(woNum, fullDetail = '') {
+  const inp = document.getElementById('voice-edit-wo');
+  const btn = document.getElementById('voice-wo-picker-btn');
+  const lbl = document.getElementById('voice-wo-picker-label');
+  const cleanWo = String(woNum || '').trim();
+  if (inp) inp.value = cleanWo;
+  if (parsedVoiceExpense) parsedVoiceExpense.wo_number = cleanWo;
+  if (lbl) lbl.textContent = cleanWo ? (fullDetail || cleanWo) : 'Pilih WO...';
+  if (btn) btn.classList.toggle('has-wo', Boolean(cleanWo));
 }
 
 function applySelectedWoToManual(woNum, fullDetail) {
@@ -3177,7 +3196,7 @@ function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '') {
   if (catEl) catEl.value = expense.category || 'Fuel';
   if (amtEl) amtEl.value = expense.amount > 0 ? String(expense.amount) : '';
   if (dateEl) dateEl.value = expense.date || getTodayDateStr();
-  if (woEl) woEl.value = expense.wo_number || '';
+  applySelectedWoToVoice(expense.wo_number || '');
   if (notesEl) notesEl.value = expense.keterangan || '';
 
   if (noteEl) {
@@ -4001,6 +4020,10 @@ function setupEventListeners() {
     }
     await checkUnassignedExpenses();
   };
+
+  document.getElementById('voice-wo-picker-btn')?.addEventListener('click', () => {
+    openWoPickerFor('voice', 'modal-voice');
+  });
 
   document.getElementById('btn-retry-voice').onclick = async () => {
     const retryBtn = document.getElementById('btn-retry-voice');
@@ -6757,58 +6780,38 @@ function renderPengajuanPickerList(container, countLabel, query) {
   }
 
   const cardsHtml = filtered.map((item) => {
-    const status = (item.status || 'PENDING').toUpperCase();
-    const isDraft = item.source === 'LOCAL' || status === 'DRAFT';
+    const meta = getPengajuanBadgeMeta(item);
     const days = getPengajuanDayCount(item.start_date, item.end_date);
-
-    let badgeHtml = '<span style="font-size:10px; background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:2px 7px; border-radius:8px; font-weight:800;">⏳ MENUNGGU</span>';
-    let cardBorder = '1.5px solid #fde68a';
-    let cardBg = '#fffdf7';
-    if (status === 'APPROVED') {
-      badgeHtml = '<span style="font-size:10px; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 7px; border-radius:8px; font-weight:800;">✅ APPROVED</span>';
-      cardBorder = '1px solid #bbf7d0';
-      cardBg = '#ffffff';
-    } else if (status === 'DECLINED' || status === 'CANCELED') {
-      badgeHtml = `<span style="font-size:10px; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:2px 7px; border-radius:8px; font-weight:800;">⚠️ ${status === 'CANCELED' ? 'DIBATALKAN' : 'DITOLAK'}</span>`;
-      cardBorder = '1px solid #fecaca';
-      cardBg = '#fffafa';
-    } else if (isDraft) {
-      badgeHtml = '<span style="font-size:10px; background:var(--bp-orange-light); color:var(--bp-orange-dark); border:1px solid var(--bp-orange-border); padding:2px 7px; border-radius:8px; font-weight:800;">📝 DRAFT LOKAL</span>';
-      cardBorder = '1.5px solid var(--bp-orange-border)';
-      cardBg = '#ffffff';
-    }
 
     const essLink = item.detail_path
       ? (item.detail_path.startsWith('http') ? item.detail_path : `https://apps.binapertiwi.co.id${item.detail_path.startsWith('/') ? '' : '/ess/'}${item.detail_path}`)
       : 'https://apps.binapertiwi.co.id/ess/form_pengajuandinas.php?id=0';
 
     const locText = [item.customer, item.lokasi].filter(Boolean).join(' • ');
-    const actionRow = isDraft
-      ? `<div style="display:flex; gap:6px; margin-top:6px;">
-           <button type="button" onclick="editPengajuanDraft(${item.id})" style="flex:1; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:11px; font-weight:750; padding:6px 8px; border-radius:9px; cursor:pointer;">✏️ Edit</button>
-           <button type="button" onclick="submitPengajuanDraft(${item.id})" style="flex:1.4; border:0; background:var(--bp-orange); color:#fff; font-size:11px; font-weight:800; padding:6px 8px; border-radius:9px; cursor:pointer;">🚀 Submit Bitrix</button>
-           <button type="button" onclick="deletePengajuanDraft(${item.id})" style="border:1px solid #fecaca; background:#fef2f2; color:#dc2626; font-size:11px; font-weight:800; padding:6px 9px; border-radius:9px; cursor:pointer;">🗑️</button>
+    const actionRow = meta.isDraft
+      ? `<div style="display:flex; gap:6px; margin-top:4px;" onclick="event.stopPropagation()">
+           <button type="button" onclick="event.stopPropagation(); editPengajuanDraft(${item.id})" style="flex:1; min-height:36px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:11.5px; font-weight:750; padding:6px 8px; border-radius:10px; cursor:pointer;">✏️ Edit</button>
+           <button type="button" onclick="event.stopPropagation(); submitPengajuanDraft(${item.id})" style="flex:1.4; min-height:36px; border:0; background:#1b2552; color:#fff; font-size:11.5px; font-weight:800; padding:6px 8px; border-radius:10px; cursor:pointer;">🚀 Submit Bitrix</button>
+           <button type="button" onclick="event.stopPropagation(); deletePengajuanDraft(${item.id})" style="min-height:36px; border:1px solid #fecaca; background:#fef2f2; color:#dc2626; font-size:11.5px; font-weight:800; padding:6px 10px; border-radius:10px; cursor:pointer;" aria-label="Hapus draft">🗑️</button>
          </div>`
-      : `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:4px;">
+      : `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px;">
            <div style="flex:1; min-width:0;">${renderApprovalProgressBar(item.raw_status, item.status)}</div>
-           <a href="${escapeHtml(essLink)}" target="_blank" rel="noopener" style="font-size:11px; font-weight:800; color:#2563eb; text-decoration:none; white-space:nowrap; flex-shrink:0;">ESS ↗</a>
+           <span class="pengajuan-card__chevron">Detail ›</span>
          </div>`;
 
     return `
-      <div style="border:${cardBorder}; background:${cardBg}; border-radius:16px; padding:12px 14px; display:flex; flex-direction:column; gap:5px; box-shadow:0 2px 8px rgba(15,23,42,0.03);">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <span style="font-weight:850; font-size:12.5px; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-            ${escapeHtml(item.st_number || 'Draft Pengajuan Baru')}
-          </span>
-          ${badgeHtml}
+      <div class="pengajuan-card ${meta.cardClass}" role="button" tabindex="0"
+           onclick="openPengajuanDetailSheet(${item.id})"
+           onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPengajuanDetailSheet(${item.id});}">
+        <div class="pengajuan-card__top">
+          <span class="pengajuan-card__number">${escapeHtml(item.st_number || 'Draft Pengajuan Baru')}</span>
+          <span class="pengajuan-badge ${meta.badgeClass}">${meta.label}</span>
         </div>
-        <div style="font-size:13px; font-weight:750; color:#1e293b; line-height:1.35;">
-          ${escapeHtml(item.keperluan || 'Dinas Lapangan')}
-        </div>
-        ${locText ? `<div style="font-size:11.5px; color:#475569; font-weight:600;">📍 ${escapeHtml(locText)}</div>` : ''}
-        <div style="display:flex; justify-content:space-between; align-items:center; padding-top:5px; border-top:1px solid #f1f5f9; font-size:11.5px; color:var(--muted);">
-          <span>📅 ${formatIsoShortId(item.start_date)} – ${formatIsoShortId(item.end_date)}</span>
-          <span style="font-weight:800; background:#f1f5f9; color:#334155; padding:2px 7px; border-radius:6px;">${days} Hari</span>
+        <div class="pengajuan-card__title">${escapeHtml(item.keperluan || 'Dinas Lapangan')}</div>
+        ${locText ? `<div class="pengajuan-card__meta"><span>📍</span><span>${escapeHtml(locText)}</span></div>` : ''}
+        <div class="pengajuan-card__footer">
+          <span class="pengajuan-card__date">📅 ${formatIsoShortId(item.start_date)} – ${formatIsoShortId(item.end_date)}</span>
+          <span class="pengajuan-card__days">${days} Hari</span>
         </div>
         ${actionRow}
       </div>
@@ -6817,6 +6820,260 @@ function renderPengajuanPickerList(container, countLabel, query) {
 
   container.innerHTML = syncHintHtml + cardsHtml;
 }
+
+function getPengajuanBadgeMeta(item) {
+  const status = (item?.status || 'PENDING').toUpperCase();
+  const isDraft = item?.source === 'LOCAL' || status === 'DRAFT';
+  if (status === 'APPROVED') {
+    return { status, isDraft: false, label: 'Disetujui', badgeClass: 'pengajuan-badge--approved', cardClass: 'pengajuan-card--approved' };
+  }
+  if (status === 'DECLINED' || status === 'CANCELED') {
+    return {
+      status,
+      isDraft: false,
+      label: status === 'CANCELED' ? 'Dibatalkan' : 'Ditolak',
+      badgeClass: 'pengajuan-badge--declined',
+      cardClass: 'pengajuan-card--declined',
+    };
+  }
+  if (isDraft) {
+    return { status, isDraft: true, label: 'Draft Lokal', badgeClass: 'pengajuan-badge--draft', cardClass: 'pengajuan-card--draft' };
+  }
+  return { status, isDraft: false, label: 'Menunggu', badgeClass: 'pengajuan-badge--pending', cardClass: 'pengajuan-card--pending' };
+}
+
+window.openDeclaredStFromPengajuan = function(stId) {
+  closeModal('modal-pengajuan-detail');
+  if (typeof loadStDetail === 'function') {
+    loadStDetail(stId);
+  }
+};
+
+window.openPengajuanDetailSheet = function(pengajuanId) {
+  const item = (Array.isArray(cachedPengajuanList) ? cachedPengajuanList : []).find((p) => Number(p.id) === Number(pengajuanId));
+  const bodyEl = document.getElementById('pengajuan-detail-body');
+  if (!item || !bodyEl) return;
+
+  const meta = getPengajuanBadgeMeta(item);
+  const days = getPengajuanDayCount(item.start_date, item.end_date);
+  const essLink = item.detail_path
+    ? (item.detail_path.startsWith('http') ? item.detail_path : `https://apps.binapertiwi.co.id${item.detail_path.startsWith('/') ? '' : '/ess/'}${item.detail_path}`)
+    : 'https://apps.binapertiwi.co.id/ess/list_pengajuandinas.php';
+
+  const matchingDeclaredSt = item.st_number
+    ? (Array.isArray(cachedStPickerList) ? cachedStPickerList : []).find((st) => st.st_number === item.st_number)
+    : null;
+
+  const rows = [
+    { label: 'Keperluan', value: item.keperluan || 'Dinas Lapangan' },
+    { label: 'Customer', value: item.customer || '-' },
+    { label: 'Lokasi', value: item.lokasi || '-' },
+    item.wo_number ? { label: 'Work Order', value: item.wo_number } : null,
+    { label: 'Pemohon', value: [item.pemohon, item.nrp].filter(Boolean).join(' • ') || '-' },
+    item.dept ? { label: 'Departemen', value: item.dept } : null,
+    Number(item.upd_amount) > 0
+      ? { label: 'Estimasi UPD', value: `Rp ${new Intl.NumberFormat('id-ID').format(Number(item.upd_amount))}` }
+      : null,
+    item.transport_type ? { label: 'Transportasi', value: item.transport_type } : null,
+    item.trip_type ? { label: 'Jenis Dinas', value: item.trip_type } : null,
+    (item.synced_at || item.updated_at)
+      ? { label: 'Update Terakhir', value: String(item.synced_at || item.updated_at).replace('T', ' ').slice(0, 16) }
+      : null,
+  ].filter(Boolean);
+
+  const rowsHtml = rows.map((r) => `
+    <div class="pengajuan-detail-row">
+      <span class="pengajuan-detail-row__label">${escapeHtml(r.label)}</span>
+      <span class="pengajuan-detail-row__value">${escapeHtml(r.value)}</span>
+    </div>
+  `).join('');
+
+  const progressHtml = !meta.isDraft
+    ? `<div class="pengajuan-detail-progress">
+         ${renderApprovalProgressBar(item.raw_status, item.status)}
+         ${item.raw_status ? `<div class="pengajuan-detail-progress__raw">${escapeHtml(item.raw_status)}</div>` : ''}
+       </div>`
+    : '';
+
+  let actionsHtml = '';
+  if (meta.isDraft) {
+    actionsHtml = `
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--secondary" onclick="closeModal('modal-pengajuan-detail'); editPengajuanDraft(${item.id});">✏️ Edit Draft</button>
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--primary" onclick="closeModal('modal-pengajuan-detail'); submitPengajuanDraft(${item.id});">🚀 Submit Bitrix</button>
+    `;
+  } else if (matchingDeclaredSt) {
+    actionsHtml = `
+      <a href="${escapeHtml(essLink)}" target="_blank" rel="noopener" class="pengajuan-detail-btn pengajuan-detail-btn--secondary">ESS ↗</a>
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--primary" onclick="openDeclaredStFromPengajuan(${matchingDeclaredSt.id})">Buka Deklarasi ST →</button>
+    `;
+  } else {
+    actionsHtml = `
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--secondary" onclick="closeModal('modal-pengajuan-detail')">Tutup</button>
+      <a href="${escapeHtml(essLink)}" target="_blank" rel="noopener" class="pengajuan-detail-btn pengajuan-detail-btn--primary">Buka di ESS ↗</a>
+    `;
+  }
+
+  bodyEl.innerHTML = `
+    <div class="pengajuan-detail-header">
+      <div style="min-width:0;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="pengajuan-badge ${meta.badgeClass}">${meta.label}</span>
+          <span class="pengajuan-detail-sub">${escapeHtml(item.st_number || 'Draft Lokal')}</span>
+        </div>
+        <h3 id="pengajuan-detail-title" class="pengajuan-detail-title">${escapeHtml(item.keperluan || 'Detail Pengajuan ST')}</h3>
+      </div>
+      <button type="button" class="pengajuan-detail-close" onclick="closeModal('modal-pengajuan-detail')" aria-label="Tutup detail">✕</button>
+    </div>
+
+    <div class="pengajuan-detail-summary">
+      <div>
+        <div class="pengajuan-detail-summary__label">Periode Dinas</div>
+        <div class="pengajuan-detail-summary__dates">${formatIsoShortId(item.start_date)} – ${formatIsoShortId(item.end_date)}</div>
+      </div>
+      <span class="pengajuan-detail-summary__pill">${days} Hari</span>
+    </div>
+
+    ${progressHtml}
+
+    <div class="pengajuan-detail-list">
+      ${rowsHtml}
+    </div>
+
+    <div id="pengajuan-extra-info-container"></div>
+    ${!meta.isDraft && item.detail_path ? '<div id="pengajuan-rincian-container"></div>' : ''}
+
+    <div class="pengajuan-detail-actions">
+      ${actionsHtml}
+    </div>
+  `;
+
+  openModal('modal-pengajuan-detail');
+  if (!meta.isDraft && item.detail_path) {
+    loadPengajuanEssDetail(item.id, false);
+  }
+};
+
+function formatPengajuanRp(val) {
+  return `Rp ${new Intl.NumberFormat('id-ID').format(Math.round(Number(val) || 0))}`;
+}
+
+window.togglePengajuanZeroItems = function(btn) {
+  const wrap = document.getElementById('pengajuan-rincian-zero-wrap');
+  if (!wrap) return;
+  const hidden = wrap.style.display === 'none';
+  wrap.style.display = hidden ? 'block' : 'none';
+  btn.textContent = hidden ? 'Sembunyikan item Rp 0' : `Lihat ${wrap.dataset.count || ''} item Rp 0 lainnya`;
+};
+
+window.loadPengajuanEssDetail = async function(pengajuanId, forceRefresh = false) {
+  const rincianEl = document.getElementById('pengajuan-rincian-container');
+  const extraEl = document.getElementById('pengajuan-extra-info-container');
+  if (!rincianEl) return;
+
+  rincianEl.innerHTML = `
+    <div class="pengajuan-rincian-card">
+      <div class="pengajuan-rincian-header">
+        <span class="pengajuan-rincian-title">Rincian Biaya Pengajuan</span>
+        <span style="font-size:11px; color:#64748b; font-weight:600;">Memuat...</span>
+      </div>
+      <div class="pengajuan-rincian-skeleton">
+        <div class="pengajuan-rincian-skeleton__bar" style="width:82%;"></div>
+        <div class="pengajuan-rincian-skeleton__bar" style="width:65%;"></div>
+        <div class="pengajuan-rincian-skeleton__bar" style="width:74%;"></div>
+      </div>
+    </div>
+  `;
+
+  try {
+    const res = await fetch(`/api/pengajuan-st/${pengajuanId}/detail${forceRefresh ? '?refresh=1' : ''}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memuat rincian');
+
+    const detail = data.detail;
+    if (!detail) {
+      rincianEl.innerHTML = '';
+      return;
+    }
+
+    if (extraEl && detail.info) {
+      const extraRows = [
+        detail.info.akomodasi ? { label: 'Akomodasi', value: detail.info.akomodasi } : null,
+        detail.info.status_perjalanan ? { label: 'Status Perjalanan', value: detail.info.status_perjalanan } : null,
+        detail.info.keterangan ? { label: 'Keterangan', value: detail.info.keterangan } : null,
+        detail.info.tanggal_pengajuan ? { label: 'Tgl Pengajuan', value: detail.info.tanggal_pengajuan } : null,
+        detail.comment ? { label: 'Catatan ESS', value: detail.comment } : null,
+      ].filter(Boolean);
+
+      extraEl.innerHTML = extraRows.length > 0
+        ? `<div class="pengajuan-detail-list">
+             ${extraRows.map((r) => `
+               <div class="pengajuan-detail-row">
+                 <span class="pengajuan-detail-row__label">${escapeHtml(r.label)}</span>
+                 <span class="pengajuan-detail-row__value">${escapeHtml(r.value)}</span>
+               </div>
+             `).join('')}
+           </div>`
+        : '';
+    }
+
+    const items = Array.isArray(detail.rincian) ? detail.rincian : [];
+    const nonZero = items.filter((it) => Number(it.total_biaya) > 0 || Number(it.biaya) > 0);
+    const zeroOnly = items.filter((it) => Number(it.total_biaya) <= 0 && Number(it.biaya) <= 0);
+
+    const renderRow = (it, muted = false) => {
+      const subParts = [];
+      if (it.hari) subParts.push(it.hari.replace(/@$/, '').trim());
+      if (Number(it.biaya) > 0) subParts.push(`@ ${formatPengajuanRp(it.biaya)}`);
+      const subHtml = subParts.length > 0
+        ? `<div class="pengajuan-rincian-row__sub">${escapeHtml(subParts.join(' • '))}</div>`
+        : '';
+      return `
+        <div class="pengajuan-rincian-row ${muted ? 'pengajuan-rincian-row--muted' : ''}">
+          <div style="min-width:0;">
+            <div class="pengajuan-rincian-row__name">${escapeHtml(it.nama)}</div>
+            ${subHtml}
+          </div>
+          <div class="pengajuan-rincian-row__amount">${formatPengajuanRp(it.total_biaya)}</div>
+        </div>
+      `;
+    };
+
+    const activeHtml = nonZero.length > 0
+      ? nonZero.map((it) => renderRow(it, false)).join('')
+      : '<div style="padding:12px 14px; font-size:12px; color:#64748b;">Tidak ada komponen biaya bernilai &gt; Rp 0.</div>';
+
+    const zeroHtml = zeroOnly.length > 0
+      ? `<div id="pengajuan-rincian-zero-wrap" data-count="${zeroOnly.length}" style="display:none;">
+           ${zeroOnly.map((it) => renderRow(it, true)).join('')}
+         </div>
+         <button type="button" class="pengajuan-rincian-toggle" onclick="togglePengajuanZeroItems(this)">
+           Lihat ${zeroOnly.length} item Rp 0 lainnya
+         </button>`
+      : '';
+
+    rincianEl.innerHTML = `
+      <div class="pengajuan-rincian-card">
+        <div class="pengajuan-rincian-header">
+          <span class="pengajuan-rincian-title">Rincian Biaya Pengajuan</span>
+          <button type="button" class="pengajuan-rincian-refresh" onclick="loadPengajuanEssDetail(${pengajuanId}, true)">↻ Refresh</button>
+        </div>
+        ${activeHtml}
+        ${zeroHtml}
+        <div class="pengajuan-rincian-total">
+          <span class="pengajuan-rincian-total__label">TOTAL PENGAJUAN</span>
+          <span class="pengajuan-rincian-total__amount">${formatPengajuanRp(detail.total_biaya)}</span>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    rincianEl.innerHTML = `
+      <div class="pengajuan-rincian-card" style="padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <span style="font-size:12px; color:#bb3434; font-weight:600;">Gagal memuat rincian: ${escapeHtml(err.message)}</span>
+        <button type="button" class="pengajuan-rincian-refresh" onclick="loadPengajuanEssDetail(${pengajuanId}, true)">Coba Lagi</button>
+      </div>
+    `;
+  }
+};
 
 // ==================== MODULE: FORM PENGAJUAN ST ====================
 let pengajuanCalMonth = new Date().getMonth();
@@ -9538,7 +9795,7 @@ function syncEditorRowsFromMonthCandidates(options = {}) {
       dayName: c.day_name,
       startTime: c.start_time,
       endTime: c.end_time,
-      minStart: c.start_time,
+      minStart: c.min_start_time || c.start_time,
       maxEnd: c.end_time,
       clockIn: c.clock_in || '',
       clockOut: c.clock_out || '',
@@ -9563,7 +9820,7 @@ function syncEditorRowsFromMonthCandidates(options = {}) {
         dayName: it.day_name || cand?.day_name || '',
         startTime: cand?.start_time || it.start_time,
         endTime: cand?.end_time || it.end_time,
-        minStart: cand?.start_time || '',
+        minStart: cand?.min_start_time || cand?.start_time || '',
         maxEnd: cand?.end_time || '',
         clockIn: it.source_clock_in || cand?.clock_in || '',
         clockOut: it.source_clock_out || cand?.clock_out || '',
@@ -9695,6 +9952,11 @@ function renderLemburReadyCards() {
     const validDur = rowCheck.valid;
     const isDraftRow = Boolean(row.is_draft && row.draft_id);
     const cardCls = `lembur-card-active${isSelected ? (validDur ? ' selected' : ' invalid') : ' unselected'}${isDraftRow ? ' is-draft' : ''}`;
+    const workDow = row.work_date ? new Date(`${row.work_date}T00:00:00Z`).getUTCDay() : -1;
+    const defaultWorkStart = workDow === 5 ? '17:30' : '17:00';
+    const earlyMinStart = (!isHol && row.min_start_time && lemburTimeToMinutes(row.min_start_time) < lemburTimeToMinutes(defaultWorkStart))
+      ? row.min_start_time
+      : '';
     return `
       <div class="${cardCls}">
         <div class="lembur-card-head">
@@ -9721,7 +9983,7 @@ function renderLemburReadyCards() {
               <input type="date" class="lembur-row-date" data-idx="${idx}" value="${escapeHtml(row.work_date || '')}" />
             </div>` : ''}
           <div class="lembur-time-box">
-            <label>Jam Mulai (24j)</label>
+            <label>Jam Mulai (24j)${earlyMinStart ? ` &middot; <span class="lembur-early-min-hint">${escapeHtml(earlyMinStart)}</span>` : ''}</label>
             <input type="text" inputmode="numeric" maxlength="5" placeholder="17:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" class="lembur-row-start" data-idx="${idx}" value="${escapeHtml(row.start_time || '')}" />
           </div>
           <div class="lembur-time-box">

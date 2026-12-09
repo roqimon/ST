@@ -563,6 +563,8 @@ export async function fetchLemburHistoryFast({
   maxDetails = 20,
   selfOnly = true,
   selfNrp = '',
+  pageOneOnly = false,
+  targetNoRegistrasi = '',
 } = {}) {
   const targetPeriode = String(periode || '').trim().toLowerCase();
   const targetNrp = String(selfNrp || '').trim();
@@ -602,22 +604,24 @@ export async function fetchLemburHistoryFast({
   }
 
   const allListRows = [...firstPage.rows];
-  const visitedPages = new Set([LIST_LEMBUR_URL]);
-  const extraUrls = [];
-  for (const relUrl of firstPage.pageUrls) {
-    const fullUrl = relUrl.startsWith('http') ? relUrl : `${BASE_URL}${relUrl}`;
-    if (visitedPages.has(fullUrl)) continue;
-    visitedPages.add(fullUrl);
-    extraUrls.push(fullUrl);
-  }
+  if (!pageOneOnly) {
+    const visitedPages = new Set([LIST_LEMBUR_URL]);
+    const extraUrls = [];
+    for (const relUrl of firstPage.pageUrls) {
+      const fullUrl = relUrl.startsWith('http') ? relUrl : `${BASE_URL}${relUrl}`;
+      if (visitedPages.has(fullUrl)) continue;
+      visitedPages.add(fullUrl);
+      extraUrls.push(fullUrl);
+    }
 
-  if (extraUrls.length > 0) {
-    const extraHtmls = await Promise.all(
-      extraUrls.map((u) => fetchHtml(u, activeCookies, 20000).catch(() => ''))
-    );
-    for (const h of extraHtmls) {
-      if (!h || isLoginHtml(h)) continue;
-      allListRows.push(...parseLemburListHtml(h).rows);
+    if (extraUrls.length > 0) {
+      const extraHtmls = await Promise.all(
+        extraUrls.map((u) => fetchHtml(u, activeCookies, 20000).catch(() => ''))
+      );
+      for (const h of extraHtmls) {
+        if (!h || isLoginHtml(h)) continue;
+        allListRows.push(...parseLemburListHtml(h).rows);
+      }
     }
   }
 
@@ -633,13 +637,23 @@ export async function fetchLemburHistoryFast({
     return true;
   });
 
+  const targetReg = String(targetNoRegistrasi || '').trim().toUpperCase();
   const dedupedSpl = [];
   const seenIds = new Set();
   for (const r of filteredRows) {
     if (!r.ess_lembur_id || seenIds.has(r.ess_lembur_id)) continue;
+    if (targetReg && String(r.no_registrasi || '').trim().toUpperCase() !== targetReg) continue;
     seenIds.add(r.ess_lembur_id);
     dedupedSpl.push(r);
     if (dedupedSpl.length >= maxDetails) break;
+  }
+  if (dedupedSpl.length === 0 && targetReg) {
+    for (const r of filteredRows) {
+      if (!r.ess_lembur_id || seenIds.has(r.ess_lembur_id)) continue;
+      seenIds.add(r.ess_lembur_id);
+      dedupedSpl.push(r);
+      if (dedupedSpl.length >= maxDetails) break;
+    }
   }
 
   const splList = [];

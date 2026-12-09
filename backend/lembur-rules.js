@@ -22,6 +22,14 @@ export function timeToMinutes(hhmm) {
   return h * 60 + min;
 }
 
+export function minutesToTime(totalMinutes) {
+  if (!Number.isFinite(totalMinutes)) return '';
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export function getDayInfo(workDateIso, holidayMap = new Map()) {
   const m = String(workDateIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) {
@@ -113,6 +121,7 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
     clock_out_status: clockOutStatus,
     duration_raw: record.duration || '',
     start_time: '',
+    min_start_time: '',
     end_time: '',
     duration_minutes: 0,
     istirahat_minutes: 0,
@@ -143,13 +152,24 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
   }
 
   let startTime = '';
+  let minStartTime = '';
   if (dayInfo.isHoliday) {
     if (!clockIn || clockIn === '00:00') {
       return { ...base, reason: 'Check in tidak tercatat' };
     }
     startTime = clockIn;
+    minStartTime = clockIn;
   } else {
     startTime = dayInfo.dow === 5 ? '17:30' : '17:00';
+    const defaultStartMin = timeToMinutes(startTime);
+    const clockInMin = timeToMinutes(clockIn);
+    // Jika masuk > 1 jam lebih awal dari 08:00, beri batas geser manual (17:00 - selisih pagi)
+    if (clockIn && clockIn !== '00:00' && clockInMin !== null && (8 * 60 - clockInMin) > 60) {
+      const earlyDiffMin = 8 * 60 - clockInMin;
+      minStartTime = minutesToTime(Math.max(0, defaultStartMin - earlyDiffMin));
+    } else {
+      minStartTime = startTime;
+    }
   }
 
   const metrics = computeOvertimeMetrics({
@@ -159,16 +179,21 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
     holidayMap,
   });
 
-  if (metrics.duration_minutes < 60) {
+  const endMin = timeToMinutes(clockOut);
+  const minStartMin = timeToMinutes(minStartTime);
+  const maxPossibleMinutes = (endMin !== null && minStartMin !== null) ? (endMin - minStartMin) : 0;
+
+  if (metrics.duration_minutes < 60 && maxPossibleMinutes < 60) {
     return {
       ...base,
       ...metrics,
       start_time: startTime,
+      min_start_time: minStartTime,
       end_time: clockOut,
       eligible: false,
-      reason: metrics.duration_minutes <= 0
-        ? `Pulang sebelum batas lembur (${startTime})`
-        : `Durasi ${metrics.duration_minutes} menit (kurang dari minimal 1 jam)`,
+      reason: maxPossibleMinutes <= 0
+        ? `Pulang sebelum batas lembur (${minStartTime})`
+        : `Durasi ${maxPossibleMinutes} menit (kurang dari minimal 1 jam)`,
     };
   }
 
@@ -176,6 +201,7 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
     ...base,
     ...metrics,
     start_time: startTime,
+    min_start_time: minStartTime,
     end_time: clockOut,
     eligible: true,
     reason: dayInfo.isHoliday

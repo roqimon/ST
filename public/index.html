@@ -1038,10 +1038,14 @@
           <span>Tanggal (Otomatis)</span>
           <input type="date" id="voice-edit-date">
         </label>
-        <label class="voice-field">
+        <div class="voice-field">
           <span>No. WO (Opsional)</span>
-          <input type="text" id="voice-edit-wo" inputmode="numeric" placeholder="(Sesuai ST)">
-        </label>
+          <input type="hidden" id="voice-edit-wo">
+          <button type="button" id="voice-wo-picker-btn" class="voice-wo-picker-btn">
+            <span id="voice-wo-picker-label" class="voice-wo-picker-label">Pilih WO...</span>
+            <span class="voice-wo-picker-chevron">▾</span>
+          </button>
+        </div>
       </div>
       <div id="voice-ai-note" class="voice-ai-note" style="display:none;"></div>
     </div>
@@ -1711,6 +1715,14 @@
   </div>
 </div>
 
-<script src="app.js?v=20261207_2245"></script>
+<!-- ==================== MODAL DETAIL PENGAJUAN ST ==================== -->
+<div class="modal-overlay" id="modal-pengajuan-detail" role="dialog" aria-modal="true" aria-labelledby="pengajuan-detail-title">
+  <div class="modal-sheet pengajuan-detail-sheet">
+    <div class="modal-handle"></div>
+    <div id="pengajuan-detail-body" class="pengajuan-detail-body"></div>
+  </div>
+</div>
+
+<script src="app.js?v=20261209_0950"></script>
 </body>
 </html>

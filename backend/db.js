@@ -343,6 +343,12 @@ export function initDatabase() {
     db.exec('ALTER TABLE deklarasi_jobs ADD COLUMN auto_submit INTEGER DEFAULT 0;');
   }
 
+  // Auto-migration columns for pengajuan_st table
+  const pengColumns = db.prepare('PRAGMA table_info(pengajuan_st)').all().map(c => c.name);
+  if (!pengColumns.includes('detail_json')) {
+    db.exec('ALTER TABLE pengajuan_st ADD COLUMN detail_json TEXT;');
+  }
+
   // Indexes untuk menjaga query tetap cepat seiring bertambahnya data
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_work_orders_user_created ON work_orders(user_id, bp_created_at DESC, id DESC);
