@@ -737,6 +737,31 @@ function renderHomeExpenseList() {
 }
 
 async function loadStDetail(stId) {
+  window.isViewingNonSt = false;
+  const balanceSec = document.querySelector('section.balance');
+  if (balanceSec) {
+    balanceSec.style.borderColor = '';
+    balanceSec.style.background = '';
+  }
+  const badgeEl = document.getElementById('st-number-badge');
+  if (badgeEl) {
+    badgeEl.style.background = '';
+    badgeEl.style.color = '';
+    badgeEl.style.borderColor = '';
+  }
+  const remainLabelEl = document.querySelector('.balance-remain-label');
+  if (remainLabelEl) remainLabelEl.textContent = 'Sisa Dana';
+  const splitLabels = document.querySelectorAll('section.balance .balance-split .balance-col .label');
+  if (splitLabels[0]) splitLabels[0].textContent = 'Uang Muka';
+  if (splitLabels[1]) splitLabels[1].textContent = 'Terpakai';
+  const fillEl = document.getElementById('st-usage-fill');
+  if (fillEl) fillEl.style.background = '';
+  const btnDeklarasiReset = document.getElementById('btn-deklarasi-action');
+  if (btnDeklarasiReset) {
+    btnDeklarasiReset.innerHTML = '<span>🚀</span><span>Ajukan Deklarasi ST</span>';
+    btnDeklarasiReset.style.background = '';
+    btnDeklarasiReset.onclick = null;
+  }
   try {
     const res = await fetch(`/api/st/${stId}`);
     const data = await res.json();
@@ -1020,6 +1045,95 @@ async function loadStDetail(stId) {
     }
   } catch (err) {
     console.error('Error load ST detail:', err);
+  }
+}
+
+async function loadNonStDetail() {
+  try {
+    await checkUnassignedExpenses();
+    const list = Array.isArray(unassignedExpensesList) ? unassignedExpensesList : [];
+    const totalNonSt = list.reduce((sum, item) => sum + (item.amount || 0), 0);
+
+    const balanceSec = document.querySelector('section.balance');
+    if (balanceSec) {
+      balanceSec.style.borderColor = '#ea580c';
+      balanceSec.style.background = 'linear-gradient(135deg, #7c2d12 0%, #c2410c 55%, #ea580c 100%)';
+    }
+
+    const badgeEl = document.getElementById('st-number-badge');
+    if (badgeEl) {
+      badgeEl.textContent = 'Non-ST (Staging)';
+      badgeEl.style.background = 'rgba(255,255,255,0.18)';
+      badgeEl.style.color = '#ffffff';
+      badgeEl.style.borderColor = 'rgba(255,255,255,0.35)';
+    }
+
+    const uniqueDates = [...new Set(list.map(i => i.date).filter(Boolean))].sort();
+    const dateRangeText = uniqueDates.length > 1
+      ? `${typeof fmtDate === 'function' ? fmtDate(uniqueDates[0]) : uniqueDates[0]} – ${typeof fmtDate === 'function' ? fmtDate(uniqueDates[uniqueDates.length - 1]) : uniqueDates[uniqueDates.length - 1]}`
+      : (uniqueDates.length === 1 ? (typeof fmtDate === 'function' ? fmtDate(uniqueDates[0]) : uniqueDates[0]) : 'Belum ada tanggal');
+
+    const dateBadgeEl = document.getElementById('st-date-badge');
+    if (dateBadgeEl) {
+      dateBadgeEl.textContent = dateRangeText;
+      dateBadgeEl.onclick = null;
+    }
+
+    const titleEl = document.getElementById('st-title-display');
+    if (titleEl) titleEl.textContent = 'Pengeluaran Non-ST (Di Luar Periode ST)';
+
+    const remainLabelEl = document.querySelector('.balance-remain-label');
+    if (remainLabelEl) remainLabelEl.textContent = 'Total Pengeluaran Non-ST';
+
+    const remainValEl = document.getElementById('st-remain-val');
+    if (remainValEl) {
+      remainValEl.textContent = fmtRp(totalNonSt);
+      remainValEl.style.color = '#ffffff';
+    }
+
+    const pctEl = document.getElementById('st-usage-pct');
+    if (pctEl) pctEl.textContent = `${list.length} Nota • ${uniqueDates.length} Hari`;
+
+    const fillEl = document.getElementById('st-usage-fill');
+    if (fillEl) {
+      fillEl.style.width = list.length > 0 ? '100%' : '0%';
+      fillEl.style.background = '#fdba74';
+    }
+
+    const splitLabels = document.querySelectorAll('section.balance .balance-split .balance-col .label');
+    if (splitLabels[0]) splitLabels[0].textContent = 'Jumlah Nota';
+    if (splitLabels[1]) splitLabels[1].textContent = 'Total Pengeluaran';
+
+    const advEl = document.getElementById('st-advance-val');
+    if (advEl) advEl.textContent = `${list.length} Nota (${uniqueDates.length} Hari)`;
+    const usageEl = document.getElementById('st-usage-label');
+    if (usageEl) usageEl.textContent = fmtRp(totalNonSt);
+
+    const totalExpEl = document.getElementById('st-total-expense-val');
+    if (totalExpEl) totalExpEl.textContent = `Total: ${fmtRp(totalNonSt)}`;
+
+    const quickCard = document.querySelector('.home-quick-card');
+    if (quickCard) quickCard.style.display = '';
+
+    const btnDeklarasi = document.getElementById('btn-deklarasi-action');
+    if (btnDeklarasi) {
+      btnDeklarasi.style.display = '';
+      btnDeklarasi.innerHTML = '<span>🔗</span><span>Tautkan ke ST</span>';
+      btnDeklarasi.style.background = '#ea580c';
+      btnDeklarasi.onclick = (e) => {
+        e.preventDefault();
+        if (typeof openStagingModal === 'function') openStagingModal();
+      };
+    }
+
+    // Default semua tanggal Non-ST terbuka saat dimuat
+    list.forEach(item => {
+      expandedDayIds.add('nonst-' + (item.date || 'Tanpa Tanggal'));
+    });
+
+    renderNonStHierarchy(list);
+  } catch (err) {
+    console.error('Error load Non-ST detail:', err);
   }
 }
 
@@ -1968,151 +2082,123 @@ function renderStHierarchy() {
     (unifiedList || container).appendChild(card);
   });
 
-  // ==================== SEKSI NON-ST (STAGING / DI LUAR PERIODE ST) ====================
-  if (unassignedExpensesList && unassignedExpensesList.length > 0) {
-    const unassignedTotal = unassignedExpensesList.reduce((sum, item) => sum + (item.amount || 0), 0);
-    const isStagingExpanded = expandedDayIds.has('staging-group');
+}
 
-    // Buat pemisah visual & kartu grup
-    const stagingCard = document.createElement('div');
-    stagingCard.className = `date-group ${isStagingExpanded ? 'expanded' : ''}`;
-    stagingCard.style.border = '1.5px dashed #f59e0b';
-    stagingCard.style.background = '#fffbeb';
-    stagingCard.style.marginTop = '14px';
+function renderNonStHierarchy(list) {
+  const container = document.getElementById("st-hierarchy-container");
+  if (!container) return;
+  container.innerHTML = "";
 
-    const stagingHeader = document.createElement('div');
-    stagingHeader.className = 'date-group-header';
-    stagingHeader.style.background = 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)';
-    stagingHeader.onclick = () => toggleDayAccordion('staging-group');
+  if (!list || list.length === 0) {
+    container.innerHTML = `
+      <div style="padding:28px 16px; text-align:center; background:#fff7ed; border:1px solid #fed7aa; border-radius:16px; margin:8px 0;">
+        <div style="font-size:28px; margin-bottom:8px;">✨</div>
+        <div style="font-weight:750; font-size:13.5px; color:#9a3412; margin-bottom:4px;">Tidak ada pengeluaran Non-ST</div>
+        <div style="color:#64748b; font-size:12px;">Semua nota sudah ditautkan ke ST.</div>
+      </div>`;
+    return;
+  }
 
-    stagingHeader.innerHTML = `
+  // Kelompokkan per tanggal (terbaru dulu)
+  const byDate = {};
+  list.forEach(item => {
+    const d = item.date || "Tanpa Tanggal";
+    if (!byDate[d]) byDate[d] = [];
+    byDate[d].push(item);
+  });
+  const sortedDates = Object.keys(byDate).sort((a, b) => b.localeCompare(a));
+
+  const unifiedList = document.createElement("div");
+  unifiedList.className = "st-days-unified";
+  unifiedList.style.borderColor = "#fed7aa";
+
+  const unifiedHead = document.createElement("div");
+  unifiedHead.className = "st-days-unified-head";
+  unifiedHead.style.background = "#fff7ed";
+  unifiedHead.style.borderBottomColor = "#fed7aa";
+  unifiedHead.innerHTML = `
+    <div class="st-days-unified-title-wrap">
+      <span class="st-days-unified-title" style="color:#9a3412;">Rincian Non-ST</span>
+      <span class="st-days-unified-count" style="background:#ffedd5; color:#c2410c;">${sortedDates.length} Hari</span>
+    </div>
+    <button type="button" class="st-days-unified-action" style="color:#c2410c;" onclick="if(typeof openStagingModal==='function') openStagingModal();">
+      🔗 Tautkan ke ST
+    </button>
+  `;
+  unifiedList.appendChild(unifiedHead);
+
+  sortedDates.forEach(dateStr => {
+    const items = byDate[dateStr];
+    const dayTotal = items.reduce((s, x) => s + (x.amount || 0), 0);
+    const groupKey = "nonst-" + dateStr;
+    const isExpanded = expandedDayIds.has(groupKey);
+
+    const card = document.createElement("div");
+    card.className = `date-group ${isExpanded ? "expanded" : ""}`;
+
+    const header = document.createElement("div");
+    header.className = "date-group-header";
+    header.onclick = () => toggleDayAccordion(groupKey);
+    header.innerHTML = `
       <div class="date-header-left">
-        <span class="date-chevron" style="color:#d97706;">▶</span>
-        <div class="date-badge" style="background:#fef3c7; color:#92400e; border:1px solid #fde68a;">
-          📦 Di Luar Periode ST (Non-ST)
+        <span class="date-chevron">▶</span>
+        <div class="date-badge" style="background:#ffedd5; color:#9a3412;">
+          ${typeof fmtDate === "function" ? fmtDate(dateStr) : dateStr}
         </div>
       </div>
       <div class="date-right-box">
-        <span style="font-size:10px; background:#fde68a; color:#b45309; padding:2px 7px; border-radius:6px; font-weight:800; margin-right:4px;">
-          ${unassignedExpensesList.length} Nota
-        </span>
-        <div class="date-total" style="color:#b45309;">${fmtRp(unassignedTotal)}</div>
+        <span style="font-size:10.5px; color:#64748b; font-weight:700; margin-right:4px;">${items.length} Nota</span>
+        <div class="date-total" style="color:#9a3412;">${fmtRp(dayTotal)}</div>
       </div>
     `;
-    stagingCard.appendChild(stagingHeader);
+    card.appendChild(header);
 
-    const stagingCollapseBody = document.createElement('div');
-    stagingCollapseBody.className = 'date-collapse-body';
-    stagingCollapseBody.style.background = '#ffffff';
+    const body = document.createElement("div");
+    body.className = "date-collapse-body";
+    const txList = document.createElement("div");
+    txList.className = "tx-list";
 
-    // Banner info kecil di dalam seksi
-    const stagingInfoBar = document.createElement('div');
-    stagingInfoBar.style.cssText = 'padding: 10px 14px; background: #fffdf5; border-bottom: 1px dashed #fef08a; display: flex; justify-content: space-between; align-items: center;';
-    stagingInfoBar.innerHTML = `
-      <div style="font-size: 11.5px; color: #78350f; font-weight: 600;">
-        Pengeluaran mandiri sebelum / di luar ST aktif
-      </div>
-      <button onclick="event.stopPropagation(); openStagingModal();" 
-              style="background:#f59e0b; border:none; color:#ffffff; font-size:11px; font-weight:800; padding:5px 10px; border-radius:8px; cursor:pointer; white-space:nowrap; margin-left:8px;">
-        🔗 Tautkan ke ST
-      </button>
-    `;
-    stagingCollapseBody.appendChild(stagingInfoBar);
-
-    if (isBulkSelectMode) {
-      const visibleIds = getAllVisibleExpenseIds();
-      const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedExpenseIds.has(id));
-      const count = selectedExpenseIds.size;
-      const nonStBulkBar = document.createElement('div');
-      nonStBulkBar.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:#eff6ff; border-bottom:1px solid #bfdbfe; flex-wrap:wrap;';
-      nonStBulkBar.innerHTML = `
-        <span style="font-size:12px; font-weight:800; color:#1d4ed8;">${count} dipilih</span>
-        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-          <button type="button" onclick="event.stopPropagation(); toggleSelectAllVisibleExpenses();"
-                  style="background:#ffffff; border:1px solid #93c5fd; color:#1d4ed8; font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:8px; cursor:pointer;">
-            ${allSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}
-          </button>
-          <button type="button" onclick="event.stopPropagation(); executeBulkDelete();" ${count === 0 ? 'disabled' : ''}
-                  style="background:#ef4444; border:none; color:#ffffff; font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:8px; cursor:pointer; opacity:${count === 0 ? '0.5' : '1'};">
-            ${count > 0 ? `🗑️ Hapus (${count})` : '🗑️ Hapus'}
-          </button>
-          <button type="button" onclick="event.stopPropagation(); toggleBulkSelectMode(false);"
-                  style="background:#f1f5f9; border:1px solid #cbd5e1; color:#334155; font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:8px; cursor:pointer;">
-            Batal
-          </button>
-        </div>
-      `;
-      stagingCollapseBody.appendChild(nonStBulkBar);
-    }
-
-    const stagingTxList = document.createElement('div');
-    stagingTxList.className = 'tx-list';
-
-    unassignedExpensesList.forEach(exp => {
-      const isSelected = selectedExpenseIds.has(exp.id);
-      const row = document.createElement('div');
-      row.className = 'tx-item';
-      if (isBulkSelectMode && isSelected) {
-        row.style.background = '#eff6ff';
-        row.style.borderColor = '#93c5fd';
-      }
-      row.title = isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau memindahkan ke ST';
-      attachLongPressBulkSelect(row, exp.id);
-      row.onclick = (e) => {
-        e.stopPropagation();
-        if (row._longPressTriggered) {
-          row._longPressTriggered = false;
-          return;
-        }
-        if (isBulkSelectMode) {
-          if (selectedExpenseIds.has(exp.id)) selectedExpenseIds.delete(exp.id);
-          else selectedExpenseIds.add(exp.id);
-          updateBulkActionBar();
-          renderStHierarchy();
-          return;
-        }
-        openEditExpenseModal(exp);
+    items.forEach(exp => {
+      const row = document.createElement("div");
+      row.className = "tx-item";
+      row.onclick = () => {
+        if (typeof openEditExpenseModal === "function") openEditExpenseModal(exp);
       };
-
-      const icon = catIcons[exp.category] || '🧾';
-      const receiptHtml = exp.receipt_path 
-        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>` 
+      const icon = (typeof catIcons !== "undefined" && catIcons[exp.category]) ? catIcons[exp.category] : "🧾";
+      const receiptHtml = exp.receipt_path
+        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>`
         : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
-
-      const d = new Date(exp.date);
-      const dateBadge = `<span style="font-size:10px; font-weight:800; color:#475569; background:#f1f5f9; padding:2px 6px; border-radius:6px; margin-right:4px;">${d.getDate()} ${monthNamesShort[d.getMonth()]}</span>`;
-
-      const checkboxHtml = isBulkSelectMode
-        ? `<input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation();" onchange="if(this.checked) selectedExpenseIds.add(${exp.id}); else selectedExpenseIds.delete(${exp.id}); updateBulkActionBar(); renderStHierarchy();" style="width:18px; height:18px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
-        : '';
-
-      const rawKet = (exp.keterangan || '').trim();
-      const displayKet = /^Bulk\s+/i.test(rawKet) ? '' : rawKet;
+      const expWoChip = exp.wo_number
+        ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>`
+        : `<span class="wo-chip" style="background:#f8fafc; color:#94a3b8; border:1px dashed #cbd5e1;">Tanpa WO</span>`;
+      const ketText = exp.keterangan || exp.description || "";
+      const ketHtml = ketText.trim() ? `<span>${escapeHtml(ketText)}</span>` : "";
 
       row.innerHTML = `
         <div class="tx-left">
-          ${checkboxHtml}
-          <div class="tx-icon-box" style="background:#fef3c7; border:1px solid #fde68a;">${icon}</div>
+          <div class="tx-icon-box">${icon}</div>
           <div>
-            <div class="tx-name">${dateBadge} ${escapeHtml(displayCategory(exp.category))}</div>
-            <div class="tx-desc">
-              ${exp.wo_number ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>` : ''}
-              <span>${escapeHtml(displayKet || 'Non-ST')}</span>
+            <div class="tx-name">${escapeHtml(typeof displayCategory === "function" ? displayCategory(exp.category) : (exp.category || "Lainnya"))}</div>
+            <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
+              ${expWoChip}
+              ${ketHtml}
             </div>
           </div>
         </div>
         <div class="tx-right">
-          <div class="tx-val" style="color:#b45309;">${fmtRp(exp.amount)}</div>
+          <div class="tx-val">${fmtRp(exp.amount || 0)}</div>
           <div>${receiptHtml}</div>
         </div>
       `;
-      stagingTxList.appendChild(row);
+      txList.appendChild(row);
     });
 
-    stagingCollapseBody.appendChild(stagingTxList);
-    stagingCard.appendChild(stagingCollapseBody);
-    container.appendChild(stagingCard);
-  }
+    body.appendChild(txList);
+    card.appendChild(body);
+    unifiedList.appendChild(card);
+  });
+
+  container.appendChild(unifiedList);
 }
 
 let manualSelectedFile = null;
@@ -6545,7 +6631,46 @@ function renderStPickerList(sts) {
 
   if (countLabel) countLabel.textContent = `${filteredSts.length} ST`;
 
-  if (filteredSts.length === 0) {
+  const hasNonStItems = Array.isArray(unassignedExpensesList) && unassignedExpensesList.length > 0;
+  const nonStMatchesQuery = !query || 'non-st staging pengeluaran mandiri'.includes(query);
+  const showNonStCard = (currentStFilter === 'active' || currentStFilter === 'all') && hasNonStItems && nonStMatchesQuery;
+
+  let nonStCardHtml = '';
+  if (showNonStCard) {
+    const nonStTotal = unassignedExpensesList.reduce((sum, item) => sum + (item.amount || 0), 0);
+    const isNonStActive = !!window.isViewingNonSt;
+    const nonStBorder = isNonStActive ? '1.5px solid #ea580c' : '1px solid #fed7aa';
+    const nonStBg = isNonStActive ? '#fff7ed' : '#fffaf5';
+    nonStCardHtml = `
+      <div onclick="selectNonSt()"
+           style="position:relative; border:${nonStBorder};
+                  background:${nonStBg};
+                  border-radius:16px; padding:13px 14px; cursor:pointer; display:flex; flex-direction:column; gap:7px;
+                  box-shadow:${isNonStActive ? '0 4px 12px rgba(234,88,12,0.16)' : '0 1px 3px rgba(15,23,42,0.03)'};
+                  transition:all 0.15s ease;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+            <span style="font-weight:800; font-size:13px; color:#9a3412; letter-spacing:-0.2px;">Pengeluaran Non-ST</span>
+            <span style="font-size:10px; background:#ffedd5; color:#c2410c; border:1px solid #fed7aa; padding:2px 8px; border-radius:999px; font-weight:750;">Non-ST</span>
+          </div>
+          ${isNonStActive
+            ? '<span style="font-size:10px; background:#ea580c; color:#ffffff; padding:2px 8px; border-radius:999px; font-weight:800; letter-spacing:0.3px;">AKTIF</span>'
+            : '<span style="font-size:11.5px; color:#ea580c; font-weight:650;">Pilih &rsaquo;</span>'}
+        </div>
+        <div style="font-size:12.5px; font-weight:600; color:#475569; line-height:1.35;">
+          Pengeluaran di luar periode ST (belum ditautkan)
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px; padding-top:8px; border-top:1px solid #ffedd5; font-size:11.5px; color:#c2410c;">
+          <span style="font-weight:700;">${unassignedExpensesList.length} Nota</span>
+          <span style="font-weight:800; background:#ffedd5; color:#9a3412; padding:2px 8px; border-radius:999px;">
+            ${fmtRp(nonStTotal)}
+          </span>
+        </div>
+      </div>
+    `;
+  }
+
+  if (filteredSts.length === 0 && !showNonStCard) {
     let emptyMsg = 'Belum ada Surat Tugas tersimpan.';
     if (currentStFilter === 'active') emptyMsg = 'Semua Surat Tugas sudah selesai dideklarasikan.';
     if (currentStFilter === 'declared') emptyMsg = 'Belum ada ST yang selesai deklarasi.';
@@ -6559,8 +6684,8 @@ function renderStPickerList(sts) {
     return;
   }
 
-  container.innerHTML = filteredSts.map(st => {
-    const isCurrent = currentSt && currentSt.id === st.id;
+  container.innerHTML = nonStCardHtml + filteredSts.map(st => {
+    const isCurrent = !window.isViewingNonSt && currentSt && currentSt.id === st.id;
     const isDeclared = isStFinished(st);
     const hasStart = isValidIsoDate(st.start_date);
     const hasEnd = isValidIsoDate(st.end_date);
@@ -6629,9 +6754,17 @@ function renderStPickerList(sts) {
 }
 
 window.selectActiveSt = async function(stId) {
+  window.isViewingNonSt = false;
   localStorage.setItem('st_selected_id', String(stId));
   showInlinePage('home');
   await loadStDetail(stId);
+};
+
+window.selectNonSt = async function() {
+  window.isViewingNonSt = true;
+  localStorage.setItem('st_selected_id', 'non-st');
+  showInlinePage('home');
+  await loadNonStDetail();
 };
 
 function formatShortApprovalRole(rawRole) {
