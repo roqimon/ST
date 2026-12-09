@@ -777,16 +777,22 @@ async function loadStDetail(stId) {
     document.getElementById('st-title-display').textContent = currentSt.title;
     document.getElementById('st-advance-val').textContent = fmtRp(currentSt.advance_money);
 
-    // Calculate total including UPD of each day (hindari double-count jika ST sudah selesai/synced atau UPD sudah tercatat di allExpenses)
-    const hasUpdInExpenses = isStFinished(currentSt) || allExpenses.some(e => {
-      const desc = (e.description || '').toUpperCase();
+    // Calculate total including UPD of each day (hitung per tanggal agar tidak double-count & tidak menghilangkan hari lain)
+    const finishedSt = isStFinished(currentSt);
+    const updExpenseDates = new Set();
+    allExpenses.forEach(e => {
+      const desc = (e.description || e.keterangan || '').toUpperCase();
       const cat = (e.category || '').toUpperCase();
-      return desc.includes('UPD') || desc.includes('UPAH PERJALANAN DINAS') || cat.includes('UPD') || cat.includes('UPAH PERJALANAN DINAS');
+      if (desc.includes('UPD') || desc.includes('UPAH PERJALANAN DINAS') || cat.includes('UPD') || cat.includes('UPAH PERJALANAN DINAS')) {
+        if (e.date) updExpenseDates.add(e.date);
+      }
     });
     let grandTotalExpense = 0;
-    if (!hasUpdInExpenses) {
+    if (!finishedSt) {
       currentDays.forEach(d => {
-        grandTotalExpense += (d.upd_amount || 0);
+        if (!updExpenseDates.has(d.date)) {
+          grandTotalExpense += (d.upd_amount || 0);
+        }
       });
     }
     allExpenses.forEach(e => {
@@ -2262,7 +2268,8 @@ function syncCameraWoForDate(dateStr) {
   }
   const day = currentDays.find(d => d.date === dateStr);
   if (day && day.wo_number) {
-    const matchingWo = (availableWoList || []).find(w => w.wo_number === day.wo_number);
+    const woCatalog = (typeof allMasterWos !== 'undefined' && Array.isArray(allMasterWos)) ? allMasterWos : [];
+    const matchingWo = woCatalog.find(w => w.wo_number === day.wo_number);
     const label = matchingWo
       ? `${matchingWo.wo_number} - ${matchingWo.job_description || matchingWo.customer || ''}`
       : `WO: ${day.wo_number}${day.job_description ? ' - ' + day.job_description : ''}`;
@@ -4890,9 +4897,35 @@ function setupEventListeners() {
     }
   });
 
+  async function downloadStCsv(st) {
+    if (!st || !st.id) return alert('Belum ada ST yang terbuka');
+    try {
+      const res = await fetch(`/api/st/${st.id}/export-csv`);
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        alert(errText || `Gagal mengekspor CSV (HTTP ${res.status})`);
+        return;
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get('Content-Disposition') || '';
+      const m = disp.match(/filename="?([^"]+)"?/i);
+      const safeNum = String(st.st_number || st.id).replace(/[\/\\]/g, '_');
+      const fileName = m ? m[1] : `Rekap_ST_${safeNum}.csv`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      alert('Gagal mengekspor CSV: ' + (err.message || err));
+    }
+  }
+
   document.getElementById('btn-settings-download-st')?.addEventListener('click', () => {
-    if (!currentSt || !currentSt.id) return alert('Belum ada ST yang terbuka');
-    window.location.href = `/api/st/${currentSt.id}/export-csv`;
+    downloadStCsv(currentSt);
   });
 
   document.querySelector('.brand-wrap')?.addEventListener('click', () => {
@@ -5203,12 +5236,25 @@ function setupEventListeners() {
       formData.append('receipt', await compressReceiptImage(splitSelectedFile));
     }
 
-    await fetch('/api/expenses/split', { method: 'POST', body: formData });
-    showInlinePage('home');
-    if (currentSt) {
-      await loadStDetail(currentSt.id);
+    const saveBtn = document.getElementById('btn-save-split');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await fetch('/api/expenses/split', { method: 'POST', body: formData });
+      const resData = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(resData.error || 'Gagal menyimpan pengeluaran.');
+        return;
+      }
+      showInlinePage('home');
+      if (currentSt) {
+        await loadStDetail(currentSt.id);
+      }
+      await checkUnassignedExpenses();
+    } catch (err) {
+      alert('Gagal menghubungi server: ' + (err.message || err));
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
     }
-    await checkUnassignedExpenses();
   };
 
   // Menu Review (Tab ST vs Non-ST, dikelompokkan per kategori + Indikator Per Item)
@@ -5349,10 +5395,9 @@ function setupEventListeners() {
         if (!expByCat.has(cat)) expByCat.set(cat, []);
         expByCat.get(cat).push(e);
       });
-      const hasStUpdExpense = !isNonStTab && stExpenses.some(e => e.category === 'Upah Perjalanan Dinas');
-      const updPlans = (isNonStTab || hasStUpdExpense)
+      const updPlans = isNonStTab
         ? []
-        : plans.filter(p => (Number(p.upd_amount) || 0) > 0);
+        : plans.filter(p => (Number(p.upd_amount) || 0) > 0 && !updExpenseDates.has(p.date));
       const allCats = Array.from(expByCat.keys()).sort();
       if (allCats.length === 0 && updPlans.length === 0) {
         const emptyMsg = isNonStTab
@@ -5795,7 +5840,7 @@ function setupEventListeners() {
   // Ekspor Excel / CSV
   document.getElementById('nav-tab-export')?.addEventListener('click', () => {
     if (!currentSt) return;
-    window.location.href = `/api/st/${currentSt.id}/export-csv`;
+    downloadStCsv(currentSt);
   });
 
   const btnCloseRekap = document.getElementById('btn-close-rekap');

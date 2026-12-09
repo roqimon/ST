@@ -83,7 +83,7 @@ const upload = multer({
 
 initDatabase();
 recoverStaleJobs();
-const stopMaintenance = startMaintenanceScheduler(UPLOAD_DIR);
+const stopMaintenance = process.env.DISABLE_SCHEDULERS === '1' ? () => {} : startMaintenanceScheduler(UPLOAD_DIR);
 
 const app = express();
 app.disable('x-powered-by');
@@ -121,6 +121,24 @@ app.use(express.static(path.join(ROOT_DIR, 'public'), {
     }
   }
 }));
+function userOwnsUploadFile(userId, relPath, normalizedUrl) {
+  if (!userId || !relPath) return false;
+  if (relPath.startsWith('screenshots/')) {
+    const dJob = db.prepare('SELECT 1 FROM deklarasi_jobs WHERE user_id = ? AND screenshot_path = ? LIMIT 1').get(userId, normalizedUrl);
+    if (dJob) return true;
+    const pJob = db.prepare('SELECT 1 FROM pengajuan_jobs WHERE user_id = ? AND screenshot_path = ? LIMIT 1').get(userId, normalizedUrl);
+    if (pJob) return true;
+    const lJob = db.prepare('SELECT 1 FROM lembur_jobs WHERE user_id = ? AND screenshot_path = ? LIMIT 1').get(userId, normalizedUrl);
+    if (lJob) return true;
+    return false;
+  }
+  const baseName = path.basename(relPath);
+  const exp = db.prepare(
+    'SELECT 1 FROM expenses WHERE user_id = ? AND (receipt_path = ? OR receipt_path = ? OR receipt_path = ?) LIMIT 1'
+  ).get(userId, normalizedUrl, relPath, baseName);
+  return Boolean(exp);
+}
+
 app.use('/uploads', (req, res, next) => {
   const authHeader = req.headers.authorization || '';
   const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -138,6 +156,11 @@ app.use('/uploads', (req, res, next) => {
   const targetPath = path.resolve(baseDir, relPath);
   if (!targetPath.startsWith(baseDir + path.sep)) {
     return res.status(403).json({ error: 'Akses ditolak.' });
+  }
+  const normalizedUrl = `/uploads/${relPath.replace(/\\/g, '/')}`;
+  const isOwner = userOwnsUploadFile(payload.userId, relPath, normalizedUrl);
+  if (!isOwner) {
+    return res.status(403).json({ error: 'Akses ditolak. Anda tidak memiliki izin melihat file ini.' });
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -623,14 +646,48 @@ function autoLinkUnassignedExpensesToSt(stId) {
   }
   return count;
 }
+function isStFinishedBackend(st) {
+  if (!st) return false;
+  const raw = String(st.raw_status || st.status || '').trim().toUpperCase();
+  return (
+    raw.includes('APPROVED') ||
+    raw.includes('CONFIRMED') ||
+    raw.includes('COMPLETED') ||
+    raw === 'CLOSED' ||
+    raw.includes('DECLARED') ||
+    raw.includes('SELESAI') ||
+    raw.includes('DONE') ||
+    raw.includes('VERIFIED') ||
+    raw.includes('FINISH')
+  );
+}
+
 app.put('/api/daily-plan/:id', (req, res) => {
   const userId = req.authUserId || DEFAULT_USER_ID;
   const { wo_number, job_description, customer, upd_amount } = req.body;
+  const plan = db.prepare(`
+    SELECT dp.id, st.status, st.raw_status
+    FROM daily_plans dp
+    JOIN surat_tugas st ON st.id = dp.st_id
+    WHERE dp.id = ? AND st.user_id = ?
+  `).get(req.params.id, userId);
+  if (!plan) return res.status(404).json({ error: 'Daily plan tidak ditemukan.' });
+  if (isStFinishedBackend(plan)) {
+    return res.status(400).json({ error: 'Surat Tugas sudah selesai dan daily plan tidak dapat diubah.' });
+  }
+  let parsedUpd = 132500;
+  if (upd_amount !== undefined) {
+    const numUpd = Number(upd_amount);
+    if (!Number.isFinite(numUpd) || numUpd < 0) {
+      return res.status(400).json({ error: 'Nominal UPD tidak boleh bernilai negatif atau tidak valid.' });
+    }
+    parsedUpd = Math.round(numUpd);
+  }
   const result = db.prepare(`
     UPDATE daily_plans 
     SET wo_number = ?, job_description = ?, customer = ?, upd_amount = ?
     WHERE id = ? AND st_id IN (SELECT id FROM surat_tugas WHERE user_id = ?)
-  `).run(wo_number || '', job_description || '', customer || '', upd_amount !== undefined ? upd_amount : 132500, req.params.id, userId);
+  `).run(wo_number || '', job_description || '', customer || '', parsedUpd, req.params.id, userId);
   if (result.changes === 0) return res.status(404).json({ error: 'Daily plan tidak ditemukan.' });
   res.json({ success: true });
 });
@@ -643,9 +700,20 @@ app.post('/api/daily-plan', (req, res) => {
     return res.status(400).json({ error: 'st_id dan date wajib diisi' });
   }
 
-  const st = db.prepare('SELECT user_id, start_date, end_date FROM surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
+  const st = db.prepare('SELECT user_id, start_date, end_date, status, raw_status FROM surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
   if (!st) {
     return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+  }
+  if (isStFinishedBackend(st)) {
+    return res.status(400).json({ error: 'Surat Tugas sudah selesai dan daily plan tidak dapat diubah.' });
+  }
+  let parsedUpd = 132500;
+  if (upd_amount !== undefined) {
+    const numUpd = Number(upd_amount);
+    if (!Number.isFinite(numUpd) || numUpd < 0) {
+      return res.status(400).json({ error: 'Nominal UPD tidak boleh bernilai negatif atau tidak valid.' });
+    }
+    parsedUpd = Math.round(numUpd);
   }
 
   const overlap = checkDateOverlap(st.user_id, date, date, st_id);
@@ -671,7 +739,7 @@ app.post('/api/daily-plan', (req, res) => {
     wo_number || '',
     job_description || '',
     customer || '',
-    upd_amount !== undefined ? upd_amount : 132500
+    upd_amount !== undefined ? parsedUpd : 132500
   );
 
   // Perbarui rentang start_date dan end_date ST jika tanggal ini memperluas periode dinas
@@ -1028,17 +1096,17 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
         woCount++;
       }
 
-      // 3. Upsert data Surat Tugas dari ESS ke SQLite
-      const syncedStNumbers = new Set(result.stList.map(s => s.st_number).filter(Boolean));
+      // 3. Upsert data Surat Tugas dari ESS ke SQLite (jangan hapus ST lokal yang tidak muncul di hasil sync parsial)
       const existingUserSts = db.prepare("SELECT id, st_number FROM surat_tugas WHERE user_id = ?").all(userId);
       for (const row of existingUserSts) {
         const isStaleDkl = row.st_number && row.st_number.startsWith('BP/HC/DKL/');
-        const isRemovedFromBp = syncedStNumbers.size > 0 && !syncedStNumbers.has(row.st_number);
-        if (isStaleDkl || isRemovedFromBp) {
-          db.prepare("DELETE FROM expenses WHERE st_id = ?").run(row.id);
-          db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
-          db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
-          db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
+        if (isStaleDkl) {
+          const hasLocalExpenses = db.prepare('SELECT 1 FROM expenses WHERE st_id = ? LIMIT 1').get(row.id);
+          if (!hasLocalExpenses) {
+            db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
+            db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
+            db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
+          }
         }
       }
 
@@ -1711,8 +1779,8 @@ app.post('/api/bp/lembur-history/sync', async (req, res) => {
 });
 
 // ==================== LEMBUR (SURAT PERSETUJUAN LEMBUR) API ====================
-function getHolidayMap() {
-  const rows = db.prepare('SELECT holiday_date, name FROM lembur_holidays ORDER BY holiday_date ASC').all();
+function getHolidayMap(userId) {
+  const rows = db.prepare('SELECT holiday_date, name FROM lembur_holidays WHERE user_id IN (0, ?) ORDER BY user_id ASC, holiday_date ASC').all(userId || 0);
   return new Map(rows.map((r) => [r.holiday_date, r.name]));
 }
 
@@ -1960,7 +2028,7 @@ app.get('/api/lembur', (req, res) => {
   const monthRange = getMonthRangeFromParam(req.query.month);
   const from = req.query.from || monthRange?.from || '';
   const to = req.query.to || monthRange?.to || '';
-  const holidayRows = db.prepare('SELECT holiday_date, name, is_national FROM lembur_holidays ORDER BY holiday_date ASC').all();
+  const holidayRows = db.prepare('SELECT holiday_date, name, is_national, user_id FROM lembur_holidays WHERE user_id IN (0, ?) ORDER BY holiday_date ASC, user_id ASC').all(userId);
   const holidayMap = new Map(holidayRows.map((r) => [r.holiday_date, r.name]));
 
   const requests = getLemburWithItems(userId);
@@ -2034,7 +2102,7 @@ app.post('/api/lembur', (req, res) => {
   try {
     const userId = req.authUserId || DEFAULT_USER_ID;
     const { title, items } = req.body || {};
-    const holidayMap = getHolidayMap();
+    const holidayMap = getHolidayMap(userId);
     const parsed = normalizeAndValidateLemburItems(items, holidayMap);
     assertNoDuplicateLemburDates(userId, parsed.items, null);
     validateLemburItemsAgainstAttendance(userId, parsed.items, holidayMap);
@@ -2074,7 +2142,7 @@ app.put('/api/lembur/:id', (req, res) => {
     }
 
     const { title, items } = req.body || {};
-    const holidayMap = getHolidayMap();
+    const holidayMap = getHolidayMap(userId);
     const parsed = normalizeAndValidateLemburItems(items, holidayMap);
     assertNoDuplicateLemburDates(userId, parsed.items, id);
     validateLemburItemsAgainstAttendance(userId, parsed.items, holidayMap);
@@ -2116,7 +2184,7 @@ app.delete('/api/lembur/:id/items/:workDate', (req, res) => {
     return res.status(400).json({ error: 'Hanya item berstatus DRAFT yang dapat dibatalkan.' });
   }
 
-  const holidayMap = getHolidayMap();
+  const holidayMap = getHolidayMap(userId);
   let updated = null;
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -2161,7 +2229,7 @@ app.post('/api/lembur/:id/submit-bitrix', (req, res) => {
     if (items.length === 0) {
       return res.status(400).json({ error: 'Baris detail lembur kosong.' });
     }
-    const holidayMap = getHolidayMap();
+    const holidayMap = getHolidayMap(userId);
     assertNoDuplicateLemburDates(userId, items, id);
     validateLemburItemsAgainstAttendance(userId, items, holidayMap);
 
@@ -2181,23 +2249,36 @@ app.get('/api/lembur-jobs/:jobId', (req, res) => {
 });
 
 app.post('/api/lembur/holidays', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const { holiday_date, name } = req.body || {};
   const cleanDate = String(holiday_date || '').trim();
   const cleanName = String(name || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || !cleanName) {
     return res.status(400).json({ error: 'Tanggal (YYYY-MM-DD) dan nama hari libur wajib diisi.' });
   }
+  const nationalExists = db.prepare('SELECT 1 FROM lembur_holidays WHERE holiday_date = ? AND user_id = 0 LIMIT 1').get(cleanDate);
+  if (nationalExists) {
+    return res.status(403).json({ error: 'Hari libur nasional bersama tidak dapat diubah oleh pengguna biasa.' });
+  }
   db.prepare(`
-    INSERT INTO lembur_holidays (holiday_date, name, is_national)
-    VALUES (?, ?, 1)
-    ON CONFLICT(holiday_date) DO UPDATE SET name = excluded.name
-  `).run(cleanDate, cleanName);
+    INSERT INTO lembur_holidays (user_id, holiday_date, name, is_national)
+    VALUES (?, ?, ?, 0)
+    ON CONFLICT(holiday_date, user_id) DO UPDATE SET name = excluded.name
+  `).run(userId, cleanDate, cleanName);
   res.json({ success: true });
 });
 
 app.delete('/api/lembur/holidays/:date', (req, res) => {
+  const userId = req.authUserId || DEFAULT_USER_ID;
   const cleanDate = String(req.params.date || '').trim();
-  db.prepare('DELETE FROM lembur_holidays WHERE holiday_date = ?').run(cleanDate);
+  const info = db.prepare('DELETE FROM lembur_holidays WHERE holiday_date = ? AND user_id = ?').run(cleanDate, userId);
+  if (info.changes === 0) {
+    const nationalExists = db.prepare('SELECT 1 FROM lembur_holidays WHERE holiday_date = ? AND user_id = 0 LIMIT 1').get(cleanDate);
+    if (nationalExists) {
+      return res.status(403).json({ error: 'Hari libur nasional bersama tidak dapat dihapus oleh pengguna biasa.' });
+    }
+    return res.status(404).json({ error: 'Hari libur pribadi tidak ditemukan.' });
+  }
   res.json({ success: true });
 });
 
@@ -2480,7 +2561,13 @@ app.post('/api/voice/parse', async (req, res) => {
 // Single Expense Add (Bisa tanpa st_id / unassigned staging)
 app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   const { st_id, daily_plan_id, date, category, amount, keterangan, wo_number, is_non_st } = req.body;
-  const receipt_path = renameReceiptFile(req.file, { date, category, amount });
+  const parsedAmount = Number(amount);
+  if (amount === undefined || amount === null || amount === '' || !Number.isFinite(parsedAmount) || parsedAmount < 0) {
+    if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
+    return res.status(400).json({ error: 'Nominal pengeluaran tidak valid atau bernilai negatif.' });
+  }
+  const cleanAmount = Math.round(parsedAmount);
+  const receipt_path = renameReceiptFile(req.file, { date, category, amount: cleanAmount });
   const userId = req.authUserId || DEFAULT_USER_ID;
 
   const rawStId = st_id !== undefined && st_id !== null ? String(st_id).trim() : '';
@@ -2541,29 +2628,47 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   db.prepare(`
     INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_manual_non_st)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, parsedStId, parsedDailyPlanId, date, category, parseInt(amount) || 0, keterangan || '', wo_number || '', receipt_path, isManualNonSt);
+  `).run(userId, parsedStId, parsedDailyPlanId, date, category, cleanAmount, keterangan || '', wo_number || '', receipt_path, isManualNonSt);
 
   res.json({ success: true });
 });
 
 // Multi-Day / Multi-WO Split Expense Add
 app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
+  let receipt_path = '';
   try {
     const userId = req.authUserId || DEFAULT_USER_ID;
     const { st_id, category, splits_json, keterangan } = req.body;
     const splits = JSON.parse(splits_json); // array of { date, amount, wo_number, keterangan, daily_plan_id }
-    const receipt_path = req.file
-      ? renameReceiptFile(req.file, {
-          date: splits[0]?.date,
-          category,
-          amount: splits.reduce((sum, s) => sum + (parseInt(s.amount) || 0), 0) || splits[0]?.amount,
-        })
-      : '';
-    const parsedStId = (st_id && st_id !== 'null' && st_id !== 'undefined' && st_id !== '') ? parseInt(st_id) : null;
+    if (!Array.isArray(splits) || splits.length === 0) {
+      if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
+      return res.status(400).json({ error: 'Daftar pembebanan tidak boleh kosong.' });
+    }
+    if (!category || !String(category).trim()) {
+      if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
+      return res.status(400).json({ error: 'Kategori wajib diisi.' });
+    }
 
+    for (let i = 0; i < splits.length; i++) {
+      const item = splits[i] || {};
+      const parsedAmt = Number(item.amount);
+      if (!item.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(item.date))) {
+        if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
+        return res.status(400).json({ error: `Tanggal pada baris ke-${i + 1} tidak valid.` });
+      }
+      if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+        if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
+        return res.status(400).json({ error: `Nominal pada baris ke-${i + 1} harus lebih dari 0.` });
+      }
+    }
+
+    const parsedStId = (st_id && st_id !== 'null' && st_id !== 'undefined' && st_id !== '') ? parseInt(st_id, 10) : null;
     if (parsedStId) {
       const ownedSt = db.prepare('SELECT id FROM surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
-      if (!ownedSt) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+      if (!ownedSt) {
+        if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
+        return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+      }
     }
 
     if (category === 'Upah Perjalanan Dinas') {
@@ -2574,8 +2679,8 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
         LIMIT 1
       `);
       for (const item of splits) {
-        if (!item.date) continue;
         if (seenDates.has(item.date) || checkUpdStmt.get(userId, item.date)) {
+          if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
           return res.status(400).json({
             error: `UPD untuk tanggal ${item.date} sudah ada. Maksimal hanya boleh 1 UPD per hari.`,
           });
@@ -2583,6 +2688,14 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
         seenDates.add(item.date);
       }
     }
+
+    receipt_path = req.file
+      ? renameReceiptFile(req.file, {
+          date: splits[0]?.date,
+          category,
+          amount: splits.reduce((sum, s) => sum + (parseInt(s.amount, 10) || 0), 0) || splits[0]?.amount,
+        })
+      : '';
 
     const stmt = db.prepare(`
       INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_shared_split, is_manual_non_st)
@@ -2594,25 +2707,43 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
       LIMIT 1
     `);
 
-    for (const item of splits) {
-      const itemStId = (item.st_id === null || item.is_non_st) ? null : parsedStId;
-      const itemManualNonSt = (!itemStId && item.date && checkOverlapActiveSt.get(userId, item.date, item.date)) ? 1 : 0;
-      stmt.run(
-        userId,
-        itemStId,
-        itemStId ? (item.daily_plan_id || null) : null,
-        item.date,
-        category,
-        parseInt(item.amount) || 0,
-        item.keterangan || keterangan || '',
-        item.wo_number || '',
-        receipt_path,
-        itemManualNonSt
-      );
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      for (const item of splits) {
+        const isNonSt = item.st_id === null || item.is_non_st === true || item.is_non_st === '1' || item.is_non_st === 1;
+        const itemStId = isNonSt ? null : parsedStId;
+        if (!isNonSt && !itemStId) {
+          throw new Error('Surat Tugas tidak valid untuk baris pembebanan.');
+        }
+        let validPlanId = null;
+        if (itemStId && item.daily_plan_id) {
+          const ownedPlan = db.prepare('SELECT id FROM daily_plans WHERE id = ? AND st_id = ?').get(item.daily_plan_id, itemStId);
+          validPlanId = ownedPlan ? ownedPlan.id : null;
+        }
+        const itemManualNonSt = (!itemStId && item.date && checkOverlapActiveSt.get(userId, item.date, item.date)) ? 1 : 0;
+        stmt.run(
+          userId,
+          itemStId,
+          validPlanId,
+          item.date,
+          category,
+          Math.round(Number(item.amount)),
+          item.keterangan || keterangan || '',
+          item.wo_number || '',
+          receipt_path,
+          itemManualNonSt
+        );
+      }
+      db.exec('COMMIT;');
+    } catch (txErr) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw txErr;
     }
 
     res.json({ success: true, count: splits.length });
   } catch (err) {
+    if (receipt_path) deleteReceiptFile(receipt_path);
+    else if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
     res.status(400).json({ error: err.message });
   }
 });
@@ -2671,6 +2802,8 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
 
 function deleteReceiptFile(receiptPath) {
   if (!receiptPath || typeof receiptPath !== 'string') return;
+  const ref = db.prepare('SELECT COUNT(*) AS cnt FROM expenses WHERE receipt_path = ?').get(receiptPath);
+  if (ref && ref.cnt > 0) return;
   const filename = path.basename(receiptPath);
   if (!filename) return;
   const fullPath = path.join(UPLOAD_DIR, filename);
@@ -2728,11 +2861,21 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   const existing = db.prepare('SELECT * FROM expenses WHERE id = ? AND user_id = ?').get(expenseId, userId);
   if (!existing) return res.status(404).json({ error: 'Pengeluaran tidak ditemukan' });
 
+  let cleanAmount = existing.amount;
+  if (amount !== undefined && amount !== null && amount !== '') {
+    const parsedAmt = Number(amount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+      if (req.file) deleteReceiptFile(`/uploads/${req.file.filename}`);
+      return res.status(400).json({ error: 'Nominal pengeluaran tidak valid atau bernilai negatif.' });
+    }
+    cleanAmount = Math.round(parsedAmt);
+  }
+
   const receipt_path = req.file
     ? renameReceiptFile(req.file, {
         date: date || existing.date,
         category: category || existing.category,
-        amount: amount !== undefined ? amount : existing.amount,
+        amount: cleanAmount,
       })
     : existing.receipt_path;
 
@@ -2768,7 +2911,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   `).run(
     targetStId,
     category || existing.category,
-    parseInt(amount) || existing.amount,
+    cleanAmount,
     keterangan !== undefined ? keterangan : existing.keterangan,
     wo_number !== undefined ? wo_number : existing.wo_number,
     newDate,
@@ -2777,6 +2920,10 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     targetManualNonSt,
     expenseId
   );
+
+  if (req.file && existing.receipt_path && existing.receipt_path !== receipt_path) {
+    deleteReceiptFile(existing.receipt_path);
+  }
 
   res.json({ success: true });
 });
@@ -2813,6 +2960,11 @@ app.get('/api/st/:id/analysis', (req, res) => {
 });
 
 // ==================== EKSPOR CSV / EXCEL ====================
+function csvEscape(val) {
+  const s = String(val === undefined || val === null ? '' : val).replace(/"/g, '""');
+  return `"${s}"`;
+}
+
 app.get('/api/st/:id/export-csv', (req, res) => {
   const userId = req.authUserId || DEFAULT_USER_ID;
   const stId = req.params.id;
@@ -2822,18 +2974,56 @@ app.get('/api/st/:id/export-csv', (req, res) => {
   const expenses = db.prepare(`
     SELECT e.date, e.category, e.amount, e.keterangan, e.wo_number
     FROM expenses e
-    WHERE e.st_id = ?
+    WHERE e.st_id = ? AND e.user_id = ?
     ORDER BY e.date ASC, e.id ASC
-  `).all(stId);
+  `).all(stId, userId);
 
-  let csv = `Nomor ST,"${st.st_number}"\n`;
-  csv += `Nama Tugas,"${st.title}"\n`;
-  csv += `Uang Muka,${st.advance_money}\n\n`;
+  const rows = expenses.map(r => ({
+    date: r.date,
+    category: r.category,
+    amount: Number(r.amount) || 0,
+    keterangan: r.keterangan || '',
+    wo_number: r.wo_number || '-',
+  }));
+
+  if (!isStFinishedBackend(st)) {
+    const updExpenseDates = new Set(
+      expenses
+        .filter(e => {
+          const c = String(e.category || '').toUpperCase();
+          const k = String(e.keterangan || '').toUpperCase();
+          return c.includes('UPD') || c.includes('UPAH PERJALANAN DINAS') || k.includes('UPD') || k.includes('UPAH PERJALANAN DINAS');
+        })
+        .map(e => e.date)
+    );
+    const plans = db.prepare(`
+      SELECT date, wo_number, job_description, upd_amount
+      FROM daily_plans
+      WHERE st_id = ?
+      ORDER BY date ASC
+    `).all(stId);
+    for (const p of plans) {
+      const updAmt = Number(p.upd_amount) || 0;
+      if (updAmt > 0 && !updExpenseDates.has(p.date)) {
+        rows.push({
+          date: p.date,
+          category: 'Upah Perjalanan Dinas',
+          amount: updAmt,
+          keterangan: p.job_description || (updAmt >= 100000 ? 'UPD FULL' : 'UPD'),
+          wo_number: p.wo_number || '-',
+        });
+      }
+    }
+    rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }
+
+  let csv = `Nomor ST,${csvEscape(st.st_number)}\n`;
+  csv += `Nama Tugas,${csvEscape(st.title)}\n`;
+  csv += `Uang Muka,${Number(st.advance_money) || 0}\n\n`;
   csv += `Tanggal,Kategori,Nominal,Keterangan,Nomor WO\n`;
 
-  expenses.forEach(row => {
-    const cleanKet = (row.keterangan || '').replace(/"/g, '""');
-    csv += `"${row.date}","${row.category}",${row.amount},"${cleanKet}","${row.wo_number || '-'}"\n`;
+  rows.forEach(row => {
+    csv += `${csvEscape(row.date)},${csvEscape(row.category)},${row.amount},${csvEscape(row.keterangan)},${csvEscape(row.wo_number || '-')}\n`;
   });
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -2937,7 +3127,9 @@ let stopSyncSchedulers = () => {};
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`[ST Server] Running on http://localhost:${PORT}`);
-  stopSyncSchedulers = startSyncSchedulers({ db, executeUserSync });
+  if (process.env.DISABLE_SCHEDULERS !== '1') {
+    stopSyncSchedulers = startSyncSchedulers({ db, executeUserSync });
+  }
 });
 
 let isShuttingDown = false;

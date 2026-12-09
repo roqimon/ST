@@ -184,10 +184,13 @@ export function initDatabase() {
     );
 
     CREATE TABLE IF NOT EXISTS lembur_holidays (
-      holiday_date DATE PRIMARY KEY,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL DEFAULT 0,
+      holiday_date DATE NOT NULL,
       name TEXT NOT NULL,
       is_national INTEGER DEFAULT 1,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(holiday_date, user_id)
     );
 
     CREATE TABLE IF NOT EXISTS lembur_requests (
@@ -349,6 +352,35 @@ export function initDatabase() {
     db.exec('ALTER TABLE pengajuan_st ADD COLUMN detail_json TEXT;');
   }
 
+  // Migrasi lembur_holidays agar mendukung isolasi per user_id (user_id = 0 untuk libur nasional bersama)
+  const holidayCols = db.prepare('PRAGMA table_info(lembur_holidays)').all().map(c => c.name);
+  if (!holidayCols.includes('user_id')) {
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE lembur_holidays_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL DEFAULT 0,
+          holiday_date DATE NOT NULL,
+          name TEXT NOT NULL,
+          is_national INTEGER DEFAULT 1,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(holiday_date, user_id)
+        );
+        INSERT INTO lembur_holidays_new (user_id, holiday_date, name, is_national, created_at)
+        SELECT 0, holiday_date, name, COALESCE(is_national, 1), COALESCE(created_at, CURRENT_TIMESTAMP)
+        FROM lembur_holidays;
+        DROP TABLE lembur_holidays;
+        ALTER TABLE lembur_holidays_new RENAME TO lembur_holidays;
+      `);
+      db.exec('COMMIT;');
+      console.log('[Database] Migrated lembur_holidays to per-user scope.');
+    } catch (migErr) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw migErr;
+    }
+  }
+
   // Indexes untuk menjaga query tetap cepat seiring bertambahnya data
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_work_orders_user_created ON work_orders(user_id, bp_created_at DESC, id DESC);
@@ -406,7 +438,7 @@ export function initDatabase() {
       ['2026-12-25', 'Hari Raya Natal'],
       ['2027-01-01', 'Tahun Baru 2027 Masehi'],
     ];
-    const insHol = db.prepare('INSERT OR IGNORE INTO lembur_holidays (holiday_date, name, is_national) VALUES (?, ?, 1)');
+    const insHol = db.prepare('INSERT OR IGNORE INTO lembur_holidays (user_id, holiday_date, name, is_national) VALUES (0, ?, ?, 1)');
     for (const [d, name] of defaultHolidays) {
       insHol.run(d, name);
     }
