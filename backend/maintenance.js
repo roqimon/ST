@@ -35,6 +35,8 @@ export function cleanupOldScreenshots(uploadsDir, maxAgeMs = SCREENSHOT_RETENTIO
         freedBytes += stat.size;
         const relUrl = `/uploads/screenshots/${entry.name}`;
         db.prepare('UPDATE deklarasi_jobs SET screenshot_path = NULL WHERE screenshot_path = ?').run(relUrl);
+        db.prepare('UPDATE pengajuan_jobs SET screenshot_path = NULL WHERE screenshot_path = ?').run(relUrl);
+        db.prepare('UPDATE lembur_jobs SET screenshot_path = NULL WHERE screenshot_path = ?').run(relUrl);
       }
     } catch (err) {
       console.warn(`[Maintenance] Gagal menghapus screenshot ${entry.name}:`, err.message);

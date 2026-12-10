@@ -31,8 +31,8 @@ export function buildMergedTrips(rows) {
 
   for (const r of rows) {
     const dateStr = (r.date || '').trim();
-    if (!dateStr) continue;
-    const d = new Date(`${dateStr}T00:00:00`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+    const d = new Date(`${dateStr}T00:00:00Z`);
     if (Number.isNaN(d.getTime())) continue;
 
     const wo = (r.wo_number && String(r.wo_number).trim()) ? String(r.wo_number).trim() : '0';
@@ -68,9 +68,9 @@ export function buildMergedTrips(rows) {
 }
 
 function formatDmy(d) {
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = d.getUTCFullYear();
   return `${dd}/${mm}/${yyyy}`;
 }
 
@@ -181,6 +181,7 @@ const IDLE_BROWSER_TIMEOUT_MS = 3 * 60 * 1000;
 let sharedBrowser = null;
 let browserLaunchPromise = null;
 let idleCloseTimer = null;
+let activeBrowserContexts = 0;
 
 function clearIdleBrowserTimer() {
   if (idleCloseTimer) {
@@ -191,12 +192,41 @@ function clearIdleBrowserTimer() {
 
 export function scheduleIdleBrowserClose() {
   clearIdleBrowserTimer();
+  if (activeBrowserContexts > 0) return;
   idleCloseTimer = setTimeout(() => {
+    if (activeBrowserContexts > 0) return;
     closeSharedBrowser().catch((err) => {
       console.warn('[Playwright] Gagal menutup idle browser:', err.message);
     });
   }, IDLE_BROWSER_TIMEOUT_MS);
   if (typeof idleCloseTimer.unref === 'function') idleCloseTimer.unref();
+}
+
+async function openTrackedContext(browser, cookieStr = '') {
+  clearIdleBrowserTimer();
+  activeBrowserContexts++;
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+    const cookieList = parseCookieHeader(cookieStr);
+    if (cookieList.length > 0) {
+      await ctx.addCookies(cookieList);
+    }
+    return ctx;
+  } catch (err) {
+    activeBrowserContexts = Math.max(0, activeBrowserContexts - 1);
+    scheduleIdleBrowserClose();
+    throw err;
+  }
+}
+
+async function closeTrackedContext(ctx) {
+  if (!ctx) return;
+  try {
+    await ctx.close().catch(() => {});
+  } finally {
+    activeBrowserContexts = Math.max(0, activeBrowserContexts - 1);
+    scheduleIdleBrowserClose();
+  }
 }
 
 export async function getSharedBrowser() {
@@ -242,12 +272,12 @@ export async function closeSharedBrowser() {
   }
 }
 
-export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, userDept = '', uploadsDir, onProgress, steppedScreenshots = false, autoSubmit = false }) {
+export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, username = '', password = '', userDept = '', uploadsDir, onProgress, steppedScreenshots = false, autoSubmit = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
   };
 
-  if (!cookies) {
+  if (!cookies && (!username || !password)) {
     throw new Error('AUTH_EXPIRED: Cookie sesi Bitrix24 belum tersedia. Silakan sinkronisasi/login terlebih dahulu.');
   }
 
@@ -258,15 +288,18 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
   log('Menyiapkan browser headless...');
   const browser = await getSharedBrowser();
   let context = null;
+  let activeCookies = cookies || '';
+  let refreshedCookies = null;
 
   try {
-    context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-    const cookieList = parseCookieHeader(cookies);
-    if (cookieList.length > 0) {
-      await context.addCookies(cookieList);
+    if (!activeCookies && username && password) {
+      log('Login ke Bitrix24...');
+      activeCookies = await authenticateBP(username, password);
+      refreshedCookies = activeCookies;
     }
+    context = await openTrackedContext(browser, activeCookies);
 
-    const page = await context.newPage();
+    let page = await context.newPage();
     page.on('dialog', (dialog) => dialog.accept().catch(() => {}));
 
     const targetUrl = st.ess_form_id
@@ -276,9 +309,23 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
     log(`Membuka halaman deklarasi Bitrix24...`);
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
-    const html = await page.content();
+    let html = await page.content();
     if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD')) {
-      throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan Sync ulang terlebih dahulu.');
+      if (!username || !password) {
+        throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan Sync ulang terlebih dahulu.');
+      }
+      log('Sesi Bitrix24 kedaluwarsa, melakukan re-login otomatis...');
+      activeCookies = await authenticateBP(username, password);
+      refreshedCookies = activeCookies;
+      await closeTrackedContext(context);
+      context = await openTrackedContext(browser, activeCookies);
+      page = await context.newPage();
+      page.on('dialog', (dialog) => dialog.accept().catch(() => {}));
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      html = await page.content();
+      if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD')) {
+        throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan Sync ulang terlebih dahulu.');
+      }
     }
 
     // 0. Bersihkan baris lama jika form pernah disubmit sebelumnya (mis. status DECLINED)
@@ -637,12 +684,10 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       expensesCount: expenses.length,
       screenshotUrl: `/uploads/screenshots/${shotName}`,
       steppedScreenshots: steppedUrls,
+      refreshedCookies,
     };
   } finally {
-    if (context) {
-      await context.close().catch(() => {});
-    }
-    scheduleIdleBrowserClose();
+    await closeTrackedContext(context);
   }
 }
 
@@ -685,12 +730,12 @@ async function prepareFullPageScreenshotLayout(page) {
 /**
  * Menjalankan headless Playwright untuk mengisi form Pengajuan ST (/ess/form_pengajuandinas.php?id=0).
  */
-export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDir, onProgress, autoSubmit = false }) {
+export async function runBitrixPengajuanAutofill({ pengajuan, cookies, username = '', password = '', uploadsDir, onProgress, autoSubmit = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
   };
 
-  if (!cookies) {
+  if (!cookies && (!username || !password)) {
     throw new Error('AUTH_EXPIRED: Cookie sesi Bitrix24 belum tersedia. Silakan sinkronisasi/login terlebih dahulu.');
   }
 
@@ -705,15 +750,18 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
   log('Menyiapkan browser headless...');
   const browser = await getSharedBrowser();
   let context = null;
+  let activeCookies = cookies || '';
+  let refreshedCookies = null;
 
   try {
-    context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-    const cookieList = parseCookieHeader(cookies);
-    if (cookieList.length > 0) {
-      await context.addCookies(cookieList);
+    if (!activeCookies && username && password) {
+      log('Login ke Bitrix24...');
+      activeCookies = await authenticateBP(username, password);
+      refreshedCookies = activeCookies;
     }
+    context = await openTrackedContext(browser, activeCookies);
 
-    const page = await context.newPage();
+    let page = await context.newPage();
     page.on('dialog', async (dialog) => {
       try { await dialog.accept(); } catch {}
     });
@@ -724,9 +772,27 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     });
 
-    const isLoginPage = await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count();
+    let isLoginPage = await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count();
     if (isLoginPage > 0) {
-      throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
+      if (!username || !password) {
+        throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
+      }
+      log('Sesi Bitrix24 kedaluwarsa, melakukan re-login otomatis...');
+      activeCookies = await authenticateBP(username, password);
+      refreshedCookies = activeCookies;
+      await closeTrackedContext(context);
+      context = await openTrackedContext(browser, activeCookies);
+      page = await context.newPage();
+      page.on('dialog', async (dialog) => {
+        try { await dialog.accept(); } catch {}
+      });
+      await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 45000 }).catch(async () => {
+        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      });
+      isLoginPage = await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count();
+      if (isLoginPage > 0) {
+        throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
+      }
     }
 
     const pageBodyText = await page.locator('body').innerText().catch(() => '');
@@ -889,6 +955,35 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
       await page.waitForLoadState('networkidle').catch(() => {});
       await page.waitForTimeout(1500);
       await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+
+      const postHtml = await page.content();
+      if (postHtml.includes('USER_LOGIN') && postHtml.includes('USER_PASSWORD')) {
+        const err = new Error('AUTH_EXPIRED: Sesi Bitrix24 kedaluwarsa saat submit pengajuan.');
+        err.screenshotUrl = `/uploads/screenshots/${shotName}`;
+        throw err;
+      }
+      const postState = await page.evaluate(() => {
+        const errTexts = Array.from(document.querySelectorAll('.errortext, .bx-error, .alert-danger'))
+          .map((el) => (el.textContent || '').trim())
+          .filter(Boolean);
+        const bodyText = document.body?.innerText || '';
+        const blocked = /Akses Ditolak/i.test(bodyText) || /Ada Deklarasi Surat Tugas yang belum anda selesaikan/i.test(bodyText);
+        return {
+          blocked,
+          errTexts,
+          stillOnNewForm: window.location.pathname.includes('form_pengajuandinas.php') && window.location.search.includes('id=0')
+            && Boolean(document.querySelector('button[type="submit"], input[type="submit"], #btnSubmit, .btn-submit')),
+        };
+      }).catch(() => ({ blocked: false, errTexts: [], stillOnNewForm: false }));
+
+      if (postState.blocked || postState.errTexts.length > 0 || postState.stillOnNewForm) {
+        const reason = postState.blocked
+          ? 'Akses Ditolak oleh BP NET.'
+          : (postState.errTexts.slice(0, 2).join('; ') || 'Form pengajuan masih tertahan di halaman input.');
+        const err = new Error(`Gagal submit pengajuan ST ke Bitrix24: ${reason}`);
+        err.screenshotUrl = `/uploads/screenshots/${shotName}`;
+        throw err;
+      }
     }
 
     const skipNote = skippedFields.length > 0
@@ -902,12 +997,10 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, uploadsDi
       screenshotUrl: `/uploads/screenshots/${shotName}`,
       message: finalMessage,
       skippedFields,
+      refreshedCookies,
     };
   } finally {
-    if (context) {
-      await context.close().catch(() => {});
-    }
-    scheduleIdleBrowserClose();
+    await closeTrackedContext(context);
   }
 }
 
@@ -946,11 +1039,7 @@ export async function runBitrixLemburAutofill({
   let refreshedCookies = null;
 
   const openSession = async (cookieStr) => {
-    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-    const cookieList = parseCookieHeader(cookieStr);
-    if (cookieList.length > 0) {
-      await ctx.addCookies(cookieList);
-    }
+    const ctx = await openTrackedContext(browser, cookieStr);
     const page = await ctx.newPage();
     page.on('dialog', async (dialog) => {
       try { await dialog.accept(); } catch {}
@@ -976,7 +1065,7 @@ export async function runBitrixLemburAutofill({
       log('Sesi kedaluwarsa, login ulang ke BP NET...');
       activeCookies = await authenticateBP(username, password);
       refreshedCookies = activeCookies;
-      await context.close().catch(() => {});
+      await closeTrackedContext(context);
       session = await openSession(activeCookies);
       context = session.ctx;
       page = session.page;
@@ -1099,6 +1188,30 @@ export async function runBitrixLemburAutofill({
       await page.waitForLoadState('networkidle').catch(() => {});
       await page.waitForTimeout(1500);
       await page.screenshot({ path: shotPath, type: 'jpeg', quality: 82, fullPage: true });
+
+      const postHtml = await page.content();
+      if (postHtml.includes('USER_LOGIN') && postHtml.includes('USER_PASSWORD')) {
+        const err = new Error('AUTH_EXPIRED: Sesi BP NET kedaluwarsa saat submit lembur.');
+        err.screenshotUrl = `/uploads/screenshots/${shotName}`;
+        throw err;
+      }
+      const postState = await page.evaluate(() => {
+        const errTexts = Array.from(document.querySelectorAll('.errortext, .bx-error, .alert-danger'))
+          .map((el) => (el.textContent || '').trim())
+          .filter(Boolean);
+        return {
+          errTexts,
+          stillOnNewForm: window.location.pathname.includes('form_lembur.php') && window.location.search.includes('id=0')
+            && Boolean(document.querySelector('#btn_submit')),
+        };
+      }).catch(() => ({ errTexts: [], stillOnNewForm: false }));
+
+      if (postState.errTexts.length > 0 || postState.stillOnNewForm) {
+        const reason = postState.errTexts.slice(0, 2).join('; ') || 'Form lembur masih tertahan di halaman input.';
+        const err = new Error(`Gagal submit lembur ke BP NET: ${reason}`);
+        err.screenshotUrl = `/uploads/screenshots/${shotName}`;
+        throw err;
+      }
     }
 
     log(
@@ -1114,9 +1227,6 @@ export async function runBitrixLemburAutofill({
       refreshedCookies,
     };
   } finally {
-    if (context) {
-      await context.close().catch(() => {});
-    }
-    scheduleIdleBrowserClose();
+    await closeTrackedContext(context);
   }
 }

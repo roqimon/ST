@@ -387,10 +387,12 @@
     );
     const compoundRibuMatch = norm.match(compoundRibuRe);
     if (compoundRibuMatch) {
-      const baseRibu = compoundRibuMatch[1]
-        ? parseFlexibleTokenValue(compoundRibuMatch[1])
+      const rawBaseToken = compoundRibuMatch[1] ? compoundRibuMatch[1].trim() : '';
+      const baseRibu = rawBaseToken
+        ? parseFlexibleTokenValue(rawBaseToken)
         : 1;
-      let total = baseRibu * 1000;
+      const alreadyThousands = rawBaseToken && /^\d{1,3}(?:[.,]\d{3})+$/.test(rawBaseToken) && baseRibu >= 1000;
+      let total = alreadyThousands ? baseRibu : baseRibu * 1000;
       let consumedPhrase = compoundRibuMatch[0].trim();
 
       if (compoundRibuMatch[2]) {
@@ -458,7 +460,13 @@
     let pm;
     while ((pm = plainNumRe.exec(norm)) !== null) {
       const rawToken = pm[1];
-      const digitsOnly = rawToken.replace(/[.,]/g, '');
+      let cleanedNum = rawToken;
+      if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(cleanedNum)) {
+        cleanedNum = cleanedNum.replace(/,\d{1,2}$/, '');
+      } else if (/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(cleanedNum)) {
+        cleanedNum = cleanedNum.replace(/\.\d{1,2}$/, '');
+      }
+      const digitsOnly = cleanedNum.replace(/[.,]/g, '');
       if (!digitsOnly) continue;
       if (digitsOnly.length >= 8) continue; // Kemungkinan nomor WO / ID
       const tail = norm.slice(pm.index + pm[0].length).trim();
@@ -551,8 +559,11 @@
     let keterangan = String(rawText || '');
 
     if (matchedPhrase) {
-      const escapedPhrase = escapeRegex(matchedPhrase).replace(/\\\s+/g, '\\s+');
-      keterangan = keterangan.replace(new RegExp(escapedPhrase, 'gi'), ' ');
+      const trimmedPhrase = matchedPhrase.trim();
+      const escapedPhrase = escapeRegex(trimmedPhrase).replace(/\\\s+/g, '\\s+');
+      const prefix = /^\w/.test(trimmedPhrase) ? '\\b' : '';
+      const suffix = /\w$/.test(trimmedPhrase) ? '\\b' : '';
+      keterangan = keterangan.replace(new RegExp(`${prefix}${escapedPhrase}${suffix}`, 'gi'), ' ');
     }
 
     keterangan = keterangan
@@ -716,7 +727,15 @@
     const daysAgoRe = new RegExp(`\\b(${daysAgoWordAtom})\\s+hari\\s+(?:yang\\s+)?lalu\\b`, 'i');
     const daysAgoMatch = cleanedText.match(daysAgoRe);
 
-    if (/\b(?:kemarin|kemaren|kmrn)\s+lusa\b/i.test(cleanedText)) {
+    const sundayLastMatch = cleanedText.match(/\bhari\s+minggu\s+(?:(?:yang\s+)?lalu|kemarin|kemaren)\b/i);
+    if (sundayLastMatch) {
+      const currentDow = now.getDay();
+      const diff = currentDow === 0 ? 7 : currentDow;
+      const d = new Date(now);
+      d.setDate(d.getDate() - diff);
+      date = formatLocalIsoDate(d);
+      cleanedText = cleanedText.replace(sundayLastMatch[0], ' ').replace(/\s+/g, ' ').trim();
+    } else if (/\b(?:kemarin|kemaren|kmrn)\s+lusa\b/i.test(cleanedText)) {
       const d = new Date(now);
       d.setDate(d.getDate() - 2);
       date = formatLocalIsoDate(d);

@@ -66,9 +66,16 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
     localStorage.removeItem('st_last_sync');
     localStorage.removeItem('st_selected_id');
     localStorage.removeItem('st_active_page');
+    localStorage.removeItem('st_pengajuan_draft_v1');
+    localStorage.removeItem('st_user_nohp');
+    localStorage.removeItem('st_upd_daily');
+    localStorage.removeItem('st_upd_overnight');
   }
   window.logoutStUser = () => {
     clearAccountCache();
+    if ('caches' in window) {
+      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => {});
+    }
     location.reload();
   };
   window.fetch = async (input, init = {}) => {
@@ -210,6 +217,7 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
 let currentSt = null;
 let currentDays = [];
 let allExpenses = [];
+let currentExpenses = [];
 let allMasterWos = [];
 let selectedManualCategory = '';
 let selectedQuickCategory = '';
@@ -226,14 +234,23 @@ const dayNamesShort = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const monthNamesShort = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
+function parseLocalIsoDate(dStr) {
+  if (!dStr || typeof dStr !== 'string') return null;
+  const trimmed = dStr.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+  const d = new Date(`${trimmed}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function formatFullDate(dStr) {
-  const d = new Date(dStr);
+  const d = parseLocalIsoDate(dStr);
+  if (!d) return dStr || '-';
   return `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 function formatShortDate(dStr) {
-  if (!dStr) return '';
-  const d = new Date(dStr);
+  const d = parseLocalIsoDate(dStr);
+  if (!d) return '';
   return `${d.getDate()} ${monthNamesShort[d.getMonth()]}`;
 }
 
@@ -290,6 +307,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupEventListeners();
   initSpeechRecognition();
   ['quick-input-text', 'manual-notes', 'camera-notes-input', 'edit-exp-notes'].forEach(attachFuzzyNoteSuggest);
+  const u = window.getStUser?.();
+  const token = localStorage.getItem('st_token');
+  if (!u || !u.id || !token) return;
   await loadInitialData();
   initRealtimeSse();
   triggerBackgroundAutoSync();
@@ -322,6 +342,7 @@ function attachSmartAmountInput(inputEl) {
   inputEl.addEventListener('input', () => {
     const val = inputEl.value;
     if (!val || /[a-zA-Z,]/.test(val)) return;
+    if (/^\d+\.\d{0,2}$/.test(val)) return;
 
     const selStart = inputEl.selectionStart ?? val.length;
     const digitsBeforeCursor = val.slice(0, selStart).replace(/\D/g, '').length;
@@ -478,14 +499,27 @@ async function refreshLocalCacheFromServer() {
 }
 
 let stEventSource = null;
+let stEventSourceToken = '';
 function initRealtimeSse() {
   const u = window.getStUser?.();
-  const token = localStorage.getItem('st_token');
+  const token = localStorage.getItem('st_token') || '';
   if (!u || !u.id || !token || typeof EventSource === 'undefined') return;
-  if (stEventSource && stEventSource.readyState !== EventSource.CLOSED) return;
+  if (stEventSource && stEventSource.readyState !== EventSource.CLOSED && stEventSourceToken === token) return;
+  if (stEventSource) {
+    try { stEventSource.close(); } catch {}
+    stEventSource = null;
+  }
 
   try {
+    stEventSourceToken = token;
     stEventSource = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+    stEventSource.onerror = () => {
+      if (!localStorage.getItem('st_token')) {
+        try { stEventSource.close(); } catch {}
+        stEventSource = null;
+        stEventSourceToken = '';
+      }
+    };
     stEventSource.addEventListener('sync_update', async (ev) => {
       localStorage.setItem('st_last_sync', String(Date.now()));
       await refreshLocalCacheFromServer();
@@ -524,6 +558,9 @@ function initRealtimeSse() {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
+    const u = window.getStUser?.();
+    const token = localStorage.getItem('st_token');
+    if (!u || !u.id || !token) return;
     initRealtimeSse();
     triggerBackgroundAutoSync();
   }
@@ -571,7 +608,9 @@ async function loadInitialData() {
 
     // Ambil daftar ST untuk cache selector & default ST terbaru
     const res = await fetch('/api/st');
-    const list = await res.json();
+    if (!res.ok) return;
+    const rawList = await res.json();
+    const list = Array.isArray(rawList) ? rawList : [];
     cachedStPickerList = list;
     const savedSelection = localStorage.getItem('st_selected_id');
     if (savedSelection === 'non-st') {
@@ -584,6 +623,23 @@ async function loadInitialData() {
       const activeSt = list.find(s => typeof isStFinished === 'function' ? !isStFinished(s) : true);
       const targetSt = savedSt || activeSt || list[0];
       await loadStDetail(targetSt.id);
+    } else {
+      currentSt = null;
+      currentDays = [];
+      allExpenses = [];
+      document.getElementById('st-number-badge').textContent = 'Belum ada ST';
+      document.getElementById('st-date-badge').textContent = '—';
+      document.getElementById('st-title-display').textContent = 'Belum ada Surat Tugas aktif';
+      document.getElementById('st-remain-val').textContent = fmtRp(0);
+      document.getElementById('st-advance-val').textContent = fmtRp(0);
+      document.getElementById('st-usage-label').textContent = fmtRp(0);
+      document.getElementById('st-usage-pct').textContent = '0% terpakai';
+      const fillEl = document.getElementById('st-usage-fill');
+      if (fillEl) fillEl.style.width = '0%';
+      const btnDeklarasi = document.getElementById('btn-deklarasi-action');
+      if (btnDeklarasi) btnDeklarasi.style.display = 'none';
+      await checkUnassignedExpenses();
+      renderStHierarchy();
     }
   } catch (err) {
     console.error('Error load initial ST:', err);
@@ -964,7 +1020,7 @@ async function loadStDetail(stId) {
     }
 
     stDateBadgeEl.addEventListener('click', async () => {
-      if (!currentSt) return;
+      if (!currentSt || window.isViewingNonSt) return;
       extendSelectedEnd = currentSt.end_date || currentSt.start_date;
       const baseDate = new Date((extendSelectedEnd || currentSt.start_date) + 'T00:00:00');
       extendCalYear = baseDate.getFullYear();
@@ -1084,6 +1140,9 @@ async function loadStDetail(stId) {
 
 async function loadNonStDetail() {
   window.isViewingNonSt = true;
+  currentSt = null;
+  currentDays = [];
+  allExpenses = [];
   localStorage.setItem('st_selected_id', 'non-st');
   try {
     await checkUnassignedExpenses();
@@ -1677,17 +1736,17 @@ function renderInteractiveWoPicker(filterKeyword = '') {
         <div style="min-width: 0; flex: 1;">
           <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 2px;">
             <span style="font-size: 13.5px; font-weight: 850; color: ${isSelected ? 'var(--bp-orange-dark)' : 'var(--ink)'};">
-              ${wo.wo_number}
+              ${escapeHtml(wo.wo_number)}
             </span>
             <span style="font-size: 9.5px; padding: 1px 6px; border-radius: 6px; font-weight: 800; background: ${isActive ? '#dcfce7; color:#15803d;' : '#f1f5f9; color:#64748b;'}">
               ${isActive ? 'ACTIVE' : 'CLOSED'}
             </span>
           </div>
           <div style="font-size: 12px; font-weight: 700; color: #1e293b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-            ${jobText} ${unitText ? `<span style="color:var(--bp-orange); font-weight:800;">• ${unitText}</span>` : ''}
+            ${escapeHtml(jobText)} ${unitText ? `<span style="color:var(--bp-orange); font-weight:800;">• ${escapeHtml(unitText)}</span>` : ''}
           </div>
           <div style="font-size: 10.5px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;">
-            🏢 ${wo.customer || '-'}
+            🏢 ${escapeHtml(wo.customer || '-')}
           </div>
         </div>
       </div>
@@ -1862,6 +1921,8 @@ window.executeBulkDelete = async function() {
   if (ids.length === 0) return;
   if (!confirm(`Hapus ${ids.length} pengeluaran terpilih? Tindakan ini tidak dapat dibatalkan.`)) return;
 
+  const delBtn = document.getElementById('btn-bulk-delete-selected');
+  if (delBtn) delBtn.disabled = true;
   try {
     const res = await fetch('/api/expenses/bulk-delete', {
       method: 'POST',
@@ -1873,14 +1934,19 @@ window.executeBulkDelete = async function() {
 
     selectedExpenseIds.clear();
     toggleBulkSelectMode(false);
-    if (currentSt && currentSt.id) {
+    if (window.isViewingNonSt) {
+      await loadNonStDetail();
+    } else if (currentSt && currentSt.id) {
       await loadStDetail(currentSt.id);
-    } else if (typeof loadUnassignedExpenses === 'function') {
-      await loadUnassignedExpenses();
+      await checkUnassignedExpenses();
+    } else {
+      await checkUnassignedExpenses();
       renderStHierarchy();
     }
   } catch (err) {
     alert(`Error: ${err.message}`);
+  } finally {
+    if (delBtn) delBtn.disabled = false;
   }
 };
 
@@ -2256,13 +2322,6 @@ function updateCameraDateLabel(dateStr) {
     label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
   }
 
-  const warnEl = document.getElementById('manual-date-warning');
-  if (warnEl) {
-    const outOfRange = currentSt && currentSt.start_date && currentSt.end_date &&
-      (target < currentSt.start_date || target > currentSt.end_date);
-    warnEl.style.display = outOfRange ? 'block' : 'none';
-  }
-
   if (badge) {
     const isStDay = currentDays.some(d => d.date === target);
     const matchedOtherSt = !isStDay && Array.isArray(cachedStPickerList)
@@ -2358,13 +2417,6 @@ function updateManualDateLabel(dateStr) {
   if (label) {
     const d = new Date(target + 'T00:00:00');
     label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
-  }
-
-  const warnEl = document.getElementById('manual-date-warning');
-  if (warnEl) {
-    const outOfRange = currentSt && currentSt.start_date && currentSt.end_date &&
-      (target < currentSt.start_date || target > currentSt.end_date);
-    warnEl.style.display = outOfRange ? 'block' : 'none';
   }
 
   if (badge) {
@@ -2516,9 +2568,12 @@ function updateEditExpDateLabel(dateStr) {
   const inp = document.getElementById('edit-exp-date');
   if (!label || !inp) return;
 
-  inp.value = dateStr;
-  const d = new Date(dateStr);
-  label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+  const target = dateStr || getTodayDateStr();
+  inp.value = target;
+  const d = parseLocalIsoDate(target);
+  label.textContent = d
+    ? `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`
+    : target;
 }
 
 let editExpSelectedFile = null;
@@ -2526,7 +2581,12 @@ let editExpSelectedFile = null;
 function openEditExpenseModal(expOrId) {
   const exp = (expOrId && typeof expOrId === 'object')
     ? expOrId
-    : (Array.isArray(currentExpenses) ? currentExpenses.find(e => Number(e.id) === Number(expOrId)) : null);
+    : (
+        (Array.isArray(currentExpenses) && currentExpenses.find(e => Number(e.id) === Number(expOrId))) ||
+        (Array.isArray(allExpenses) && allExpenses.find(e => Number(e.id) === Number(expOrId))) ||
+        (Array.isArray(unassignedExpensesList) && unassignedExpensesList.find(e => Number(e.id) === Number(expOrId))) ||
+        null
+      );
   if (!exp) {
     alert('Data pengeluaran tidak ditemukan.');
     return;
@@ -2578,9 +2638,15 @@ function openEditExpenseModal(expOrId) {
   const notaImg = document.getElementById('edit-exp-img-preview');
   if (exp.receipt_path) {
     const authedNotaUrl = authUploadUrl(exp.receipt_path);
-    notaText.innerHTML = `Nota tersimpan: <a href="${authedNotaUrl}" target="_blank" style="color:var(--bp-orange); font-weight:800; text-decoration:underline;">Lihat Nota 📷</a>`;
-    notaImg.style.display = 'block';
-    notaImg.src = authedNotaUrl;
+    const isPdf = /\.pdf($|\?)/i.test(exp.receipt_path);
+    notaText.innerHTML = `Nota tersimpan: <a href="${authedNotaUrl}" target="_blank" style="color:var(--bp-orange); font-weight:800; text-decoration:underline;">${isPdf ? 'Lihat PDF 📄' : 'Lihat Nota 📷'}</a>`;
+    if (isPdf) {
+      notaImg.style.display = 'none';
+      notaImg.src = '';
+    } else {
+      notaImg.style.display = 'block';
+      notaImg.src = authedNotaUrl;
+    }
   } else {
     notaText.innerHTML = '<span style="color:var(--muted); font-weight:600;">Belum ada foto nota</span>';
     notaImg.style.display = 'none';
@@ -2590,21 +2656,51 @@ function openEditExpenseModal(expOrId) {
   openModal('modal-edit-expense');
 }
 
+function syncEditWoUpdOptions(currentVal) {
+  const daily = getUpdDailyRate();
+  const overnight = getUpdOvernightRate();
+  const sel = document.getElementById('input-wo-upd');
+  const btnOvernight = document.getElementById('btn-upd-overnight');
+  const btnDaily = document.getElementById('btn-upd-daily');
+  if (btnOvernight) {
+    const sub = btnOvernight.querySelector('div');
+    if (sub) sub.textContent = `${fmtRp(overnight)} / hari`;
+  }
+  if (btnDaily) {
+    const sub = btnDaily.querySelector('div');
+    if (sub) sub.textContent = `${fmtRp(daily)} / hari`;
+  }
+  if (sel) {
+    const options = [
+      { val: overnight, label: `${fmtRp(overnight)} (UPD Menginap / Luar Kota)` },
+      { val: daily, label: `${fmtRp(daily)} (UPD Tidak Menginap / Lokal)` },
+      { val: 0, label: 'Rp 0 (Tanpa UPD)' }
+    ];
+    const numCur = Number(currentVal);
+    if (Number.isFinite(numCur) && numCur > 0 && numCur !== overnight && numCur !== daily) {
+      options.unshift({ val: numCur, label: `${fmtRp(numCur)} (Nilai Tersimpan)` });
+    }
+    sel.innerHTML = options.map(o => `<option value="${o.val}">${o.label}</option>`).join('');
+  }
+}
+
 // Make openEditDayWoModal accessible globally
 window.openEditDayWoModal = function(dayId) {
   const day = currentDays.find(d => d.id === dayId);
   if (!day) return;
   activeEditingDayId = dayId;
 
-  const d = new Date(day.date);
-  document.getElementById('modal-edit-wo-date-label').textContent = 
-    `Tanggal: ${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]} ${d.getFullYear()}`;
+  const d = parseLocalIsoDate(day.date);
+  document.getElementById('modal-edit-wo-date-label').textContent = d
+    ? `Tanggal: ${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]} ${d.getFullYear()}`
+    : `Tanggal: ${day.date || '-'}`;
 
   document.getElementById('input-wo-number').value = day.wo_number || '';
   document.getElementById('input-wo-customer').value = day.customer || '';
   document.getElementById('input-wo-desc').value = day.job_description || '';
   
-  const updVal = day.upd_amount !== undefined ? day.upd_amount : 132500;
+  const updVal = day.upd_amount !== undefined ? day.upd_amount : getUpdOvernightRate();
+  syncEditWoUpdOptions(updVal);
   document.getElementById('input-wo-upd').value = String(updVal);
   updateUpdSegButtons(updVal);
 
@@ -2616,15 +2712,17 @@ window.openEditDayWoModal = function(dayId) {
 function updateUpdSegButtons(val) {
   const btnOvernight = document.getElementById('btn-upd-overnight');
   const btnDaily = document.getElementById('btn-upd-daily');
-  const numericVal = parseInt(val);
+  const numericVal = parseInt(val, 10);
+  const overnightRate = getUpdOvernightRate();
+  const dailyRate = getUpdDailyRate();
 
   if (btnOvernight && btnDaily) {
-    if (numericVal === 132500) {
+    if (numericVal === overnightRate) {
       btnOvernight.style.borderColor = '#2563eb';
       btnOvernight.style.background = '#eff6ff';
       btnDaily.style.borderColor = '#cbd5e1';
       btnDaily.style.background = '#fff';
-    } else if (numericVal === 79500) {
+    } else if (numericVal === dailyRate) {
       btnDaily.style.borderColor = '#2563eb';
       btnDaily.style.background = '#eff6ff';
       btnOvernight.style.borderColor = '#cbd5e1';
@@ -2829,7 +2927,7 @@ function renderFullWoPickerList(filterKeyword = '') {
         <div style="min-width: 0; flex: 1;">
           <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 2px;">
             <span style="font-size: 13.5px; font-weight: 850; color: ${isSelected ? 'var(--bp-orange-dark)' : 'var(--ink)'};">
-              ${wo.wo_number}
+              ${escapeHtml(wo.wo_number)}
             </span>
             <span style="font-size: 9.5px; padding: 1px 6px; border-radius: 6px; font-weight: 800; background: ${isActive ? '#dcfce7; color:#15803d;' : '#f1f5f9; color:#64748b;'}">
               ${isActive ? 'ACTIVE' : 'CLOSED'}
@@ -2837,10 +2935,10 @@ function renderFullWoPickerList(filterKeyword = '') {
             ${isSelected ? '<span style="font-size:9.5px; background:var(--bp-orange); color:#fff; padding:1px 6px; border-radius:6px; font-weight:800;">DIPILIH</span>' : ''}
           </div>
           <div style="font-size: 12px; font-weight: 750; color: #1e293b; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-            ${jobText} ${unitText ? `<span style="color:var(--bp-orange); font-weight:800;">- ${unitText}</span>` : ''}
+            ${escapeHtml(jobText)} ${unitText ? `<span style="color:var(--bp-orange); font-weight:800;">- ${escapeHtml(unitText)}</span>` : ''}
           </div>
           <div style="font-size: 10.5px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;">
-            🏢 ${wo.customer || '-'}
+            🏢 ${escapeHtml(wo.customer || '-')}
           </div>
         </div>
       </div>
@@ -3042,7 +3140,7 @@ function initSpeechRecognition() {
       voiceLastAlternatives = [...new Set(combinedAlts)];
       const transcriptEl = document.getElementById('voice-transcript');
       if (transcriptEl) {
-        transcriptEl.innerHTML = `Terdengar: <strong>"${combined}"</strong>`;
+        transcriptEl.innerHTML = `Terdengar: <strong>"${escapeHtml(combined)}"</strong>`;
       }
     }
 
@@ -3232,7 +3330,7 @@ async function parseVoiceInput(text, alternatives = []) {
   const parsed = picked.candidate.parsed;
   const transcriptEl = document.getElementById('voice-transcript');
   if (transcriptEl && picked.text && picked.text !== text) {
-    transcriptEl.innerHTML = `Terdengar: <strong>"${picked.text}"</strong>`;
+    transcriptEl.innerHTML = `Terdengar: <strong>"${escapeHtml(picked.text)}"</strong>`;
   }
 
   if (isVoiceLocalParseClear(picked.candidate.textForExpense || picked.text, parsed)) {
@@ -3363,10 +3461,12 @@ function setupEventListeners() {
         inp.dispatchEvent(new Event('input', { bubbles: true }));
       }
     } else if (quickUpdPopupTarget === 'edit') {
-      const inp = document.getElementById('edit-exp-amount');
-      if (inp) {
-        inp.value = formatted;
-        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const hiddenInp = document.getElementById('edit-exp-amount');
+      const dispInp = document.getElementById('edit-exp-amount-display');
+      if (hiddenInp) hiddenInp.value = String(amount);
+      if (dispInp) {
+        dispInp.value = formatted;
+        dispInp.dispatchEvent(new Event('input', { bubbles: true }));
       }
     } else {
       setQuickUpdType(amount);
@@ -3550,7 +3650,9 @@ function setupEventListeners() {
   });
 
   // Quick Action Buttons
+  let voiceOpenSeq = 0;
   const handleOpenVoice = async () => {
+    const mySeq = ++voiceOpenSeq;
     clearVoiceSilenceTimer();
     clearVoiceGraceTimer();
     voiceLastTranscript = '';
@@ -3586,6 +3688,7 @@ function setupEventListeners() {
     try {
       audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
+      if (mySeq !== voiceOpenSeq || !document.getElementById('modal-voice')?.classList.contains('open')) return;
       if (transcriptEl) {
         const messages = {
           NotAllowedError: 'Izin mikrofon ditolak. Izinkan mikrofon untuk situs ini di pengaturan browser Android, lalu ketuk “Coba lagi”.',
@@ -3600,6 +3703,7 @@ function setupEventListeners() {
       return;
     }
     audioStream.getTracks().forEach(track => track.stop());
+    if (mySeq !== voiceOpenSeq || !document.getElementById('modal-voice')?.classList.contains('open')) return;
     if (transcriptEl) transcriptEl.textContent = 'Silakan bicara: sebutkan pengeluaran, nominal, dan No WO…';
     setVoiceUiActive(true);
 
@@ -3677,6 +3781,8 @@ function setupEventListeners() {
     let fabHoldTimer = null;
     let fabLongPressTriggered = false;
     let fabHandledVoiceToggle = false;
+    let fabStartX = 0;
+    let fabStartY = 0;
 
     const clearFabHold = () => {
       if (fabHoldTimer) {
@@ -3690,6 +3796,8 @@ function setupEventListeners() {
       if (e.button && e.button !== 0) return;
       fabLongPressTriggered = false;
       fabHandledVoiceToggle = false;
+      fabStartX = e.clientX;
+      fabStartY = e.clientY;
 
       if (isListeningVoice) {
         fabHandledVoiceToggle = true;
@@ -3707,6 +3815,12 @@ function setupEventListeners() {
       }, VOICE_HOLD_MS);
     });
 
+    quickCaptureFab.addEventListener('pointermove', (e) => {
+      if (!fabHoldTimer) return;
+      if (Math.hypot(e.clientX - fabStartX, e.clientY - fabStartY) > 10) {
+        clearFabHold();
+      }
+    });
     quickCaptureFab.addEventListener('pointerup', clearFabHold);
     quickCaptureFab.addEventListener('pointercancel', clearFabHold);
     quickCaptureFab.addEventListener('pointerleave', clearFabHold);
@@ -3902,6 +4016,8 @@ function setupEventListeners() {
   if (btnInpVoice) btnInpVoice.onclick = handleOpenVoice;
 
   document.getElementById('btn-confirm-voice').onclick = async () => {
+    const confirmBtn = document.getElementById('btn-confirm-voice');
+    if (confirmBtn?.disabled) return;
     const category = document.getElementById('voice-edit-category')?.value || parsedVoiceExpense?.category || 'Fuel';
     const amount = parseInt(document.getElementById('voice-edit-amount')?.value || '0', 10) || 0;
     const targetDate = document.getElementById('voice-edit-date')?.value || parsedVoiceExpense?.date || getTodayDateStr();
@@ -3922,23 +4038,41 @@ function setupEventListeners() {
       keterangan,
       wo_number
     };
-    if (currentSt && day) {
+    if (currentSt && !window.isViewingNonSt && day) {
       bodyData.st_id = currentSt.id;
       bodyData.daily_plan_id = day.id;
     } else {
       bodyData.is_non_st = true;
     }
-    await fetch('/api/expenses', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(bodyData)
-    });
-    stopVoiceListening('manual');
-    closeModal('modal-voice');
-    if (currentSt) {
-      await loadStDetail(currentSt.id);
+    const prevText = confirmBtn ? confirmBtn.textContent : '';
+    if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Menyimpan...'; }
+    try {
+      const res = await fetch('/api/expenses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyData)
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert('Gagal menyimpan: ' + (errData.error || res.statusText));
+        return;
+      }
+      voiceOpenSeq++;
+      stopVoiceListening('manual');
+      closeModal('modal-voice');
+      if (window.isViewingNonSt) {
+        await loadNonStDetail();
+      } else if (currentSt) {
+        await loadStDetail(currentSt.id);
+        await checkUnassignedExpenses();
+      } else {
+        await checkUnassignedExpenses();
+      }
+    } catch (err) {
+      alert('Terjadi kesalahan koneksi saat menyimpan pengeluaran.');
+    } finally {
+      if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = prevText; }
     }
-    await checkUnassignedExpenses();
   };
 
   document.getElementById('voice-wo-picker-btn')?.addEventListener('click', () => {
@@ -3964,6 +4098,7 @@ function setupEventListeners() {
   };
 
   document.getElementById('btn-cancel-voice').onclick = () => {
+    voiceOpenSeq++;
     stopVoiceListening('manual');
     closeModal('modal-voice');
   };
@@ -4287,10 +4422,14 @@ function setupEventListeners() {
       }
 
       closeModal('modal-camera');
-      if (currentSt) {
+      if (window.isViewingNonSt) {
+        await loadNonStDetail();
+      } else if (currentSt) {
         await loadStDetail(currentSt.id);
+        await checkUnassignedExpenses();
+      } else {
+        await checkUnassignedExpenses();
       }
-      await checkUnassignedExpenses();
     } catch (err) {
       alert(err?.message || 'Gagal menyimpan pengeluaran.');
     } finally {
@@ -4429,10 +4568,14 @@ function setupEventListeners() {
         return;
       }
       closeModal('modal-manual');
-      if (currentSt) {
+      if (window.isViewingNonSt) {
+        await loadNonStDetail();
+      } else if (currentSt) {
         await loadStDetail(currentSt.id);
+        await checkUnassignedExpenses();
+      } else {
+        await checkUnassignedExpenses();
       }
-      await checkUnassignedExpenses();
     } finally {
       if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Simpan'; }
     }
@@ -4783,6 +4926,7 @@ function setupEventListeners() {
         pengajuanFormSchemaCache = pengData.form_schema || null;
       }
       renderStPickerList(sts);
+      if (typeof filterStPicker === 'function') filterStPicker(currentStMainTab);
       showInlinePage('st');
     } catch(e) {
       alert('Gagal memuat daftar ST');
@@ -4852,36 +4996,15 @@ function setupEventListeners() {
     }, { passive: true });
   }
 
-  // Swipe gesture (slide ke kanan atau ke kiri) untuk menutup modal Atur Work Order
-  const editWoSheet = document.querySelector('#modal-edit-wo .modal-sheet');
-  if (editWoSheet) {
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchDeltaX = 0;
-    let touchDeltaY = 0;
-
-    editWoSheet.addEventListener('touchstart', (e) => {
-      touchStartX = e.touches[0].clientX;
-      touchStartY = e.touches[0].clientY;
-      touchDeltaX = 0;
-      touchDeltaY = 0;
-    }, { passive: true });
-
-    editWoSheet.addEventListener('touchmove', (e) => {
-      touchDeltaX = e.touches[0].clientX - touchStartX;
-      touchDeltaY = e.touches[0].clientY - touchStartY;
-    }, { passive: true });
-
-    editWoSheet.addEventListener('touchend', () => {
-      // Jika geser horizontal lebih dari 75px dan lebih dominan dibanding geser vertikal
-      if (Math.abs(touchDeltaX) > 75 && Math.abs(touchDeltaX) > Math.abs(touchDeltaY) * 1.3) {
-        closeEditWo();
-      }
-    }, { passive: true });
-  }
+  // Duplicate #modal-edit-wo horizontal swipe listener removed; handled globally by initGlobalModalSwipeGestures
 
   document.getElementById('btn-save-edit-wo').onclick = async () => {
     if (!activeEditingDayId) return;
+    const updVal = parseInt(document.getElementById('input-wo-upd').value, 10);
+    if (!Number.isFinite(updVal) || updVal < 0) {
+      alert('Nominal UPD harian tidak valid.');
+      return;
+    }
 
     const saveBtn = document.getElementById('btn-save-edit-wo');
     const oldText = saveBtn ? saveBtn.textContent : '';
@@ -4898,7 +5021,7 @@ function setupEventListeners() {
           wo_number: document.getElementById('input-wo-number').value.trim(),
           customer: document.getElementById('input-wo-customer').value.trim(),
           job_description: document.getElementById('input-wo-desc').value.trim(),
-          upd_amount: parseInt(document.getElementById('input-wo-upd').value)
+          upd_amount: updVal
         })
       });
 
@@ -5082,10 +5205,14 @@ function setupEventListeners() {
         return;
       }
       showInlinePage('home');
-      if (currentSt) {
+      if (window.isViewingNonSt) {
+        await loadNonStDetail();
+      } else if (currentSt) {
         await loadStDetail(currentSt.id);
+        await checkUnassignedExpenses();
+      } else {
+        await checkUnassignedExpenses();
       }
-      await checkUnassignedExpenses();
     } catch (err) {
       alert('Gagal menghubungi server: ' + (err.message || err));
     } finally {
@@ -5122,7 +5249,7 @@ function setupEventListeners() {
     const statusLabel = status.complete ? 'Lengkap' : `Kurang ${status.missing.join(' & ')}`;
     const primaryLabel = showDateInsteadOfCategory ? formatDateDmy(exp.date) : displayCategory(exp.category);
     const subParts = [];
-    const rawDesc = (exp.description || '').trim();
+    const rawDesc = (exp.keterangan || exp.description || '').trim();
     if (rawDesc && !/^Bulk\s+/i.test(rawDesc)) subParts.push(rawDesc);
     if (status.woText) subParts.push(`WO: ${status.woText}`);
     const subText = subParts.join(' • ');
@@ -5141,9 +5268,9 @@ function setupEventListeners() {
       <div class="review-item-row" data-exp-id="${exp.id}" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 10px; border-radius:10px; background:${rowBg}; border:1px solid ${rowBorder}; cursor:pointer; transition:background 0.15s;">
         <div style="min-width:0; flex:1;">
           <div style="font-size:12.5px; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-            ${primaryLabel}${nonStBadgeHtml}${receiptLinkHtml}
+            ${escapeHtml(primaryLabel)}${nonStBadgeHtml}${receiptLinkHtml}
           </div>
-          ${subText ? `<div style="font-size:11px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px;">${subText}</div>` : ''}
+          ${subText ? `<div style="font-size:11px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px;">${escapeHtml(subText)}</div>` : ''}
         </div>
         <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
           <span style="font-size:12px; font-weight:700; color:#0f172a;">Rp ${Number(exp.amount || 0).toLocaleString('id-ID')}</span>
@@ -5263,7 +5390,7 @@ function setupEventListeners() {
                   ${reviewBulkMode ? `<input type="checkbox" class="review-bulk-cb" ${updChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#ef4444; flex-shrink:0; cursor:pointer;" />` : ''}
                   <div>
                     <div style="font-size:12px; font-weight:700; color:#0f172a;">${p.date}</div>
-                    <div style="font-size:11px; color:#64748b;">${escapeHtml(p.job_description || (Number(p.upd_amount) === 132500 ? 'Menginap' : 'Lokal'))}</div>
+                    <div style="font-size:11px; color:#64748b;">${escapeHtml(p.job_description || (Number(p.upd_amount) === getUpdOvernightRate() ? 'Menginap' : 'Lokal'))}</div>
                   </div>
                 </div>
                 <div style="font-size:12px; font-weight:800; color:var(--bp-orange-dark); font-variant-numeric:tabular-nums;">Rp ${(Number(p.upd_amount) || 0).toLocaleString('id-ID')}</div>
@@ -5301,7 +5428,7 @@ function setupEventListeners() {
         card.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
             <strong style="font-size:13.5px; color:#0f172a;">
-              <span>${catIcons[cat] || '🏷️'} ${displayCategory(cat)}</span>
+              <span>${catIcons[cat] || '🏷️'} ${escapeHtml(displayCategory(cat))}</span>
               <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span>
             </strong>
             <div style="display:flex; align-items:center; gap:8px;">
@@ -5317,11 +5444,18 @@ function setupEventListeners() {
         if (addBtn) {
           addBtn.onclick = (e) => {
             e.stopPropagation();
-            const catBtn = Array.from(document.querySelectorAll('#manual-cat-grid .cat-btn'))
-              .find(b => b.dataset.cat === cat);
-            if (catBtn) catBtn.click();
+            const catButtons = document.querySelectorAll('#manual-cat-grid .cat-btn');
+            const catBtn = Array.from(catButtons).find(b => b.dataset.cat === cat);
+            if (catBtn) {
+              catButtons.forEach(b => b.classList.remove('selected'));
+              catBtn.classList.add('selected');
+              selectedManualCategory = catBtn.dataset.cat;
+            }
             if (typeof window.openQuickAddExpense === 'function') {
               window.openQuickAddExpense(getTodayDateStr());
+            }
+            if (cat === 'UPD' || cat === 'Upah Perjalanan Dinas') {
+              openQuickUpdPopup('manual');
             }
           };
         }
@@ -5476,10 +5610,16 @@ function setupEventListeners() {
             Array.from(reviewSelectedIds).map(id => {
               if (typeof id === 'string' && id.startsWith('upd-')) {
                 const planId = id.replace('upd-', '');
+                const plan = plans.find(p => String(p.id) === String(planId));
                 return fetch(`/api/daily-plan/${planId}`, {
                   method: 'PUT',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ upd_amount: 0 })
+                  body: JSON.stringify({
+                    wo_number: plan?.wo_number || '',
+                    job_description: plan?.job_description || '',
+                    customer: plan?.customer || '',
+                    upd_amount: 0
+                  })
                 });
               }
               return fetch(`/api/expenses/${id}`, { method: 'DELETE' });
@@ -5541,7 +5681,7 @@ function setupEventListeners() {
           if (q && !filtered.some(w => w.wo_number.toLowerCase() === q)) {
             const customBtn = document.createElement('div');
             customBtn.style.cssText = 'border:1.5px dashed #0284c7; background:#f0f9ff; border-radius:12px; padding:10px 12px; cursor:pointer;';
-            customBtn.innerHTML = `<div style="font-size:13px; font-weight:700; color:#0369a1;">+ Gunakan "${query.trim()}" sebagai No. WO</div>`;
+            customBtn.innerHTML = `<div style="font-size:13px; font-weight:700; color:#0369a1;">+ Gunakan "${escapeHtml(query.trim())}" sebagai No. WO</div>`;
             customBtn.onclick = () => saveWo(query.trim());
             listEl.appendChild(customBtn);
           }
@@ -5556,12 +5696,12 @@ function setupEventListeners() {
             item.style.cssText = `border:${isSelected ? '2px solid #0284c7' : '1px solid #e2e8f0'}; background:${isSelected ? '#f0f9ff' : '#ffffff'}; border-radius:12px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; gap:3px;`;
             item.innerHTML = `
               <div style="display:flex; justify-content:space-between; align-items:center;">
-                <strong style="font-size:13px; color:#0f172a;">${w.wo_number}</strong>
+                <strong style="font-size:13px; color:#0f172a;">${escapeHtml(w.wo_number)}</strong>
                 ${isSelected ? '<span style="font-size:10px; background:#0284c7; color:#fff; padding:2px 7px; border-radius:999px; font-weight:700;">TERPILIH</span>' : ''}
               </div>
-              <div style="font-size:12px; font-weight:600; color:#334155;">${w.customer || '-'}</div>
-              ${unitInfo ? `<div style="font-size:11px; color:#0369a1; font-weight:600;">${unitInfo}</div>` : ''}
-              <div style="font-size:11px; color:var(--muted);">${w.job_description || '-'}</div>
+              <div style="font-size:12px; font-weight:600; color:#334155;">${escapeHtml(w.customer || '-')}</div>
+              ${unitInfo ? `<div style="font-size:11px; color:#0369a1; font-weight:600;">${escapeHtml(unitInfo)}</div>` : ''}
+              <div style="font-size:11px; color:var(--muted);">${escapeHtml(w.job_description || '-')}</div>
             `;
             item.onclick = () => saveWo(w.wo_number);
             listEl.appendChild(item);
@@ -5728,11 +5868,19 @@ function setupEventListeners() {
     if (!file) return;
     editExpSelectedFile = file;
 
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (isPdf) {
+      editNotaImg.style.display = 'none';
+      editNotaImg.src = '';
+      editNotaBoxText.innerHTML = `PDF Baru (${escapeHtml(src)}): <strong>${escapeHtml(file.name)}</strong>`;
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = (e) => {
       editNotaImg.style.display = 'block';
       editNotaImg.src = e.target.result;
-      editNotaBoxText.innerHTML = `Foto Baru (${src}): <strong>${file.name}</strong>`;
+      editNotaBoxText.innerHTML = `Foto Baru (${escapeHtml(src)}): <strong>${escapeHtml(file.name)}</strong>`;
     };
     reader.readAsDataURL(file);
   };
@@ -5803,10 +5951,14 @@ function setupEventListeners() {
       }
 
       closeModal('modal-edit-expense');
-      if (currentSt) {
+      if (window.isViewingNonSt) {
+        await loadNonStDetail();
+      } else if (currentSt) {
         await loadStDetail(currentSt.id);
+        await checkUnassignedExpenses();
+      } else {
+        await checkUnassignedExpenses();
       }
-      await checkUnassignedExpenses();
       if (document.getElementById('review-inline-section')?.style.display !== 'none') {
         await renderReviewModal();
       }
@@ -5825,17 +5977,36 @@ function setupEventListeners() {
     if (!activeEditingExpenseId) return;
     if (!confirm('Apakah Anda yakin ingin menghapus pengeluaran ini?')) return;
 
-    await fetch(`/api/expenses/${activeEditingExpenseId}`, {
-      method: 'DELETE'
-    });
+    const delBtn = document.getElementById('btn-delete-expense');
+    if (delBtn?.disabled) return;
+    const oldDelText = delBtn ? delBtn.textContent : '';
+    if (delBtn) { delBtn.disabled = true; delBtn.textContent = 'Menghapus...'; }
+    try {
+      const res = await fetch(`/api/expenses/${activeEditingExpenseId}`, {
+        method: 'DELETE'
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        alert('Gagal menghapus pengeluaran: ' + (errJson.error || res.statusText));
+        return;
+      }
 
-    closeModal('modal-edit-expense');
-    if (currentSt) {
-      await loadStDetail(currentSt.id);
-    }
-    await checkUnassignedExpenses();
-    if (document.getElementById('review-inline-section')?.style.display !== 'none') {
-      await renderReviewModal();
+      closeModal('modal-edit-expense');
+      if (window.isViewingNonSt) {
+        await loadNonStDetail();
+      } else if (currentSt) {
+        await loadStDetail(currentSt.id);
+        await checkUnassignedExpenses();
+      } else {
+        await checkUnassignedExpenses();
+      }
+      if (document.getElementById('review-inline-section')?.style.display !== 'none') {
+        await renderReviewModal();
+      }
+    } catch {
+      alert('Terjadi kesalahan koneksi saat menghapus pengeluaran.');
+    } finally {
+      if (delBtn) { delBtn.disabled = false; delBtn.textContent = oldDelText; }
     }
   };
 
@@ -5849,20 +6020,11 @@ function setupEventListeners() {
     const stNeedsWo = currentSt && currentSt.wo_required !== 0 && currentSt.wo_required !== false;
     if (!stNeedsWo) return { missingWo: [], missingReceipt: [] };
 
-    const allExpenses = [];
-    const missingWo = [];
-    (currentDays || []).forEach(d => {
-      const exps = d.expenses || [];
-      exps.forEach(exp => {
-        allExpenses.push({ ...exp, dayDate: d.date });
-        if (!exp.wo_number || !String(exp.wo_number).trim()) {
-          missingWo.push({ ...exp, dayDate: d.date });
-        }
-      });
-    });
-    const missingReceipt = allExpenses.filter(exp => {
+    const stExps = (allExpenses || []).map(exp => ({ ...exp, dayDate: exp.date }));
+    const missingWo = stExps.filter(exp => !exp.wo_number || !String(exp.wo_number).trim());
+    const missingReceipt = stExps.filter(exp => {
       const cat = (exp.category || '').trim();
-      const desc = (exp.description || '').trim();
+      const desc = (exp.keterangan || exp.description || '').trim();
       const isUpd = /\bupd\b|upah\s*perjalanan\s*dinas/i.test(cat) || /\bupd\b|upah\s*perjalanan\s*dinas/i.test(desc);
       return !isUpd && !exp.receipt_path && !exp.receipt_url;
     });
@@ -5870,10 +6032,11 @@ function setupEventListeners() {
   }
 
   async function runDeklarasiWithChecklist() {
+    if (!currentSt || !currentSt.id) return;
     let missingWo = [];
     let missingReceipt = [];
     try {
-      const token = localStorage.getItem('st_auth_token') || localStorage.getItem('token') || '';
+      const token = localStorage.getItem('st_token') || '';
       const res = await fetch(`/api/st/${currentSt.id}/check-completeness`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -5907,7 +6070,7 @@ function setupEventListeners() {
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('#btn-deklarasi-action');
     if (!btn) return;
-    if (currentSt && isStFinished(currentSt)) return;
+    if (!currentSt || window.isViewingNonSt || isStFinished(currentSt)) return;
     showDeklarasiConfirmModal(() => runDeklarasiWithChecklist());
   });
 
@@ -5966,21 +6129,21 @@ function setupEventListeners() {
     if (!currentSt || !currentSt.id) return;
 
     const existing = document.getElementById('modal-deklarasi-progress');
-    if (existing) existing.remove();
+    if (existing) {
+      if (typeof existing._cleanup === 'function') existing._cleanup();
+      else existing.remove();
+    }
 
-    const allExpenses = [];
-    (currentDays || []).forEach(d => {
-      (d.expenses || []).forEach(exp => allExpenses.push({ ...exp, dayDate: d.date }));
-    });
+    const stExps = (allExpenses || []).map(exp => ({ ...exp, dayDate: exp.date }));
     const stNeedsWo = currentSt && currentSt.wo_required !== 0 && currentSt.wo_required !== false;
-    const missingWo = stNeedsWo ? allExpenses.filter(e => !e.wo_number || !String(e.wo_number).trim()) : [];
-    const missingReceipt = allExpenses.filter(e => {
+    const missingWo = stNeedsWo ? stExps.filter(e => !e.wo_number || !String(e.wo_number).trim()) : [];
+    const missingReceipt = stExps.filter(e => {
       const cat = (e.category || '').trim();
-      const desc = (e.description || '').trim();
+      const desc = (e.keterangan || e.description || '').trim();
       const isUpd = /\bupd\b|upah\s*perjalanan\s*dinas/i.test(cat) || /\bupd\b|upah\s*perjalanan\s*dinas/i.test(desc);
       return !isUpd && !e.receipt_path && !e.receipt_url;
     });
-    const emptyKet = allExpenses.filter(e => !(e.keterangan || e.description || '').trim());
+    const emptyKet = stExps.filter(e => !(e.keterangan || e.description || '').trim());
 
     const modal = document.createElement('div');
     modal.id = 'modal-deklarasi-progress';
@@ -5998,7 +6161,7 @@ function setupEventListeners() {
             <span style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:10px; background:${autoSubmit ? '#ecfdf5' : '#eff6ff'}; font-size:17px;">${autoSubmit ? '✅' : '🚀'}</span>
             <div>
               <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">${autoSubmit ? 'Submit Deklarasi Bitrix24' : 'Preview Autofill Deklarasi'}</h3>
-              <div style="font-size:12px; color:#64748b;">ST <strong>${currentSt.st_number}</strong> — ${autoSubmit ? 'Mengirim &amp; Submit final ke Bitrix24' : 'Periksa hasil isian sebelum Submit'}</div>
+              <div style="font-size:12px; color:#64748b;">ST <strong>${escapeHtml(currentSt.st_number)}</strong> — ${autoSubmit ? 'Mengirim &amp; Submit final ke Bitrix24' : 'Periksa hasil isian sebelum Submit'}</div>
             </div>
           </div>
           <button type="button" id="btn-close-deklarasi-progress" style="border:none; background:#f1f5f9; color:#475569; width:30px; height:30px; border-radius:999px; cursor:pointer; font-weight:700;">✕</button>
@@ -6018,9 +6181,10 @@ function setupEventListeners() {
 
     let pollTimer = null;
     const closeModal = () => {
-      if (pollTimer) clearInterval(pollTimer);
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       modal.remove();
     };
+    modal._cleanup = closeModal;
     document.getElementById('btn-close-deklarasi-progress').onclick = closeModal;
     document.getElementById('btn-ok-deklarasi-progress').onclick = closeModal;
 
@@ -6072,6 +6236,11 @@ function setupEventListeners() {
       pollTimer = setInterval(async () => {
         try {
           const jobRes = await fetch(`/api/jobs/${jobId}`);
+          if (jobRes.status === 401 || jobRes.status === 404) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            return;
+          }
           if (!jobRes.ok) return;
           const job = await jobRes.json();
 
@@ -6131,8 +6300,8 @@ function setupEventListeners() {
       const listHtml = items.map(e => `
         <div class="deklarasi-missing-item" data-exp-id="${e.id || ''}" style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:9px 11px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:12.5px; cursor:pointer; transition:background 0.15s;">
           <div style="min-width:0;">
-            <div style="font-weight:700; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${formatDateDmy(e.dayDate)} — ${e.category || e.description || 'Pengeluaran'}</div>
-            ${e.keterangan ? `<div style="font-size:11.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${e.keterangan}</div>` : ''}
+            <div style="font-weight:700; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(formatDateDmy(e.dayDate))} — ${escapeHtml(e.category || e.description || 'Pengeluaran')}</div>
+            ${e.keterangan ? `<div style="font-size:11.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(e.keterangan)}</div>` : ''}
           </div>
           <span style="flex-shrink:0; font-size:11px; font-weight:700; color:${badgeColor}; background:${badgeBg}; padding:3px 8px; border-radius:999px;">${badgeLabel} • Edit →</span>
         </div>
@@ -6394,6 +6563,7 @@ window.filterStPicker = function(filter) {
   ['deklarasi', 'pengajuan'].forEach(tab => {
     const btn = document.getElementById(`tab-st-${tab}`);
     if (btn) {
+      btn.classList.toggle('active', tab === currentStMainTab);
       if (tab === currentStMainTab) {
         btn.style.background = '#fff';
         btn.style.color = '#0f172a';
@@ -6606,7 +6776,7 @@ function renderStPickerList(sts) {
         
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-            <span style="font-weight:800; font-size:13px; color:${isCurrent ? 'var(--bp-orange-dark)' : '#0f172a'}; letter-spacing:-0.2px;">${st.st_number}</span>
+            <span style="font-weight:800; font-size:13px; color:${isCurrent ? 'var(--bp-orange-dark)' : '#0f172a'}; letter-spacing:-0.2px;">${escapeHtml(st.st_number)}</span>
             ${statusBadge}
           </div>
           ${isCurrent 
@@ -6615,7 +6785,7 @@ function renderStPickerList(sts) {
         </div>
 
         <div style="font-size:13px; font-weight:700; color:#1e293b; line-height:1.35;">
-          ${st.title || 'Dinas Lapangan'}${!isDeclared ? (st.wo_required !== 0 && st.wo_required !== false
+          ${escapeHtml(st.title || 'Dinas Lapangan')}${!isDeclared ? (st.wo_required !== 0 && st.wo_required !== false
             ? '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:750; background:var(--bp-orange-light); color:var(--bp-orange-dark); border:1px solid var(--bp-orange-border); padding:1px 6px; border-radius:6px; vertical-align:middle;">NEED WO</span>'
             : '<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:750; background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; padding:1px 6px; border-radius:6px; vertical-align:middle;">NO WO</span>') : ''}
         </div>
@@ -8515,7 +8685,10 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
   if (!pengajuanId) return;
 
   const existing = document.getElementById('modal-pengajuan-progress');
-  if (existing) existing.remove();
+  if (existing) {
+    if (typeof existing._cleanup === 'function') existing._cleanup();
+    else existing.remove();
+  }
 
   const item = (cachedPengajuanList || []).find((i) => Number(i.id) === Number(pengajuanId));
   const titleLabel = item ? `${formatIsoShortId(item.start_date)} – ${formatIsoShortId(item.end_date)}` : `Pengajuan #${pengajuanId}`;
@@ -8555,9 +8728,10 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
 
   let pollTimer = null;
   const closeProgressModal = () => {
-    if (pollTimer) clearInterval(pollTimer);
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     modal.remove();
   };
+  modal._cleanup = closeProgressModal;
   document.getElementById('btn-close-pengajuan-progress').onclick = closeProgressModal;
   document.getElementById('btn-ok-pengajuan-progress').onclick = closeProgressModal;
 
@@ -8593,6 +8767,11 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
     pollTimer = setInterval(async () => {
       try {
         const jobRes = await fetch(`/api/pengajuan-jobs/${jobId}`);
+        if (jobRes.status === 401 || jobRes.status === 404) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          return;
+        }
         if (!jobRes.ok) return;
         const job = await jobRes.json();
 
@@ -8677,7 +8856,10 @@ window.submitPengajuanDraft = function(id) {
       return;
     }
 
+    const submitPengBtn = document.getElementById('btn-submit-pengajuan-bitrix');
+    if (submitPengBtn?.disabled) return;
     showPengajuanConfirmModal(async () => {
+      if (submitPengBtn) submitPengBtn.disabled = true;
       try {
         const saved = await saveDraftToServer();
         if (!saved?.id) return;
@@ -8685,6 +8867,8 @@ window.submitPengajuanDraft = function(id) {
         await startPengajuanAutofill(saved.id, false);
       } catch (err) {
         showFormFeedback(`❌ ${err.message}`, true);
+      } finally {
+        if (submitPengBtn) submitPengBtn.disabled = false;
       }
     });
   });
@@ -8879,7 +9063,7 @@ function renderSplitDaysList() {
       cell.onclick = () => {
         const now = Date.now();
         if (lastClickIso === iso && (now - lastClickTime) < 300) {
-          // Klik 2x cepat (< 300ms): toggle tanggal acak tanpa mengganggu pilihan lain
+          // Klik 2x cepat (< 300ms) pada tanggal yang sama: toggle tanggal acak
           clearTimeout(singleClickTimer);
           singleClickTimer = null;
           pendingRangeStartIso = null;
@@ -8897,41 +9081,37 @@ function renderSplitDaysList() {
 
         lastClickIso = iso;
         lastClickTime = now;
-        if (!(rangeStart && rangeEnd)) {
-          pendingRangeStartIso = iso;
-          updateSplitCalendarStyles();
-        }
         clearTimeout(singleClickTimer);
-        singleClickTimer = setTimeout(() => {
-          singleClickTimer = null;
-          pendingRangeStartIso = null;
-          if (rangeStart && rangeEnd) {
-            selectedIsos.clear();
-            rangeStart = null;
-            rangeEnd = null;
-          } else if (!rangeStart) {
-            selectedIsos.clear();
-            rangeStart = iso;
-            rangeEnd = null;
-            selectedIsos.add(iso);
-          } else {
-            rangeEnd = iso;
-            selectedIsos.clear();
-            const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
-            const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
-            const cur = new Date(minIso + 'T00:00:00');
-            const end = new Date(maxIso + 'T00:00:00');
-            while (cur <= end) {
-              const y = cur.getFullYear();
-              const m = String(cur.getMonth() + 1).padStart(2, '0');
-              const dayNum = String(cur.getDate()).padStart(2, '0');
-              selectedIsos.add(`${y}-${m}-${dayNum}`);
-              cur.setDate(cur.getDate() + 1);
-            }
+        singleClickTimer = null;
+        pendingRangeStartIso = null;
+
+        if (rangeStart && rangeEnd) {
+          selectedIsos.clear();
+          rangeStart = iso;
+          rangeEnd = null;
+          selectedIsos.add(iso);
+        } else if (!rangeStart) {
+          selectedIsos.clear();
+          rangeStart = iso;
+          rangeEnd = null;
+          selectedIsos.add(iso);
+        } else {
+          rangeEnd = iso;
+          selectedIsos.clear();
+          const minIso = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
+          const maxIso = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
+          const cur = new Date(minIso + 'T00:00:00');
+          const end = new Date(maxIso + 'T00:00:00');
+          while (cur <= end) {
+            const y = cur.getFullYear();
+            const m = String(cur.getMonth() + 1).padStart(2, '0');
+            const dayNum = String(cur.getDate()).padStart(2, '0');
+            selectedIsos.add(`${y}-${m}-${dayNum}`);
+            cur.setDate(cur.getDate() + 1);
           }
-          updateSplitCalendarStyles();
-          renderWoCards();
-        }, 300);
+        }
+        updateSplitCalendarStyles();
+        renderWoCards();
       };
       grid.appendChild(cell);
     }
@@ -9151,8 +9331,14 @@ function initGlobalModalSwipeGestures() {
     let touchDeltaY = 0;
     let startTime = 0;
     let isSwipeStartedOnDateGrid = false;
+    let isSwipeBlockedOnInput = false;
 
     sheet.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) {
+        isSwipeBlockedOnInput = true;
+        return;
+      }
+      isSwipeBlockedOnInput = Boolean(e.target.closest('input, textarea, select'));
       touchStartX = e.touches[0].clientX;
       touchStartY = e.touches[0].clientY;
       touchDeltaX = 0;
@@ -9163,11 +9349,13 @@ function initGlobalModalSwipeGestures() {
     }, { passive: true });
 
     sheet.addEventListener('touchmove', (e) => {
+      if (isSwipeBlockedOnInput || e.touches.length !== 1) return;
       touchDeltaX = e.touches[0].clientX - touchStartX;
       touchDeltaY = e.touches[0].clientY - touchStartY;
     }, { passive: true });
 
     sheet.addEventListener('touchend', (e) => {
+      if (isSwipeBlockedOnInput) return;
       const elapsed = Date.now() - startTime;
       const absX = Math.abs(touchDeltaX);
       const absY = Math.abs(touchDeltaY);
@@ -9439,12 +9627,12 @@ function renderStagingItems() {
       <div style="flex:1; min-width:0;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <span style="font-size:13px; font-weight:800; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-            ${item.keterangan || item.category}
+            ${escapeHtml(item.keterangan || item.category)}
           </span>
           <span style="font-size:13px; font-weight:850; color:#b45309;">${fmtRp(item.amount)}</span>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px; font-size:11px; color:#64748b;">
-          <span>📅 ${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]}</span>
+          <span>📅 ${escapeHtml(formatFullDate(item.date))}</span>
           ${isMatchDate 
             ? '<span style="color:#15803d; font-weight:800; background:#dcfce7; padding:1px 6px; border-radius:6px;">✓ Cocok Periode</span>' 
             : '<span style="color:#b45309; font-weight:700; background:#fef3c7; padding:1px 6px; border-radius:6px;">Luar Periode (Extend ST dulu)</span>'}
@@ -9489,6 +9677,9 @@ async function submitStagingAssign() {
   const confirmMsg = `Tautkan ${stagingSelectedIds.size} pengeluaran ke ST ${currentSt.st_number}?`;
   if (!confirm(confirmMsg)) return;
 
+  const submitBtn = document.getElementById('btn-submit-staging-assign');
+  if (submitBtn?.disabled) return;
+  if (submitBtn) submitBtn.disabled = true;
   try {
     const res = await fetch('/api/expenses/assign-to-st', {
       method: 'POST',
@@ -9509,12 +9700,17 @@ async function submitStagingAssign() {
   } catch (err) {
     console.error('Error submit staging assign:', err);
     alert('Terjadi kesalahan koneksi server.');
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
 // Inisialisasi gesture swipe & restore menu terakhir saat DOM siap
 const restoreLastActivePage = () => {
   try {
+    const u = window.getStUser?.();
+    const token = localStorage.getItem('st_token');
+    if (!u || !u.id || !token) return;
     const lastPage = localStorage.getItem('st_active_page');
     if (lastPage === 'review') {
       setTimeout(() => document.getElementById('nav-tab-review')?.click(), 350);
@@ -10101,8 +10297,8 @@ function renderLemburReadyCards() {
     container.querySelectorAll(selector).forEach((inp) => {
       inp.addEventListener('input', () => {
         let v = inp.value.replace(/[^\d:]/g, '');
-        if (/^\d{3,4}$/.test(v)) {
-          v = v.length === 4 ? `${v.slice(0, 2)}:${v.slice(2, 4)}` : `${v.slice(0, 1)}:${v.slice(1, 3)}`;
+        if (/^\d{4}$/.test(v)) {
+          v = `${v.slice(0, 2)}:${v.slice(2, 4)}`;
           inp.value = v;
         }
         const normalized = normalizeLemburTime24(v);
@@ -10437,7 +10633,10 @@ function showLemburConfirmModal(onConfirm) {
 async function startLemburAutofill(lemburId, autoSubmit = false) {
   if (!lemburId) return;
   const existing = document.getElementById('modal-lembur-progress');
-  if (existing) existing.remove();
+  if (existing) {
+    if (typeof existing._cleanup === 'function') existing._cleanup();
+    else existing.remove();
+  }
 
   const modal = document.createElement('div');
   modal.id = 'modal-lembur-progress';
@@ -10474,9 +10673,10 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
 
   let pollTimer = null;
   const closeModal = () => {
-    if (pollTimer) clearInterval(pollTimer);
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     modal.remove();
   };
+  modal._cleanup = closeModal;
   document.getElementById('btn-close-lembur-progress').onclick = closeModal;
   document.getElementById('btn-ok-lembur-progress').onclick = closeModal;
 
@@ -10512,6 +10712,11 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
     pollTimer = setInterval(async () => {
       try {
         const jobRes = await fetch(`/api/lembur-jobs/${jobId}`);
+        if (jobRes.status === 401 || jobRes.status === 404) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          return;
+        }
         if (!jobRes.ok) return;
         const job = await jobRes.json();
         statusEl.textContent = job.progress || `Status: ${job.status}`;
@@ -10691,7 +10896,10 @@ document.getElementById('btn-lembur-reset-form')?.addEventListener('click', () =
   loadLemburPageData();
 });
 
-document.getElementById('btn-lembur-save-draft')?.addEventListener('click', async () => {
+document.getElementById('btn-lembur-save-draft')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  if (btn.disabled) return;
+  btn.disabled = true;
   try {
     const saved = await saveLemburEditorToServer();
     document.getElementById('lembur-edit-id').value = '';
@@ -10699,10 +10907,15 @@ document.getElementById('btn-lembur-save-draft')?.addEventListener('click', asyn
     await loadLemburPageData();
   } catch (err) {
     showLemburFormFeedback(`❌ ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
   }
 });
 
-document.getElementById('btn-lembur-submit-bitrix')?.addEventListener('click', async () => {
+document.getElementById('btn-lembur-submit-bitrix')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  if (btn.disabled) return;
+  btn.disabled = true;
   try {
     const saved = await saveLemburEditorToServer();
     document.getElementById('lembur-edit-id').value = '';
@@ -10710,6 +10923,8 @@ document.getElementById('btn-lembur-submit-bitrix')?.addEventListener('click', a
     showLemburConfirmModal(() => startLemburAutofill(saved.id, false));
   } catch (err) {
     showLemburFormFeedback(`❌ ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
   }
 });
 

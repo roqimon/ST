@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { authenticateBP } from './bp-sync.js';
 import {
   fetchAttendanceWithPlaywright,
@@ -72,9 +73,11 @@ async function getFreshCookies(username, password) {
   if (!username || !password) {
     throw new Error('AUTH_EXPIRED: Sesi BP NET berakhir dan kredensial login BP belum diatur.');
   }
-  const key = String(username).trim();
+  const cleanUser = String(username).trim();
+  const credHash = crypto.createHash('sha256').update(String(password)).digest('hex').slice(0, 16);
+  const key = `${cleanUser.toLowerCase()}:${credHash}`;
   if (!inFlightReauth.has(key)) {
-    const p = authenticateBP(key, password).finally(() => {
+    const p = authenticateBP(cleanUser, password).finally(() => {
       inFlightReauth.delete(key);
     });
     inFlightReauth.set(key, p);
@@ -405,16 +408,22 @@ export async function fetchAttendanceFast({
     });
   }
 
-  if (selfOnly && (parsed.selfBpEmployeeId || parsed.selfName)) {
+  if (selfOnly) {
     const targetId = String(parsed.selfBpEmployeeId || '').trim();
     const targetName = String(parsed.selfName || '').trim().toLowerCase();
-    const matchesSelf = (row) => {
-      if (targetId && row.bp_employee_id) return String(row.bp_employee_id) === targetId;
-      if (targetName && row.employee_name) return row.employee_name.trim().toLowerCase() === targetName;
-      return true;
-    };
-    parsed.employees = parsed.employees.filter(matchesSelf);
-    parsed.records = parsed.records.filter(matchesSelf);
+    const multiEmployee = parsed.employees.length > 1;
+    if (targetId || targetName) {
+      const matchesSelf = (row) => {
+        if (targetId && row.bp_employee_id) return String(row.bp_employee_id) === targetId;
+        if (targetName && row.employee_name) return row.employee_name.trim().toLowerCase() === targetName;
+        return !multiEmployee;
+      };
+      parsed.employees = parsed.employees.filter(matchesSelf);
+      parsed.records = parsed.records.filter(matchesSelf);
+    } else if (multiEmployee) {
+      parsed.employees = [];
+      parsed.records = [];
+    }
   }
 
   if (includeDetails && parsed.records.length > 0) {
@@ -427,8 +436,9 @@ export async function fetchAttendanceFast({
       await Promise.all(
         batch.map(async (t) => {
           try {
-            const url = t.report_path.startsWith('http') ? t.report_path : `${BASE_URL}${t.report_path}`;
-            const dHtml = await fetchHtml(url, activeCookies, 12000);
+            const parsedUrl = new URL(t.report_path, BASE_URL);
+            if (parsedUrl.origin !== BASE_URL) return;
+            const dHtml = await fetchHtml(parsedUrl.toString(), activeCookies, 12000);
             detailMap.set(t.report_path, parseReportDetailHtml(dHtml));
           } catch {}
         })
@@ -626,6 +636,7 @@ export async function fetchLemburHistoryFast({
   }
 
   const selfNameLower = String(firstPage.selfName || '').trim().toLowerCase();
+  const distinctRequesters = new Set(allListRows.map((r) => String(r.nrp || r.pemohon || '').trim().toLowerCase()).filter(Boolean));
   const filteredRows = allListRows.filter((r) => {
     if (targetPeriode && String(r.periode || '').trim().toLowerCase() !== targetPeriode) {
       return false;
@@ -633,6 +644,8 @@ export async function fetchLemburHistoryFast({
     if (selfOnly) {
       if (targetNrp && r.nrp) return String(r.nrp).trim() === targetNrp;
       if (selfNameLower && r.pemohon) return r.pemohon.trim().toLowerCase() === selfNameLower;
+      if (targetNrp || selfNameLower) return false;
+      if (distinctRequesters.size > 1) return false;
     }
     return true;
   });
@@ -647,14 +660,6 @@ export async function fetchLemburHistoryFast({
     dedupedSpl.push(r);
     if (dedupedSpl.length >= maxDetails) break;
   }
-  if (dedupedSpl.length === 0 && targetReg) {
-    for (const r of filteredRows) {
-      if (!r.ess_lembur_id || seenIds.has(r.ess_lembur_id)) continue;
-      seenIds.add(r.ess_lembur_id);
-      dedupedSpl.push(r);
-      if (dedupedSpl.length >= maxDetails) break;
-    }
-  }
 
   const splList = [];
   const batchSize = 5;
@@ -662,37 +667,41 @@ export async function fetchLemburHistoryFast({
     const batch = dedupedSpl.slice(i, i + batchSize);
     const batchResults = await Promise.all(
       batch.map(async (spl) => {
-        const dHtml = await fetchHtml(`${FORM_LEMBUR_URL}?id=${spl.ess_lembur_id}`, activeCookies, 20000);
-        const detailRows = parseLemburDetailHtml(dHtml);
-        const items = [];
-        let totalJam = 0;
-        let totalFaktor = 0;
-        for (const d of detailRows) {
-          const workDate = dmyToIso(d.tgl_dmy);
-          if (!workDate) continue;
-          totalJam += d.total_lembur || 0;
-          totalFaktor += d.total_faktor || 0;
-          items.push({
-            work_date: workDate,
-            day_name: d.day_name,
-            keterangan: d.keterangan || 'Hari Kerja',
-            keperluan: d.keperluan || 'Lembur BP NET',
-            start_time: d.start_time || '17:00',
-            end_time: d.end_time || '18:00',
-            total_lembur: d.total_lembur || 0,
-            total_faktor: d.total_faktor || 0,
-          });
+        try {
+          const dHtml = await fetchHtml(`${FORM_LEMBUR_URL}?id=${spl.ess_lembur_id}`, activeCookies, 20000);
+          const detailRows = parseLemburDetailHtml(dHtml);
+          const items = [];
+          let totalJam = 0;
+          let totalFaktor = 0;
+          for (const d of detailRows) {
+            const workDate = dmyToIso(d.tgl_dmy);
+            if (!workDate) continue;
+            totalJam += d.total_lembur || 0;
+            totalFaktor += d.total_faktor || 0;
+            items.push({
+              work_date: workDate,
+              day_name: d.day_name,
+              keterangan: d.keterangan || 'Hari Kerja',
+              keperluan: d.keperluan || 'Lembur BP NET',
+              start_time: d.start_time || '17:00',
+              end_time: d.end_time || '18:00',
+              total_lembur: d.total_lembur || 0,
+              total_faktor: d.total_faktor || 0,
+            });
+          }
+          return {
+            ...spl,
+            status: mapLemburApprovalStatus(spl.raw_status),
+            total_jam: Number(totalJam.toFixed(2)),
+            total_faktor: Number(totalFaktor.toFixed(2)),
+            items,
+          };
+        } catch {
+          return null;
         }
-        return {
-          ...spl,
-          status: mapLemburApprovalStatus(spl.raw_status),
-          total_jam: Number(totalJam.toFixed(2)),
-          total_faktor: Number(totalFaktor.toFixed(2)),
-          items,
-        };
       })
     );
-    splList.push(...batchResults);
+    splList.push(...batchResults.filter(Boolean));
   }
 
   return { splList, refreshedCookies };

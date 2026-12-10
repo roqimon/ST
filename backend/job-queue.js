@@ -142,23 +142,36 @@ async function verifyPengajuanAfterSubmit(userId, pengajuanId) {
 async function verifyLemburAfterSubmit(userId, lemburId, noRegistrasi) {
   const auth = getUserBpAuth(userId);
   if (!auth) return;
+  const targetReg = String(noRegistrasi || '').trim().toUpperCase();
   const res = await fetchLemburHistoryFast({
     cookies: auth.bpCookies,
     username: auth.bpLogin,
     password: auth.bpPassword,
-    maxDetails: 1,
+    maxDetails: targetReg ? 1 : 5,
     selfOnly: true,
     selfNrp: auth.nrp,
     pageOneOnly: true,
-    targetNoRegistrasi: noRegistrasi || '',
+    targetNoRegistrasi: targetReg,
   });
   saveRefreshedCookies(userId, res.refreshedCookies);
 
   const splList = res.splList || [];
-  const targetReg = String(noRegistrasi || '').trim().toUpperCase();
-  const matched = targetReg
-    ? splList.find((s) => String(s.no_registrasi || '').trim().toUpperCase() === targetReg)
-    : splList[0];
+  let matched = null;
+  if (targetReg) {
+    matched = splList.find((s) => String(s.no_registrasi || '').trim().toUpperCase() === targetReg) || null;
+  } else {
+    const localDates = db
+      .prepare('SELECT work_date FROM lembur_items WHERE lembur_id = ? AND user_id = ?')
+      .all(lemburId, userId)
+      .map((r) => r.work_date)
+      .filter(Boolean);
+    if (localDates.length > 0) {
+      matched = splList.find((s) => {
+        const sDates = new Set((s.items || []).map((it) => it.work_date));
+        return localDates.every((d) => sDates.has(d));
+      }) || null;
+    }
+  }
 
   if (matched) {
     db.prepare(`
@@ -323,7 +336,8 @@ export function getJobStatus(jobId, userId = null) {
 
 async function runSingleJob(job, uploadsDir) {
   try {
-    const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(job.st_id);
+    const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(job.st_id, job.user_id);
+    if (!st) throw new Error('Surat Tugas tidak ditemukan atau bukan milik pengguna.');
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);
     const dailyPlans = db.prepare('SELECT * FROM daily_plans WHERE st_id = ? ORDER BY date ASC').all(job.st_id);
     const expenses = db.prepare(`
@@ -331,9 +345,9 @@ async function runSingleJob(job, uploadsDir) {
              wo.serial_number AS wo_serial_number, wo.customer AS wo_customer
       FROM expenses e
       LEFT JOIN work_orders wo ON wo.wo_number = e.wo_number AND wo.user_id = ?
-      WHERE e.st_id = ?
+      WHERE e.st_id = ? AND e.user_id = ?
       ORDER BY e.date ASC, e.id ASC
-    `).all(job.user_id, job.st_id);
+    `).all(job.user_id, job.st_id, job.user_id);
 
     const autoSubmit = Boolean(job.auto_submit);
 
@@ -342,6 +356,8 @@ async function runSingleJob(job, uploadsDir) {
       dailyPlans,
       expenses,
       cookies: user?.bp_cookies,
+      username: user?.bp_login || '',
+      password: user?.bp_password ? decryptSecret(user.bp_password) : '',
       userDept: user?.dept || '',
       uploadsDir,
       autoSubmit,
@@ -353,6 +369,7 @@ async function runSingleJob(job, uploadsDir) {
         `).run(msg, job.id);
       },
     });
+    saveRefreshedCookies(job.user_id, result.refreshedCookies);
 
     if (autoSubmit) {
       db.prepare("UPDATE surat_tugas SET status = 'ON_PROGRESS' WHERE id = ?").run(job.st_id);
@@ -525,7 +542,7 @@ export function getPengajuanJobStatus(jobId, userId = null) {
 
 async function runSinglePengajuanJob(job, uploadsDir) {
   try {
-    const pengajuan = db.prepare('SELECT * FROM pengajuan_st WHERE id = ?').get(job.pengajuan_id);
+    const pengajuan = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(job.pengajuan_id, job.user_id);
     if (!pengajuan) throw new Error('Data pengajuan ST tidak ditemukan.');
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);
     const autoSubmit = Boolean(job.auto_submit);
@@ -533,6 +550,8 @@ async function runSinglePengajuanJob(job, uploadsDir) {
     const result = await runBitrixPengajuanAutofill({
       pengajuan,
       cookies: user?.bp_cookies,
+      username: user?.bp_login || '',
+      password: user?.bp_password ? decryptSecret(user.bp_password) : '',
       uploadsDir,
       autoSubmit,
       onProgress: (msg) => {
@@ -543,6 +562,7 @@ async function runSinglePengajuanJob(job, uploadsDir) {
         `).run(msg, job.id);
       },
     });
+    saveRefreshedCookies(job.user_id, result.refreshedCookies);
 
     if (autoSubmit) {
       db.prepare(`
@@ -655,10 +675,10 @@ export function getLemburJobStatus(jobId, userId = null) {
 
 async function runSingleLemburJob(job, uploadsDir) {
   try {
-    const lembur = db.prepare('SELECT * FROM lembur_requests WHERE id = ?').get(job.lembur_id);
+    const lembur = db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').get(job.lembur_id, job.user_id);
     if (!lembur) throw new Error('Data pengajuan lembur tidak ditemukan.');
     if (lembur.status !== 'DRAFT') throw new Error('Pengajuan lembur yang sudah disubmit atau disetujui tidak dapat diajukan lagi.');
-    const items = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? ORDER BY work_date ASC, id ASC').all(job.lembur_id);
+    const items = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? AND user_id = ? ORDER BY work_date ASC, id ASC').all(job.lembur_id, job.user_id);
     if (items.length === 0) throw new Error('Baris detail lembur kosong.');
 
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);

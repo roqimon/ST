@@ -1497,8 +1497,8 @@ body {
 
 /* Floating Voice Pop-up (Thumb-Zone above Bottom Nav) */
 .voice-floating-overlay {
-  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-  z-index: 95;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  z-index: 110;
   background: rgba(15, 23, 42, 0.28);
   backdrop-filter: blur(2px);
   padding: 12px;
@@ -3478,7 +3478,7 @@ body {
 
 @media (max-width: 499px) {
   .lembur-page {
-    padding-bottom: 96px !important;
+    padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 

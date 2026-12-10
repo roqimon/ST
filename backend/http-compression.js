@@ -71,6 +71,9 @@ export function httpCompression() {
       gzipStream.on('error', () => {
         if (!res.writableEnded) origEnd();
       });
+      res.on('close', () => {
+        if (gzipStream && !gzipStream.destroyed) gzipStream.destroy();
+      });
 
       for (const { chunk, encoding } of pendingChunks) {
         gzipStream.write(chunk, encoding);

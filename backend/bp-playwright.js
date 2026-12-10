@@ -421,16 +421,22 @@ export async function fetchAttendanceWithPlaywright({
       return { periodTitle, selfBpEmployeeId, selfName, dateColumns, employees, records };
     });
 
-    if (selfOnly && (parsed.selfBpEmployeeId || parsed.selfName)) {
+    if (selfOnly) {
       const targetId = String(parsed.selfBpEmployeeId || '').trim();
       const targetName = String(parsed.selfName || '').trim().toLowerCase();
-      const matchesSelf = (row) => {
-        if (targetId && row.bp_employee_id) return String(row.bp_employee_id) === targetId;
-        if (targetName && row.employee_name) return row.employee_name.trim().toLowerCase() === targetName;
-        return true;
-      };
-      parsed.employees = parsed.employees.filter(matchesSelf);
-      parsed.records = parsed.records.filter(matchesSelf);
+      const multiEmployee = parsed.employees.length > 1;
+      if (targetId || targetName) {
+        const matchesSelf = (row) => {
+          if (targetId && row.bp_employee_id) return String(row.bp_employee_id) === targetId;
+          if (targetName && row.employee_name) return row.employee_name.trim().toLowerCase() === targetName;
+          return !multiEmployee;
+        };
+        parsed.employees = parsed.employees.filter(matchesSelf);
+        parsed.records = parsed.records.filter(matchesSelf);
+      } else if (multiEmployee) {
+        parsed.employees = [];
+        parsed.records = [];
+      }
     }
 
     if (includeDetails && parsed.records.length > 0) {
@@ -573,6 +579,7 @@ export async function fetchLemburHistoryWithPlaywright({
     }
 
     const selfNameLower = String(firstPage.selfName || '').trim().toLowerCase();
+    const distinctRequesters = new Set(allListRows.map((r) => String(r.nrp || r.pemohon || '').trim().toLowerCase()).filter(Boolean));
     const filteredRows = allListRows.filter((r) => {
       if (targetPeriode && String(r.periode || '').trim().toLowerCase() !== targetPeriode) {
         return false;
@@ -580,6 +587,8 @@ export async function fetchLemburHistoryWithPlaywright({
       if (selfOnly) {
         if (targetNrp && r.nrp) return String(r.nrp).trim() === targetNrp;
         if (selfNameLower && r.pemohon) return r.pemohon.trim().toLowerCase() === selfNameLower;
+        if (targetNrp || selfNameLower) return false;
+        if (distinctRequesters.size > 1) return false;
       }
       return true;
     });

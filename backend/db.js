@@ -381,8 +381,42 @@ export function initDatabase() {
     }
   }
 
+  // Auto-migration ess_form_schemas agar terisolasi per user_id: UNIQUE(user_id, form_key)
+  const schemaCols = db.prepare('PRAGMA table_info(ess_form_schemas)').all().map(c => c.name);
+  if (!schemaCols.includes('user_id')) {
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE ess_form_schemas_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL DEFAULT 0,
+          form_key TEXT NOT NULL,
+          action_url TEXT,
+          fields_json TEXT,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(user_id, form_key)
+        );
+        DROP TABLE ess_form_schemas;
+        ALTER TABLE ess_form_schemas_new RENAME TO ess_form_schemas;
+      `);
+      db.exec('COMMIT;');
+      console.log('[Database] Migrated ess_form_schemas to per-user scope (cleared global cache).');
+    } catch (migErr) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw migErr;
+    }
+  }
+
+  // Auto-migration token_version pada users untuk mendukung invalidasi sesi/token
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+  if (!userCols.includes('token_version')) {
+    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;');
+  }
+
   // Indexes untuk menjaga query tetap cepat seiring bertambahnya data
   db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_bp_login_unique ON users(bp_login) WHERE bp_login IS NOT NULL AND bp_login != '';
+    CREATE INDEX IF NOT EXISTS idx_ess_form_schemas_user_key ON ess_form_schemas(user_id, form_key);
     CREATE INDEX IF NOT EXISTS idx_work_orders_user_created ON work_orders(user_id, bp_created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_expenses_user_st_date ON expenses(user_id, st_id, date DESC);
     CREATE INDEX IF NOT EXISTS idx_surat_tugas_user_dates ON surat_tugas(user_id, start_date DESC);

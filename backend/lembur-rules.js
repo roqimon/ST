@@ -181,9 +181,12 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
 
   const endMin = timeToMinutes(clockOut);
   const minStartMin = timeToMinutes(minStartTime);
-  const maxPossibleMinutes = (endMin !== null && minStartMin !== null) ? (endMin - minStartMin) : 0;
+  const rawPossibleMinutes = (endMin !== null && minStartMin !== null) ? (endMin - minStartMin) : 0;
+  const maxPossibleIstirahat = (dayInfo.isHoliday && minStartMin !== null && endMin !== null && minStartMin <= 12 * 60 && endMin > 13 * 60) ? 60 : 0;
+  const maxPossibleNetMinutes = Math.max(0, rawPossibleMinutes - maxPossibleIstirahat);
+  const netMinutes = Math.max(0, metrics.duration_minutes - metrics.istirahat_minutes);
 
-  if (metrics.duration_minutes < 60 && maxPossibleMinutes < 60) {
+  if (netMinutes < 60 && maxPossibleNetMinutes < 60) {
     return {
       ...base,
       ...metrics,
@@ -191,9 +194,9 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
       min_start_time: minStartTime,
       end_time: clockOut,
       eligible: false,
-      reason: maxPossibleMinutes <= 0
+      reason: rawPossibleMinutes <= 0
         ? `Pulang sebelum batas lembur (${minStartTime})`
-        : `Durasi ${maxPossibleMinutes} menit (kurang dari minimal 1 jam)`,
+        : `Durasi bersih ${maxPossibleNetMinutes} menit (kurang dari minimal 1 jam)`,
     };
   }
 

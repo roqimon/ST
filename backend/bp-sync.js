@@ -3,6 +3,8 @@
  * Dilengkapi Smart Session Persistence (Reusable Cookie)
  */
 
+import crypto from 'crypto';
+
 const BASE_URL = 'https://apps.binapertiwi.co.id';
 const LIST_WO_URL = `${BASE_URL}/workorder/lists.php`;
 const DASHBOARD_WO_URL = `${BASE_URL}/workorder/dashboardwo.php`;
@@ -10,6 +12,37 @@ const LIST_ST_URL = `${BASE_URL}/ess/list_deklarasidinas.php`;
 const LIST_PENGAJUAN_URL = `${BASE_URL}/ess/list_pengajuandinas.php`;
 const FORM_PENGAJUAN_URL = `${BASE_URL}/ess/form_pengajuandinas.php?id=0`;
 const LOGIN_ACTION_URL = `${BASE_URL}/workorder/lists.php?login=yes`;
+
+function isAuthFormHtml(html) {
+  if (!html || typeof html !== 'string') return false;
+  return (
+    html.includes('USER_LOGIN') &&
+    html.includes('USER_PASSWORD') &&
+    (html.includes('form_auth') || /name=["']AUTH_FORM["']/i.test(html))
+  );
+}
+
+function buildSessionCacheKey(username, password) {
+  const cleanUser = typeof username === 'string' ? username.trim().toLowerCase() : '';
+  if (!cleanUser) return '';
+  const credHash = crypto.createHash('sha256').update(String(password || '')).digest('hex').slice(0, 16);
+  return `${cleanUser}:${credHash}`;
+}
+
+function resolveSafeBpUrl(rawPath, defaultPrefix = '/') {
+  if (!rawPath || typeof rawPath !== 'string') return '';
+  const trimmed = rawPath.trim();
+  const normalized = /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')
+    ? trimmed
+    : `${defaultPrefix}${trimmed}`;
+  try {
+    const u = new URL(normalized, BASE_URL);
+    if (u.origin !== BASE_URL) return '';
+    return u.toString();
+  } catch {
+    return '';
+  }
+}
 
 /**
  * Bersihkan nama customer dari tag HTML, nilai placeholder '-', serta kode ID SAP di depan (mis. "48558 - PT ...")
@@ -535,11 +568,13 @@ export function parsePengajuanFormSchemaHtml(html) {
  * Lakukan login ke portal Bitrix Bina Pertiwi dan kembalikan Cookie sesi yang valid
  */
 export async function authenticateBP(username, password) {
-  if (!username || !password) {
+  const cleanUser = typeof username === 'string' ? username.trim() : '';
+  if (!cleanUser || typeof password !== 'string' || !password) {
     throw new Error('Username atau Password akun Bina Pertiwi belum diisi.');
   }
 
   const initRes = await fetch(LIST_WO_URL, {
+    signal: AbortSignal.timeout(20000),
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
@@ -559,7 +594,7 @@ export async function authenticateBP(username, password) {
   bodyParams.append('AUTH_FORM', 'Y');
   bodyParams.append('TYPE', 'AUTH');
   bodyParams.append('backurl', '/workorder/lists.php');
-  bodyParams.append('USER_LOGIN', username.trim());
+  bodyParams.append('USER_LOGIN', cleanUser);
   bodyParams.append('USER_PASSWORD', password);
   bodyParams.append('USER_REMEMBER', 'Y');
   if (bitrixSessid) {
@@ -568,6 +603,7 @@ export async function authenticateBP(username, password) {
 
   const loginRes = await fetch(LOGIN_ACTION_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(20000),
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -580,6 +616,20 @@ export async function authenticateBP(username, password) {
 
   const loginCookies = extractCookies(loginRes.headers);
   cookies = mergeCookies(cookies, loginCookies);
+
+  // Verifikasi eksplisit agar login gagal tidak pernah dianggap sukses
+  const isRedirect = loginRes.status >= 300 && loginRes.status < 400;
+  if (!isRedirect) {
+    const loginBody = await loginRes.text().catch(() => '');
+    if (isAuthFormHtml(loginBody) || /incorrect login|salah|invalid/i.test(loginBody)) {
+      throw new Error('Username atau password Apps Bina Pertiwi salah.');
+    }
+  }
+
+  const verifyHtml = await fetchPageHtml(LIST_WO_URL, cookies, LIST_WO_URL, 15000);
+  if (!verifyHtml || isAuthFormHtml(verifyHtml)) {
+    throw new Error('Username atau password Apps Bina Pertiwi salah.');
+  }
 
   return cookies;
 }
@@ -710,7 +760,7 @@ async function fetchPageHtml(url, cookie, referer = LIST_WO_URL, timeoutMs = 250
 }
 
 async function createSessionPool(username, password, primaryCookie, size = 8) {
-  const cacheKey = username ? username.trim().toLowerCase() : '';
+  const cacheKey = buildSessionCacheKey(username, password);
   if (cacheKey) {
     const cached = sessionPoolCache.get(cacheKey);
     if (cached && (Date.now() - cached.createdAt) < SESSION_POOL_TTL_MS && cached.pool.length >= size) {
@@ -739,7 +789,7 @@ async function createSessionPool(username, password, primaryCookie, size = 8) {
 export async function syncBitrixData(username, password, existingCookies = null, options = {}) {
   let cookies = existingCookies;
   let newCookiesGenerated = false;
-  const cacheKey = username ? username.trim().toLowerCase() : '';
+  const cacheKey = buildSessionCacheKey(username, password);
 
   const tryFetchData = async (activeCookie) => {
     const poolSize = options.sessionPoolSize ?? (options.fastOnly ? 2 : 8);
@@ -750,7 +800,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
     if (options.fastOnly) {
       const sessionPool = await createSessionPool(username, password, activeCookie, poolSize);
       const [listWoHtml, stHtml, pengajuanHtml, formPengajuanHtml] = await Promise.all([
-        fetchPageHtml(LIST_WO_URL, sessionPool[0], LIST_WO_URL, 15000).catch(() => ''),
+        fetchPageHtml(LIST_WO_URL, sessionPool[0], LIST_WO_URL, 15000),
         options.skipSt
           ? Promise.resolve('')
           : fetchPageHtml(LIST_ST_URL, sessionPool[1 % sessionPool.length], LIST_WO_URL, 20000).catch(() => ''),
@@ -780,7 +830,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
               const wo = wosToFetch[i];
               if (!wo.detail_path) continue;
               try {
-                const detailUrl = wo.detail_path.startsWith('http') ? wo.detail_path : `${BASE_URL}${wo.detail_path}`;
+                const detailUrl = resolveSafeBpUrl(wo.detail_path);
+                if (!detailUrl) continue;
                 const detailHtml = await fetchPageHtml(detailUrl, cookie, LIST_WO_URL, 12000);
                 const detail = parseWorkOrderDetailHtml(detailHtml);
                 if (detail.unit_model) wo.unit_model = detail.unit_model;
@@ -841,7 +892,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
             for (let i = workerIdx; i < declaredWithPath.length; i += sessionPool.length) {
               const st = declaredWithPath[i];
               try {
-                const detailUrl = st.detail_path.startsWith('http') ? st.detail_path : `${BASE_URL}${st.detail_path}`;
+                const detailUrl = resolveSafeBpUrl(st.detail_path);
+                if (!detailUrl) continue;
                 const dHtml = await fetchPageHtml(detailUrl, cookie, LIST_ST_URL, 12000);
                 const detail = parseSuratTugasDetailHtml(dHtml);
                 st.expenses = detail.expenses;
@@ -871,7 +923,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
 
     if (hasWarmPool) {
       const warmPool = await sessionPoolPromise;
-      page1Promise = fetchPageHtml(DASHBOARD_WO_URL, warmPool[0], LIST_WO_URL, 25000).catch(() => '');
+      page1Promise = fetchPageHtml(DASHBOARD_WO_URL, warmPool[0], LIST_WO_URL, 25000);
       listWoPromise = fetchPageHtml(LIST_WO_URL, warmPool[1 % warmPool.length], LIST_WO_URL, 15000).catch(() => '');
       listStPromise = options.skipSt
         ? Promise.resolve('')
@@ -883,7 +935,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
         ? fetchPageHtml(FORM_PENGAJUAN_URL, warmPool[4 % warmPool.length], LIST_PENGAJUAN_URL, 20000).catch(() => '')
         : Promise.resolve('');
     } else {
-      page1Promise = fetchPageHtml(DASHBOARD_WO_URL, activeCookie, LIST_WO_URL, 25000).catch(() => '');
+      page1Promise = fetchPageHtml(DASHBOARD_WO_URL, activeCookie, LIST_WO_URL, 25000);
       listWoPromise = Promise.resolve('');
       listStPromise = Promise.resolve('');
       listPengajuanPromise = Promise.resolve('');
@@ -1005,7 +1057,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
             const wo = wosToFetch[i];
             if (!wo.detail_path) continue;
             try {
-              const detailUrl = wo.detail_path.startsWith('http') ? wo.detail_path : `${BASE_URL}${wo.detail_path}`;
+              const detailUrl = resolveSafeBpUrl(wo.detail_path);
+              if (!detailUrl) continue;
               const detailHtml = await fetchPageHtml(detailUrl, cookie, LIST_WO_URL, 15000);
               const detail = parseWorkOrderDetailHtml(detailHtml);
               if (detail.unit_model) wo.unit_model = detail.unit_model;
@@ -1078,7 +1131,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
           for (let i = workerIdx; i < declaredWithPath.length; i += sessionPool.length) {
             const st = declaredWithPath[i];
             try {
-              const detailUrl = st.detail_path.startsWith('http') ? st.detail_path : `${BASE_URL}${st.detail_path}`;
+              const detailUrl = resolveSafeBpUrl(st.detail_path);
+              if (!detailUrl) continue;
               const dHtml = await fetchPageHtml(detailUrl, cookie, LIST_ST_URL, 12000);
               const detail = parseSuratTugasDetailHtml(dHtml);
               st.expenses = detail.expenses;
@@ -1161,7 +1215,8 @@ export async function fetchDeklarasiStFast(username, password, existingCookies =
       const target = stList.find((s) => s.st_number === targetStNumber && s.detail_path);
       if (target) {
         try {
-          const detailUrl = target.detail_path.startsWith('http') ? target.detail_path : `${BASE_URL}${target.detail_path}`;
+          const detailUrl = resolveSafeBpUrl(target.detail_path);
+          if (!detailUrl) return { stList, detail: null };
           const dHtml = await fetchPageHtml(detailUrl, cookie, LIST_ST_URL, 12000);
           const detail = parseSuratTugasDetailHtml(dHtml);
           target.expenses = detail.expenses;
@@ -1284,9 +1339,8 @@ export function parsePengajuanDetailHtml(html) {
  */
 export async function fetchPengajuanDetailFast(username, password, existingCookies = null, detailPath = '') {
   if (!detailPath) throw new Error('Detail path pengajuan tidak tersedia.');
-  const targetUrl = detailPath.startsWith('http')
-    ? detailPath
-    : `${BASE_URL}${detailPath.startsWith('/') ? '' : '/ess/'}${detailPath}`;
+  const targetUrl = resolveSafeBpUrl(detailPath, '/ess/');
+  if (!targetUrl) throw new Error('Path detail pengajuan tidak valid.');
   return withBitrixCookie(username, password, existingCookies, async (cookie) => {
     const html = await fetchPageHtml(targetUrl, cookie, LIST_PENGAJUAN_URL, 15000);
     const detail = parsePengajuanDetailHtml(html);
@@ -1310,28 +1364,37 @@ function extractWoTaskId(detailPath) {
 }
 
 function extractCookies(headers) {
+  if (typeof headers.getSetCookie === 'function') {
+    const list = headers.getSetCookie();
+    if (Array.isArray(list) && list.length > 0) {
+      return list.map(c => c.split(';')[0].trim()).filter(Boolean).join('; ');
+    }
+  }
   const setCookie = headers.get('set-cookie');
   if (!setCookie) return '';
   return setCookie
-    .split(/,(?=[^;]+;)/g)
+    .split(/,(?=[^;,=\s]+=[^;]+)/g)
     .map(c => c.split(';')[0].trim())
+    .filter(Boolean)
     .join('; ');
 }
 
 function mergeCookies(oldCookies, newCookies) {
   const cookieMap = new Map();
-  if (oldCookies) {
-    oldCookies.split(';').forEach(c => {
-      const [k, v] = c.split('=').map(s => s && s.trim());
+  const applyHeader = (headerStr) => {
+    if (!headerStr) return;
+    for (const part of headerStr.split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const k = trimmed.slice(0, eqIdx).trim();
+      const v = trimmed.slice(eqIdx + 1).trim();
       if (k) cookieMap.set(k, v);
-    });
-  }
-  if (newCookies) {
-    newCookies.split(';').forEach(c => {
-      const [k, v] = c.split('=').map(s => s && s.trim());
-      if (k) cookieMap.set(k, v);
-    });
-  }
+    }
+  };
+  applyHeader(oldCookies);
+  applyHeader(newCookies);
   return Array.from(cookieMap.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
@@ -1342,21 +1405,22 @@ function mergeCookies(oldCookies, newCookies) {
 export async function checkPengajuanStEligibility(username, password, cachedCookies = '') {
   let cookies = cachedCookies || '';
   if (!cookies && username && password) {
-    const auth = await authenticateBP(username, password);
-    if (!auth?.success) {
-      return { allowed: true, checked: false, reason: auth?.error || 'Gagal login BP Net' };
+    try {
+      cookies = await authenticateBP(username, password);
+    } catch (err) {
+      return { allowed: true, checked: false, reason: err?.message || 'Gagal login BP Net' };
     }
-    cookies = auth.cookies;
   }
   if (!cookies) {
     return { allowed: true, checked: false, reason: 'Kredensial BP Net belum tersedia' };
   }
   let html = await fetchPageHtml(FORM_PENGAJUAN_URL, cookies, LIST_PENGAJUAN_URL, 15000).catch(() => '');
-  if ((!html || /login\.php/i.test(html)) && username && password) {
-    const auth = await authenticateBP(username, password);
-    if (auth?.success && auth.cookies) {
-      cookies = auth.cookies;
+  if ((!html || /login\.php/i.test(html) || isAuthFormHtml(html)) && username && password) {
+    try {
+      cookies = await authenticateBP(username, password);
       html = await fetchPageHtml(FORM_PENGAJUAN_URL, cookies, LIST_PENGAJUAN_URL, 15000).catch(() => '');
+    } catch {
+      html = '';
     }
   }
   if (!html) {
