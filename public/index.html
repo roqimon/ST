@@ -719,113 +719,7 @@
     <div id="full-wo-items-container" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 96px; -webkit-overflow-scrolling: touch;"></div>
   </section>
 
-  <!-- ==================== INDEPENDENT VIEW: BULK INPUT ==================== -->
-  <section id="split-inline-section" style="display:none; flex:1; overflow-y:auto; padding:16px 16px 100px 16px; background:var(--bg, #f8fafc);">
-    <div class="page-head-row">
-      <div>
-        <h3 class="page-head-title">⚡ Bulk Input</h3>
-        <p class="page-head-sub">Catat pengeluaran seragam untuk beberapa hari sekaligus</p>
-      </div>
-    </div>
-
-    <input type="hidden" id="split-mode" value="bulk" />
-
-    <div style="display: flex; flex-direction: column; gap: 12px;">
-      <div class="form-group" style="margin: 0;">
-        <label class="form-label">Kategori (Form BP)</label>
-        <div id="split-cat-chips-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;">
-          <button type="button" class="split-cat-chip" data-cat="Hotel" style="border-color: var(--bp-orange); background: var(--bp-orange-light); color: var(--bp-orange-dark);">
-            <span style="font-size: 16px;">🏨</span><span>Hotel</span>
-          </button>
-          <button type="button" class="split-cat-chip" data-cat="Taxi">
-            <span style="font-size: 16px;">🚕</span><span>Taxi</span>
-          </button>
-          <button type="button" class="split-cat-chip" data-cat="Fuel">
-            <span style="font-size: 16px;">⛽</span><span>Fuel</span>
-          </button>
-          <button type="button" class="split-cat-chip" data-cat="Ticket">
-            <span style="font-size: 16px;">🎫</span><span>Ticket</span>
-          </button>
-          <button type="button" class="split-cat-chip" data-cat="Airport Tax">
-            <span style="font-size: 16px;">📦</span><span>Airport Tax</span>
-          </button>
-          <button type="button" class="split-cat-chip" data-cat="Upah Perjalanan Dinas">
-            <span style="font-size: 16px;">💼</span><span>UPD</span>
-          </button>
-        </div>
-        <input type="hidden" id="split-cat" value="Hotel" />
-      </div>
-
-      <div class="form-group" style="margin: 0;">
-        <label class="form-label" id="split-amount-label">Nominal Per Hari (Rp)</label>
-        <input type="text" inputmode="numeric" id="split-total" class="form-control" placeholder="0" style="height:44px; font-weight:750; font-size:14px; font-variant-numeric:tabular-nums;" />
-      </div>
-
-      <div class="form-group" style="margin: 0;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 6px;">
-          <label class="form-label" style="margin:0;">Pilih Tanggal Pembagian</label>
-          <div style="display:flex; gap:6px;">
-            <button type="button" id="btn-split-select-all" style="border:1px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-size:11px; font-weight:800; padding:4px 10px; border-radius:999px; cursor:pointer;">Semua</button>
-            <button type="button" id="btn-split-unselect-all" style="border:1px solid var(--line); background:#ffffff; color:#64748b; font-size:11px; font-weight:750; padding:4px 10px; border-radius:999px; cursor:pointer;">Batal</button>
-          </div>
-        </div>
-        <div id="split-calendar-container" style="border:1px solid var(--line); border-radius:16px; padding:12px; background:#ffffff; user-select:none; touch-action:pan-y; box-shadow:0 2px 8px rgba(15,23,42,0.03);">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
-            <button type="button" id="split-cal-prev" style="flex:0 0 32px; width:32px; min-width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid var(--line); background:#fff; color:var(--ink); font-size:15px; font-weight:700; line-height:1; cursor:pointer;">&lsaquo;</button>
-            <div id="split-cal-month-label" style="flex:1; text-align:center; font-size:14px; font-weight:800; color:var(--ink);"></div>
-            <button type="button" id="split-cal-next" style="flex:0 0 32px; width:32px; min-width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; border:1px solid var(--line); background:#fff; color:var(--ink); font-size:15px; font-weight:700; line-height:1; cursor:pointer;">&rsaquo;</button>
-          </div>
-          <div style="display:grid; grid-template-columns:repeat(7,1fr); text-align:center; font-size:11px; font-weight:750; color:var(--muted); margin-bottom:6px;">
-            <span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>
-          </div>
-          <div id="split-cal-grid" style="display:grid; grid-template-columns:repeat(7,1fr); gap:5px; align-content:start;"></div>
-        </div>
-
-        <!-- Live Calculation Box -->
-        <div id="split-calc-preview" style="margin-top: 8px; padding: 10px 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; font-size: 12px; display: flex; justify-content: space-between; align-items: center;">
-          <span style="color:#166534; font-weight:700;" id="split-summary-days">0 hari dipilih</span>
-          <span style="color:#15803d; font-weight:850; font-size: 13px; font-variant-numeric:tabular-nums;" id="split-summary-perday">Rp 0 / hari</span>
-        </div>
-
-        <!-- Samakan WO Semua Tanggal -->
-        <div id="split-apply-all-wo-bar" style="display:none; margin-top: 8px; padding: 8px 12px; background: var(--bp-orange-light); border: 1px solid var(--bp-orange-border); border-radius: 12px; align-items: center; justify-content: space-between; gap: 8px;">
-          <span style="font-size: 11.5px; font-weight: 800; color: var(--bp-orange-deep);">Samakan WO Semua</span>
-          <button type="button" id="btn-split-apply-all-wo" style="border: 1px solid var(--bp-orange-border); background: #ffffff; color: var(--bp-orange-dark); font-size: 11.5px; font-weight: 800; padding: 5px 10px; border-radius: 9px; cursor: pointer; white-space: nowrap;">
-            <span id="split-all-wo-label">Pilih WO ▾</span>
-          </button>
-        </div>
-
-        <!-- WO per Tanggal Terpilih -->
-        <div id="split-days-container" style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;"></div>
-      </div>
-
-      <!-- Foto / Bukti Nota dengan 2 Opsi (Kamera & Galeri) -->
-      <div class="form-group" id="split-nota-section" style="margin: 0;">
-        <label class="form-label">📷 Foto Nota</label>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-          <button type="button" id="btn-split-nota-camera" class="photo-choice-btn photo-choice-btn--accent">
-            <span style="font-size:15px;">📷</span>
-            <span>Foto Kamera</span>
-          </button>
-          <button type="button" id="btn-split-nota-gallery" class="photo-choice-btn">
-            <span style="font-size:15px;">🖼️</span>
-            <span>Dari Galeri</span>
-          </button>
-        </div>
-        <input type="file" id="split-file-camera" accept="image/*" capture="environment" style="display:none;" />
-        <input type="file" id="split-file-gallery" accept="image/*,application/pdf" style="display:none;" />
-        <div id="split-nota-box" style="margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: #ffffff; border: 1px dashed var(--line); display: flex; align-items: center; justify-content: space-between;">
-          <div id="split-nota-label" style="font-size: 11.5px; font-weight: 650; color: #64748b;">Belum ada foto nota</div>
-          <img id="split-img-preview" src="" style="display:none; max-height: 44px; width: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line);" />
-        </div>
-      </div>
-
-      <div class="btn-row" style="margin-top: 4px;">
-        <button class="btn-secondary" id="btn-cancel-split">Batal</button>
-        <button class="btn-primary" id="btn-save-split" style="background:var(--btn-gradient);">Simpan Bulk</button>
-      </div>
-    </div>
-  </section>
+  <!-- Bulk Input kini terintegrasi di dalam Unified Catat Sheet (#modal-camera) -->
 
   <!-- ==================== INDEPENDENT VIEW: PENGATURAN ==================== -->
   <section id="settings-inline-section" style="display:none; flex:1; overflow-y:auto; padding:18px 16px 104px 16px; background:var(--bg, #f8fafc);">
@@ -1062,119 +956,243 @@
   </div>
 </div>
 
-<!-- ==================== MODAL 2: CATAT CEPAT / FOTO NOTA ==================== -->
+<!-- ==================== MODAL 2: UNIFIED CATAT (CATAT CEPAT & BULK INPUT) ==================== -->
 <div class="modal-overlay" id="modal-camera">
-  <div class="modal-sheet quick-capture-sheet">
+  <div class="modal-sheet quick-capture-sheet" id="catat-modal-sheet" data-active-mode="quick">
     <div class="modal-handle"></div>
     <div class="quick-capture-header">
       <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-        <div class="quick-capture-badge-ico">⚡</div>
+        <div class="quick-capture-badge-ico" id="catat-header-ico" aria-hidden="true">
+          <svg class="catat-ico-quick" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          <svg class="catat-ico-bulk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01"/></svg>
+        </div>
         <div style="min-width:0;">
-          <h3 style="font-size:15.5px; font-weight:850; color:var(--ink); margin:0; letter-spacing:-0.2px;">Catat Cepat</h3>
-          <div style="font-size:11px; color:var(--muted); margin-top:1px;">Foto struk isi otomatis — tetap bebas edit manual</div>
+          <h3 id="catat-header-title" style="font-size:16px; font-weight:800; color:var(--ink); margin:0; letter-spacing:-0.3px;">Catat Cepat</h3>
+          <div id="catat-header-sub" style="font-size:11.5px; color:var(--muted); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Foto struk isi otomatis — tetap bebas edit manual</div>
         </div>
       </div>
       <button type="button" id="btn-close-camera-x" class="modal-close-x" aria-label="Tutup">&times;</button>
     </div>
-    <div class="entry-mode-row"><span class="entry-mode-active">Catat cepat</span><button type="button" class="entry-bulk-link" id="btn-entry-bulk">Bulk Input <span>↗</span></button></div>
 
-    <div class="quick-capture-body">
-      <!-- Hidden Real Inputs -->
-      <input type="file" id="camera-file-capture" accept="image/*" capture="environment" style="display:none;" />
-      <input type="file" id="camera-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+    <div class="entry-mode-row" id="catat-mode-switch" data-mode="quick" role="tablist" aria-label="Pilih mode catat">
+      <span class="entry-mode-slider" aria-hidden="true"></span>
+      <button type="button" class="entry-mode-tab is-active" id="btn-entry-quick" role="tab" aria-selected="true" aria-controls="catat-pane-quick" data-catat-mode="quick">
+        <svg class="entry-mode-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        <span>Catat Cepat</span>
+      </button>
+      <button type="button" class="entry-mode-tab" id="btn-entry-bulk" role="tab" aria-selected="false" aria-controls="catat-pane-bulk" data-catat-mode="bulk">
+        <svg class="entry-mode-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>
+        <span>Bulk Input</span>
+      </button>
+    </div>
 
-      <!-- Preview Ringkas + Status Baca Nota (Tampil di atas setelah ada foto) -->
-      <div id="camera-preview-box" class="quick-preview-card" style="display:none;">
-        <img id="camera-img-preview" src="" alt="Preview nota" class="quick-preview-thumb" />
-        <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-            <div id="camera-file-name" style="font-size:11px; color:var(--muted); font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
-            <button type="button" id="btn-clear-camera-file" class="quick-mini-btn danger" style="flex-shrink:0;">Hapus</button>
+    <div class="quick-capture-body" id="catat-sheet-body">
+      <div class="catat-panes-stage" id="catat-panes-stage">
+        <!-- PANE 1: CATAT CEPAT -->
+        <div class="catat-pane is-active" id="catat-pane-quick" role="tabpanel" aria-labelledby="btn-entry-quick">
+          <!-- Hidden Real Inputs -->
+          <input type="file" id="camera-file-capture" accept="image/*" capture="environment" style="display:none;" />
+          <input type="file" id="camera-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+
+          <!-- Preview Ringkas + Status Baca Nota (Tampil di atas setelah ada foto) -->
+          <div id="camera-preview-box" class="quick-preview-card" style="display:none;">
+            <img id="camera-img-preview" src="" alt="Preview nota" class="quick-preview-thumb" />
+            <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <div id="camera-file-name" style="font-size:11px; color:var(--muted); font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
+                <button type="button" id="btn-clear-camera-file" class="quick-mini-btn danger" style="flex-shrink:0;">Hapus</button>
+              </div>
+              <div id="camera-ai-status" class="quick-ai-status" style="display:none;"></div>
+            </div>
           </div>
-          <div id="camera-ai-status" class="quick-ai-status" style="display:none;"></div>
+
+          <!-- 2 Kolom Atas: Tanggal Nota + Nomor WO -->
+          <div class="quick-two-col" style="margin-bottom:10px;">
+            <div class="form-group" style="margin-bottom:0; min-width:0;">
+              <label class="form-label quick-field-label">
+                <span style="white-space:nowrap;">📅 Tanggal Nota</span>
+                <span id="camera-date-badge" class="quick-date-badge" style="display:none;"></span>
+              </label>
+              <button type="button" id="btn-camera-open-date" class="soft-picker-btn quick-compact-picker">
+                <span id="camera-date-label" style="font-size:12px; font-weight:750; color:#1e293b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Pilih Tanggal</span>
+                <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
+              </button>
+              <input type="hidden" id="camera-date-select" value="" />
+            </div>
+
+            <div class="form-group" style="margin-bottom:0; min-width:0;">
+              <label class="form-label quick-field-label">
+                <span style="white-space:nowrap;">🔧 Nomor WO</span>
+              </label>
+              <button type="button" id="btn-trigger-camera-wo" class="soft-picker-btn quick-compact-picker">
+                <span id="camera-wo-label" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:750; font-size:12px;">-</span>
+                <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
+              </button>
+              <input type="hidden" id="camera-wo-input" value="" />
+            </div>
+          </div>
+
+          <!-- Kategori 3x2 Ringkas -->
+          <div class="form-group" style="margin-bottom:10px;">
+            <label class="form-label quick-field-label">
+              <span>🏷️ Kategori</span>
+              <span id="camera-cat-ai-pill" class="quick-ai-pill" style="display:none;">✨ Otomatis</span>
+            </label>
+            <div class="category-grid quick-cat-grid" id="camera-cat-grid">
+              <div class="cat-btn selected" data-cat="Fuel"><span class="cat-icon">⛽</span>Fuel</div>
+              <div class="cat-btn" data-cat="Hotel"><span class="cat-icon">🏨</span>Hotel</div>
+              <div class="cat-btn" data-cat="Taxi"><span class="cat-icon">🚕</span>Taxi / Tol</div>
+              <div class="cat-btn" data-cat="Ticket"><span class="cat-icon">🎫</span>Tiket</div>
+              <div class="cat-btn" data-cat="Airport Tax"><span class="cat-icon">📦</span>Airport Tax</div>
+              <div class="cat-btn" data-cat="Upah Perjalanan Dinas"><span class="cat-icon">💼</span>UPD</div>
+            </div>
+            <input type="hidden" id="camera-cat-select" value="Fuel" />
+          </div>
+
+          <!-- Chip Saran Nota (Jika user sudah edit manual sebelum baca selesai) -->
+          <div id="camera-ai-hints" class="quick-ai-hints" style="display:none;"></div>
+
+          <!-- Nominal (Di bagian bawah, dekat jempol) -->
+          <div class="form-group" style="margin-bottom:10px;">
+            <label class="form-label quick-field-label" for="camera-amount-input">
+              <span>💰 Jumlah Pengeluaran (Rp)</span>
+              <span id="camera-amount-ai-pill" class="quick-ai-pill" style="display:none;">✨ Otomatis</span>
+            </label>
+            <input type="text" id="camera-amount-input" class="form-control quick-amount-field" inputmode="text" placeholder="Contoh: 150k atau 1jt" autocomplete="off" />
+          </div>
+
+          <!-- Keterangan Ringkas (Di bawah jumlah pengeluaran, kosong default) -->
+          <div class="form-group" style="margin-bottom:2px;">
+            <label class="form-label quick-field-label" for="camera-notes-input">
+              <span>📝 Keterangan</span>
+              <span style="font-size:10px; color:var(--muted); font-weight:650;">Opsional</span>
+            </label>
+            <input type="text" id="camera-notes-input" list="expense-notes-suggestions" class="form-control" placeholder="Kosongkan untuk pakai keterangan otomatis WO" style="height:40px; border-radius:11px; border:1px solid var(--line); padding:0 12px; font-size:12.5px;" />
+          </div>
         </div>
-      </div>
 
-      <!-- 2 Kolom Atas: Tanggal Nota + Nomor WO -->
-      <div class="quick-two-col" style="margin-bottom:10px;">
-        <div class="form-group" style="margin-bottom:0; min-width:0;">
-          <label class="form-label quick-field-label">
-            <span style="white-space:nowrap;">📅 Tanggal Nota</span>
-            <span id="camera-date-badge" class="quick-date-badge" style="display:none;"></span>
-          </label>
-          <button type="button" id="btn-camera-open-date" class="soft-picker-btn quick-compact-picker">
-            <span id="camera-date-label" style="font-size:12px; font-weight:750; color:#1e293b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Pilih Tanggal</span>
-            <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
-          </button>
-          <input type="hidden" id="camera-date-select" value="" />
+        <!-- PANE 2: BULK INPUT -->
+        <div class="catat-pane" id="catat-pane-bulk" role="tabpanel" aria-labelledby="btn-entry-bulk" aria-hidden="true">
+          <input type="hidden" id="split-mode" value="bulk" />
+
+          <div class="bulk-stack">
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label quick-field-label"><span>🏷️ Kategori (Form BP)</span></label>
+              <div id="split-cat-chips-grid" class="bulk-cat-grid">
+                <button type="button" class="split-cat-chip is-selected" data-cat="Hotel">
+                  <span class="cat-icon">🏨</span><span>Hotel</span>
+                </button>
+                <button type="button" class="split-cat-chip" data-cat="Taxi">
+                  <span class="cat-icon">🚕</span><span>Taxi</span>
+                </button>
+                <button type="button" class="split-cat-chip" data-cat="Fuel">
+                  <span class="cat-icon">⛽</span><span>Fuel</span>
+                </button>
+                <button type="button" class="split-cat-chip" data-cat="Ticket">
+                  <span class="cat-icon">🎫</span><span>Ticket</span>
+                </button>
+                <button type="button" class="split-cat-chip" data-cat="Airport Tax">
+                  <span class="cat-icon">📦</span><span>Airport Tax</span>
+                </button>
+                <button type="button" class="split-cat-chip" data-cat="Upah Perjalanan Dinas">
+                  <span class="cat-icon">💼</span><span>UPD</span>
+                </button>
+              </div>
+              <input type="hidden" id="split-cat" value="Hotel" />
+            </div>
+
+            <div class="form-group" style="margin: 0;">
+              <label class="form-label quick-field-label" id="split-amount-label" for="split-total">Nominal Per Hari (Rp)</label>
+              <input type="text" inputmode="numeric" id="split-total" class="form-control quick-amount-field bulk-amount-field" placeholder="0" autocomplete="off" />
+            </div>
+
+            <div class="form-group" style="margin: 0;">
+              <div class="bulk-date-head">
+                <label class="form-label quick-field-label" style="margin:0;">📅 Pilih Tanggal Pembagian</label>
+                <div class="bulk-date-actions">
+                  <button type="button" id="btn-split-select-all" class="bulk-pill-btn bulk-pill-btn--accent">Semua</button>
+                  <button type="button" id="btn-split-unselect-all" class="bulk-pill-btn">Batal</button>
+                </div>
+              </div>
+              <div id="split-calendar-container" class="bulk-calendar-card">
+                <div class="bulk-cal-nav">
+                  <button type="button" id="split-cal-prev" class="bulk-cal-nav-btn" aria-label="Bulan sebelumnya">&lsaquo;</button>
+                  <div id="split-cal-month-label" class="bulk-cal-month"></div>
+                  <button type="button" id="split-cal-next" class="bulk-cal-nav-btn" aria-label="Bulan berikutnya">&rsaquo;</button>
+                </div>
+                <div class="bulk-cal-weekdays">
+                  <span>Min</span><span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span>
+                </div>
+                <div id="split-cal-grid" class="bulk-cal-grid"></div>
+              </div>
+
+              <!-- Live Calculation Box -->
+              <div id="split-calc-preview" class="bulk-calc-summary">
+                <span class="bulk-calc-days" id="split-summary-days">0 hari dipilih</span>
+                <span class="bulk-calc-total" id="split-summary-perday">Total: Rp 0</span>
+              </div>
+
+              <!-- Samakan WO Semua Tanggal -->
+              <div id="split-apply-all-wo-bar" class="bulk-apply-wo-bar" style="display:none;">
+                <span class="bulk-apply-wo-title">Samakan WO Semua</span>
+                <button type="button" id="btn-split-apply-all-wo" class="bulk-apply-wo-btn">
+                  <span id="split-all-wo-label">Pilih WO ▾</span>
+                </button>
+              </div>
+
+              <!-- WO per Tanggal Terpilih -->
+              <div id="split-days-container" class="bulk-days-list"></div>
+            </div>
+
+            <!-- Foto / Bukti Nota dengan 2 Opsi (Kamera & Galeri) -->
+            <div class="form-group" id="split-nota-section" style="margin: 0;">
+              <label class="form-label quick-field-label">📷 Foto Nota</label>
+              <div class="quick-source-grid" style="margin-bottom: 8px;">
+                <button type="button" id="btn-split-nota-camera" class="photo-choice-btn photo-choice-btn--accent">
+                  <span style="font-size:15px;">📷</span>
+                  <span>Foto Kamera</span>
+                </button>
+                <button type="button" id="btn-split-nota-gallery" class="photo-choice-btn">
+                  <span style="font-size:15px;">🖼️</span>
+                  <span>Dari Galeri</span>
+                </button>
+              </div>
+              <input type="file" id="split-file-camera" accept="image/*" capture="environment" style="display:none;" />
+              <input type="file" id="split-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+              <div id="split-nota-box" class="bulk-nota-box">
+                <div id="split-nota-label" class="bulk-nota-label">Belum ada foto nota</div>
+                <img id="split-img-preview" src="" alt="Preview nota bulk" class="bulk-nota-thumb" style="display:none;" />
+              </div>
+            </div>
+          </div>
         </div>
-
-        <div class="form-group" style="margin-bottom:0; min-width:0;">
-          <label class="form-label quick-field-label">
-            <span style="white-space:nowrap;">🔧 Nomor WO</span>
-          </label>
-          <button type="button" id="btn-trigger-camera-wo" class="soft-picker-btn quick-compact-picker">
-            <span id="camera-wo-label" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-weight:750; font-size:12px;">-</span>
-            <span style="font-size:9px; color:var(--muted); flex-shrink:0;">▼</span>
-          </button>
-          <input type="hidden" id="camera-wo-input" value="" />
-        </div>
-      </div>
-
-      <!-- Kategori 3x2 Ringkas -->
-      <div class="form-group" style="margin-bottom:10px;">
-        <label class="form-label quick-field-label">
-          <span>🏷️ Kategori</span>
-          <span id="camera-cat-ai-pill" class="quick-ai-pill" style="display:none;">✨ Otomatis</span>
-        </label>
-        <div class="category-grid quick-cat-grid" id="camera-cat-grid">
-          <div class="cat-btn selected" data-cat="Fuel"><span class="cat-icon">⛽</span>Fuel</div>
-          <div class="cat-btn" data-cat="Hotel"><span class="cat-icon">🏨</span>Hotel</div>
-          <div class="cat-btn" data-cat="Taxi"><span class="cat-icon">🚕</span>Taxi / Tol</div>
-          <div class="cat-btn" data-cat="Ticket"><span class="cat-icon">🎫</span>Tiket</div>
-          <div class="cat-btn" data-cat="Airport Tax"><span class="cat-icon">📦</span>Airport Tax</div>
-          <div class="cat-btn" data-cat="Upah Perjalanan Dinas"><span class="cat-icon">💼</span>UPD</div>
-        </div>
-        <input type="hidden" id="camera-cat-select" value="Fuel" />
-      </div>
-
-      <!-- Chip Saran Nota (Jika user sudah edit manual sebelum baca selesai) -->
-      <div id="camera-ai-hints" class="quick-ai-hints" style="display:none;"></div>
-
-      <!-- Nominal (Di bagian bawah, dekat jempol) -->
-      <div class="form-group" style="margin-bottom:10px;">
-        <label class="form-label quick-field-label" for="camera-amount-input">
-          <span>💰 Jumlah Pengeluaran (Rp)</span>
-          <span id="camera-amount-ai-pill" class="quick-ai-pill" style="display:none;">✨ Otomatis</span>
-        </label>
-        <input type="text" id="camera-amount-input" class="form-control quick-amount-field" inputmode="text" placeholder="Contoh: 150k atau 1jt" autocomplete="off" />
-      </div>
-
-      <!-- Keterangan Ringkas (Di bawah jumlah pengeluaran, kosong default) -->
-      <div class="form-group" style="margin-bottom:2px;">
-        <label class="form-label quick-field-label" for="camera-notes-input">
-          <span>📝 Keterangan</span>
-          <span style="font-size:10px; color:var(--muted); font-weight:650;">Opsional</span>
-        </label>
-        <input type="text" id="camera-notes-input" list="expense-notes-suggestions" class="form-control" placeholder="Kosongkan untuk pakai keterangan otomatis WO" style="height:38px; border-radius:11px; border:1px solid var(--line); padding:0 12px; font-size:12.5px;" />
       </div>
     </div>
 
-    <!-- Zona Jempol Paling Bawah: Sumber Foto + Tombol Simpan -->
+    <!-- Zona Jempol Paling Bawah: Sumber Foto + Tombol Simpan Kontekstual -->
     <div class="quick-capture-footer">
-      <div id="camera-source-actions" class="quick-source-grid" style="margin-bottom:8px;">
-        <button type="button" id="btn-source-camera" class="quick-source-btn primary">
-          <span style="font-size:18px; line-height:1;">📷</span>
-          <span id="btn-source-camera-label">Foto Struk</span>
-        </button>
-        <button type="button" id="btn-source-gallery" class="quick-source-btn secondary">
-          <span style="font-size:18px; line-height:1;">🖼️</span>
-          <span id="btn-source-gallery-label">Dari Galeri</span>
-        </button>
+      <div id="catat-footer-quick" class="catat-footer-pane is-active">
+        <div id="camera-source-actions" class="quick-source-grid" style="margin-bottom:8px;">
+          <button type="button" id="btn-source-camera" class="quick-source-btn primary">
+            <span style="font-size:18px; line-height:1;">📷</span>
+            <span id="btn-source-camera-label">Foto Struk</span>
+          </button>
+          <button type="button" id="btn-source-gallery" class="quick-source-btn secondary">
+            <span style="font-size:18px; line-height:1;">🖼️</span>
+            <span id="btn-source-gallery-label">Dari Galeri</span>
+          </button>
+        </div>
+        <div class="btn-row" style="gap:10px;">
+          <button type="button" class="btn-secondary catat-action-btn" id="btn-cancel-camera">Batal</button>
+          <button type="button" class="btn-primary catat-action-btn" id="btn-save-camera" style="background:var(--btn-gradient);">💾 Simpan</button>
+        </div>
       </div>
-      <div class="btn-row" style="gap:10px;">
-        <button type="button" class="btn-secondary" id="btn-cancel-camera" style="height:44px; border-radius:12px; font-weight:750;">Batal</button>
-        <button type="button" class="btn-primary" id="btn-save-camera" style="height:44px; border-radius:12px; font-weight:800; background:var(--btn-gradient);">💾 Simpan</button>
+
+      <div id="catat-footer-bulk" class="catat-footer-pane" aria-hidden="true">
+        <div class="btn-row" style="gap:10px;">
+          <button type="button" class="btn-secondary catat-action-btn" id="btn-cancel-split">Batal</button>
+          <button type="button" class="btn-primary catat-action-btn" id="btn-save-split" style="background:var(--btn-gradient);">Simpan Bulk</button>
+        </div>
       </div>
     </div>
   </div>

@@ -2801,7 +2801,15 @@ function closeWoPickerAndReturn() {
     return;
   }
   if (activeWoPickerTarget && (activeWoPickerTarget === 'split-all' || activeWoPickerTarget.startsWith('split-day-'))) {
-    showInlinePage('split', { preserveScroll: true });
+    showInlinePage(woPickerOriginPage || 'home', { preserveScroll: true });
+    if (woPickerReturnModalId) {
+      const modalToRestore = woPickerReturnModalId;
+      woPickerReturnModalId = null;
+      openModal(modalToRestore);
+    }
+    if (typeof window.setCatatMode === 'function') {
+      window.setCatatMode('bulk', { animate: false });
+    }
     return;
   }
   showInlinePage(woPickerOriginPage || 'home', { preserveScroll: true });
@@ -3758,7 +3766,119 @@ function setupEventListeners() {
     document.getElementById('camera-file-gallery').value = '';
   };
 
-  const handleOpenCamera = () => {
+  let currentCatatMode = 'quick';
+  let bulkPaneInitializedForOpen = false;
+  let catatHeightAnimTimer = null;
+
+  const setCatatMode = (mode = 'quick', options = {}) => {
+    const nextMode = mode === 'bulk' ? 'bulk' : 'quick';
+    const animate = options.animate !== false;
+    const prevMode = currentCatatMode;
+    const changed = prevMode !== nextMode;
+
+    const sheetEl = document.getElementById('catat-modal-sheet');
+    const switchEl = document.getElementById('catat-mode-switch');
+    const btnQuick = document.getElementById('btn-entry-quick');
+    const btnBulk = document.getElementById('btn-entry-bulk');
+    const paneQuick = document.getElementById('catat-pane-quick');
+    const paneBulk = document.getElementById('catat-pane-bulk');
+    const footerQuick = document.getElementById('catat-footer-quick');
+    const footerBulk = document.getElementById('catat-footer-bulk');
+    const titleEl = document.getElementById('catat-header-title');
+    const subEl = document.getElementById('catat-header-sub');
+    const bodyEl = document.getElementById('catat-sheet-body');
+    const stageEl = document.getElementById('catat-panes-stage');
+
+    if (nextMode === 'bulk' && !bulkPaneInitializedForOpen) {
+      bulkPaneInitializedForOpen = true;
+      if (typeof window.__initBulkPaneFresh === 'function') {
+        window.__initBulkPaneFresh({ syncFromQuick: Boolean(options.syncFromQuick) });
+      }
+    }
+
+    currentCatatMode = nextMode;
+    if (sheetEl) sheetEl.dataset.activeMode = nextMode;
+    if (switchEl) switchEl.dataset.mode = nextMode;
+
+    if (btnQuick) {
+      const active = nextMode === 'quick';
+      btnQuick.classList.toggle('is-active', active);
+      btnQuick.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    if (btnBulk) {
+      const active = nextMode === 'bulk';
+      btnBulk.classList.toggle('is-active', active);
+      btnBulk.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+
+    if (titleEl) titleEl.textContent = nextMode === 'bulk' ? 'Bulk Input' : 'Catat Cepat';
+    if (subEl) {
+      subEl.textContent = nextMode === 'bulk'
+        ? 'Catat pengeluaran seragam multi-hari'
+        : 'Foto struk isi otomatis — tetap bebas edit manual';
+    }
+
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shouldAnimate = animate && changed && !reducedMotion && bodyEl && stageEl;
+
+    if (catatHeightAnimTimer) {
+      clearTimeout(catatHeightAnimTimer);
+      catatHeightAnimTimer = null;
+    }
+
+    let startHeight = 0;
+    if (shouldAnimate) {
+      startHeight = bodyEl.getBoundingClientRect().height;
+      bodyEl.style.height = `${startHeight}px`;
+    } else if (bodyEl) {
+      bodyEl.style.height = '';
+    }
+
+    if (paneQuick && paneBulk) {
+      paneQuick.classList.remove('is-entering-right', 'is-entering-left');
+      paneBulk.classList.remove('is-entering-right', 'is-entering-left');
+
+      const isBulk = nextMode === 'bulk';
+      paneQuick.classList.toggle('is-active', !isBulk);
+      paneQuick.setAttribute('aria-hidden', isBulk ? 'true' : 'false');
+      paneBulk.classList.toggle('is-active', isBulk);
+      paneBulk.setAttribute('aria-hidden', isBulk ? 'false' : 'true');
+
+      if (shouldAnimate) {
+        const targetPane = isBulk ? paneBulk : paneQuick;
+        targetPane.classList.add(isBulk ? 'is-entering-right' : 'is-entering-left');
+      }
+    }
+
+    if (footerQuick && footerBulk) {
+      const isBulk = nextMode === 'bulk';
+      footerQuick.classList.toggle('is-active', !isBulk);
+      footerQuick.setAttribute('aria-hidden', isBulk ? 'true' : 'false');
+      footerBulk.classList.toggle('is-active', isBulk);
+      footerBulk.setAttribute('aria-hidden', isBulk ? 'false' : 'true');
+    }
+
+    if (bodyEl) bodyEl.scrollTop = 0;
+
+    if (shouldAnimate) {
+      const sheetMax = Math.floor(window.innerHeight * 0.92);
+      const sheetOuter = sheetEl ? sheetEl.getBoundingClientRect().height : 0;
+      const chromeHeight = Math.max(0, sheetOuter - startHeight);
+      const maxBodyHeight = Math.max(180, sheetMax - chromeHeight);
+      const targetHeight = Math.min(stageEl.scrollHeight + 8, maxBodyHeight);
+      requestAnimationFrame(() => {
+        bodyEl.style.height = `${targetHeight}px`;
+      });
+      catatHeightAnimTimer = setTimeout(() => {
+        bodyEl.style.height = '';
+        catatHeightAnimTimer = null;
+      }, 240);
+    }
+  };
+  window.setCatatMode = setCatatMode;
+
+  const handleOpenCamera = (initialMode = 'quick') => {
+    bulkPaneInitializedForOpen = false;
     Object.keys(cameraUserTouched).forEach((k) => { cameraUserTouched[k] = false; });
     resetCameraFilePreview();
     setCameraAiPill('amount', false);
@@ -3774,8 +3894,10 @@ function setupEventListeners() {
     updateCameraDateLabel(activeDate);
     syncCameraWoForDate(activeDate);
     setCameraCategory('Fuel');
+    setCatatMode(initialMode === 'bulk' ? 'bulk' : 'quick', { animate: false });
     openModal('modal-camera');
   };
+  window.openCatatModal = handleOpenCamera;
 
   const quickCaptureFab = document.getElementById('nav-tab-quick-capture');
   if (quickCaptureFab) {
@@ -4771,7 +4893,6 @@ function setupEventListeners() {
 
   const getInlineSectionConfig = () => ({
     home: { el: document.querySelector('.main-content'), display: 'block' },
-    split: { el: document.getElementById('split-inline-section'), display: 'block' },
     review: { el: document.getElementById('review-inline-section'), display: 'block' },
     st: { el: document.getElementById('st-inline-section'), display: 'flex' },
     pengajuan: { el: document.getElementById('pengajuan-inline-section'), display: 'block' },
@@ -4834,13 +4955,11 @@ function setupEventListeners() {
     showInlinePage('settings');
   });
   document.getElementById('nav-tab-lembur')?.addEventListener('click', () => openLemburPage());
+  document.getElementById('btn-entry-quick')?.addEventListener('click', () => {
+    setCatatMode('quick', { animate: true });
+  });
   document.getElementById('btn-entry-bulk')?.addEventListener('click', () => {
-    closeModal('modal-camera');
-    setSplitMode('bulk'); setSplitCat('Hotel'); renderSplitDaysList();
-    document.getElementById('split-total').value = '';
-    document.getElementById('split-file-camera').value = '';
-    document.getElementById('split-file-gallery').value = '';
-    handleSplitFileChange(null); showInlinePage('split');
+    setCatatMode('bulk', { animate: true, syncFromQuick: true });
   });
 
   ['setting-upd-daily', 'setting-upd-overnight'].forEach((id) => {
@@ -5074,10 +5193,7 @@ function setupEventListeners() {
     const inp = document.getElementById('split-cat');
     if (inp) inp.value = cat;
     document.querySelectorAll('.split-cat-chip').forEach(btn => {
-      const active = btn.dataset.cat === cat;
-      btn.style.borderColor = active ? 'var(--bp-orange)' : 'var(--line)';
-      btn.style.background = active ? 'var(--bp-orange-light)' : '#ffffff';
-      btn.style.color = active ? 'var(--bp-orange-dark)' : '#334155';
+      btn.classList.toggle('is-selected', btn.dataset.cat === cat);
     });
     const notaSection = document.getElementById('split-nota-section');
     if (notaSection) {
@@ -5130,22 +5246,35 @@ function setupEventListeners() {
     handleSplitFileChange(e.target.files[0]);
   };
 
-  document.getElementById('nav-tab-split').onclick = () => {
+  window.__initBulkPaneFresh = ({ syncFromQuick = false } = {}) => {
     setSplitMode('bulk');
-    setSplitCat('Hotel');
+    const quickCat = document.getElementById('camera-cat-select')?.value;
+    const initialCat = (syncFromQuick && cameraUserTouched?.category && quickCat) ? quickCat : 'Hotel';
+    setSplitCat(initialCat);
     renderSplitDaysList();
-    document.getElementById('split-total').value = '';
-    document.getElementById('split-file-camera').value = '';
-    document.getElementById('split-file-gallery').value = '';
-    handleSplitFileChange(null);
-    showInlinePage('split');
+    const totalEl = document.getElementById('split-total');
+    if (totalEl) {
+      const quickAmt = syncFromQuick ? parseAmountShorthand(document.getElementById('camera-amount-input')?.value || '') : '';
+      totalEl.value = quickAmt ? formatNumberInputWithDots(String(quickAmt)) : '';
+      totalEl.dispatchEvent(new Event('input'));
+    }
+    const camFileInp = document.getElementById('split-file-camera');
+    const galFileInp = document.getElementById('split-file-gallery');
+    if (camFileInp) camFileInp.value = '';
+    if (galFileInp) galFileInp.value = '';
+    handleSplitFileChange(syncFromQuick && selectedCameraFile ? selectedCameraFile : null);
   };
 
+  const navTabSplit = document.getElementById('nav-tab-split');
+  if (navTabSplit) {
+    navTabSplit.onclick = () => handleOpenCamera('bulk');
+  }
+
   document.getElementById('btn-split-apply-all-wo')?.addEventListener('click', () => {
-    openWoPickerFor('split-all');
+    openWoPickerFor('split-all', 'modal-camera');
   });
 
-  document.getElementById('btn-cancel-split').onclick = () => showInlinePage('home');
+  document.getElementById('btn-cancel-split').onclick = () => closeModal('modal-camera');
 
   document.getElementById('btn-save-split').onclick = async () => {
     const mode = document.getElementById('split-mode')?.value || 'bulk';
@@ -5205,7 +5334,7 @@ function setupEventListeners() {
         alert(resData.error || 'Gagal menyimpan pengeluaran.');
         return;
       }
-      showInlinePage('home');
+      closeModal('modal-camera');
       if (window.isViewingNonSt) {
         await loadNonStDetail();
       } else if (currentSt) {
@@ -9030,7 +9159,7 @@ function renderSplitDaysList() {
 
       card.querySelector('.btn-change-split-wo').onclick = (e) => {
         e.stopPropagation();
-        openWoPickerFor(`split-day-${dayId}`);
+        openWoPickerFor(`split-day-${dayId}`, 'modal-camera');
       };
 
       container.appendChild(card);
@@ -9046,15 +9175,10 @@ function renderSplitDaysList() {
       const isSelected = selectedIsos.has(iso);
       const isPendingStart = (iso === pendingRangeStartIso) || (iso === rangeStart && !rangeEnd);
 
-      let style = 'position:relative; padding:12px 0; border-radius:10px; border:1px solid transparent; font-size:14px; font-weight:700; cursor:pointer; transition:all 0.15s;';
-      if (isSelected || isPendingStart) {
-        style += 'background:var(--bp-orange); color:#fff; border-color:var(--bp-orange); box-shadow:0 2px 6px var(--accent-glow);';
-      } else if (isStDay) {
-        style += 'background:#eff6ff; color:#1e40af; border-color:#bfdbfe;';
-      } else {
-        style += 'background:#ffffff; color:#64748b; border-color:var(--line);';
-      }
-      cell.style.cssText = style;
+      cell.className = 'bulk-cal-day'
+        + (isStDay ? ' is-st-day' : '')
+        + ((isSelected || isPendingStart) ? ' is-selected' : '');
+      cell.style.cssText = '';
       cell.textContent = String(d);
     });
   };
@@ -9320,7 +9444,6 @@ window.addEventListener('popstate', () => {
     'review-inline-section',
     'st-inline-section',
     'lembur-inline-section',
-    'split-inline-section',
     'settings-inline-section'
   ];
   const hasOpenInline = inlineSections.some(id => {
@@ -9366,7 +9489,11 @@ function initGlobalModalSwipeGestures() {
       touchDeltaY = 0;
       startTime = Date.now();
       // Deteksi jika gesture dimulai dari area grid kalender tanggal
-      isSwipeStartedOnDateGrid = Boolean(e.target.closest('#interactive-date-grid') || e.target.closest('#modal-date-picker .calendar-box'));
+      isSwipeStartedOnDateGrid = Boolean(
+        e.target.closest('#interactive-date-grid') ||
+        e.target.closest('#modal-date-picker .calendar-box') ||
+        e.target.closest('#split-calendar-container')
+      );
     }, { passive: true });
 
     sheet.addEventListener('touchmove', (e) => {
@@ -9408,6 +9535,14 @@ function initGlobalModalSwipeGestures() {
 
         // Jika swipe dari tepi layar atau pull down: KEMBALI / TUTUP MODAL
         if ((isHorizontalSwipe && isEdgeSwipe) || isVerticalPullDown) {
+          closeModal(overlay.id);
+        }
+        return;
+      }
+
+      // KASUS KHUSUS MODAL KALENDER BULK: lindungi swipe ganti bulan agar tidak menutup modal Catat
+      if (overlay.id === 'modal-camera' && isSwipeStartedOnDateGrid) {
+        if (isVerticalPullDown) {
           closeModal(overlay.id);
         }
         return;
