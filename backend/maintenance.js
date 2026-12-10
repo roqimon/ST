@@ -56,6 +56,7 @@ export function cleanupOldScreenshots(uploadsDir, maxAgeMs = SCREENSHOT_RETENTIO
  */
 export function startMaintenanceScheduler(uploadsDir) {
   const run = () => {
+    db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(Date.now());
     checkpointWal('TRUNCATE');
     cleanupOldScreenshots(uploadsDir);
   };

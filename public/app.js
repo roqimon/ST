@@ -14,11 +14,15 @@ function stExpenseIcon(category) {
 // ST Deklarasi Mobile PWA - CashFlow Style Logic with ST-Level Hierarchy
 function authUploadUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
-  if (!rawUrl.startsWith('/uploads/')) return rawUrl;
-  const token = localStorage.getItem('st_token') || '';
-  if (!token) return rawUrl;
-  const sep = rawUrl.includes('?') ? '&' : '?';
-  return `${rawUrl}${sep}token=${encodeURIComponent(token)}`;
+  try {
+    const url = new URL(rawUrl, location.origin);
+    if (url.origin === location.origin && url.pathname.startsWith('/uploads/')) {
+      return escapeHtml(url.pathname);
+    }
+    const portalUrl = new URL(rawUrl, 'https://apps.binapertiwi.co.id/ess/');
+    if (portalUrl.origin === 'https://apps.binapertiwi.co.id') return escapeHtml(portalUrl.href);
+  } catch {}
+  return '';
 }
 
 // Kompresi foto nota sebelum upload agar simpan cepat namun tanggal/nominal tetap tajam terbaca
@@ -58,51 +62,170 @@ window.compressReceiptImage = compressReceiptImage;
 // Multi-User Session Interceptor
 (function initMultiUserAuth() {
   const origFetch = window.fetch.bind(window);
-  window.getStUser = () => {
-    try { return JSON.parse(localStorage.getItem('st_user') || 'null'); } catch { return null; }
+  const sessionStorageKey = 'st_offline_key';
+
+  function readSession() {
+    try { return JSON.parse(localStorage.getItem('st_session') || 'null'); } catch { return null; }
+  }
+
+  const initialSession = readSession();
+  const sessionAbort = new AbortController();
+  window.getStSession = () => {
+    const current = readSession();
+    return current?.id && current.id === initialSession?.id && current.expiresAt > Date.now()
+      ? current : null;
   };
+  window.getStUser = () => {
+    const session = window.getStSession();
+    if (!session) return null;
+    try {
+      const user = JSON.parse(localStorage.getItem('st_user') || 'null');
+      return Number(user?.id) === session.userId ? user : null;
+    } catch { return null; }
+  };
+
+  const accountKeys = [
+    'st_last_sync', 'st_selected_id', 'st_active_page', 'st_pengajuan_draft_v1',
+    'st_user_nohp', 'st_upd_daily', 'st_upd_overnight',
+  ];
+  window.getStSetting = (key) => {
+    const session = window.getStSession();
+    return session ? localStorage.getItem(`st:${session.id}:${key}`) : null;
+  };
+  window.setStSetting = (key, value) => {
+    const session = window.getStSession();
+    if (session) localStorage.setItem(`st:${session.id}:${key}`, value);
+  };
+  window.removeStSetting = (key) => {
+    const session = window.getStSession();
+    if (session) localStorage.removeItem(`st:${session.id}:${key}`);
+  };
+
+  function forgetOfflineKey() {
+    try { sessionStorage.removeItem(sessionStorageKey); } catch {}
+  }
+
   function clearAccountCache() {
+    localStorage.removeItem('st_session');
     localStorage.removeItem('st_user');
     localStorage.removeItem('st_token');
-    localStorage.removeItem('st_last_sync');
-    localStorage.removeItem('st_selected_id');
-    localStorage.removeItem('st_active_page');
-    localStorage.removeItem('st_pengajuan_draft_v1');
-    localStorage.removeItem('st_user_nohp');
-    localStorage.removeItem('st_upd_daily');
-    localStorage.removeItem('st_upd_overnight');
+    for (const key of accountKeys) localStorage.removeItem(key);
+    clearSessionSettings(initialSession);
   }
-  window.logoutStUser = () => {
-    clearAccountCache();
-    if ('caches' in window) {
-      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => {});
+
+  function clearSessionSettings(session) {
+    if (!session?.id) return;
+    for (const key of accountKeys) localStorage.removeItem(`st:${session.id}:${key}`);
+  }
+
+  function storeOfflineKey(session, key) {
+    if (!key) return;
+    try { sessionStorage.setItem(sessionStorageKey, JSON.stringify({ sessionId: session.id, key })); } catch {}
+  }
+
+  let offlineKeyRequest;
+  window.getStOfflineKey = async (session) => {
+    if (!session || window.getStSession()?.id !== session.id) return null;
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(sessionStorageKey) || 'null');
+      if (stored?.sessionId === session.id) return stored.key;
+    } catch {}
+    if (!offlineKeyRequest) {
+      offlineKeyRequest = (async () => {
+        const res = await window.fetch('/api/auth/session');
+        if (!res.ok) return null;
+        const { offlineKey } = await res.json();
+        if (window.getStSession()?.id !== session.id) return null;
+        storeOfflineKey(session, offlineKey);
+        return offlineKey;
+      })().finally(() => { offlineKeyRequest = null; });
     }
-    location.reload();
+    return offlineKeyRequest;
   };
-  window.fetch = async (input, init = {}) => {
-    const url = typeof input === 'string' ? input : input?.url || '';
-    if (url.startsWith('/api/')) {
-      const u = window.getStUser();
-      const token = localStorage.getItem('st_token') || '';
-      const headers = { ...(init.headers || {}) };
-      if (u && u.id) headers['x-user-id'] = String(u.id);
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      init.headers = headers;
-    }
-    const res = await origFetch(input, init);
-    if (url.startsWith('/api/') && url !== '/api/auth/login' && res.status === 401) {
-      const hadSession = Boolean(localStorage.getItem('st_user') || localStorage.getItem('st_token'));
-      clearAccountCache();
-      if (hadSession) {
-        location.reload();
+
+  function reloadSession() {
+    clearSessionSettings(initialSession);
+    sessionAbort.abort();
+    forgetOfflineKey();
+    document.documentElement.style.visibility = 'hidden';
+    location.reload();
+  }
+
+  async function finishLogout(session, userId) {
+    if (session?.id === readSession()?.id) clearAccountCache();
+    sessionAbort.abort();
+    forgetOfflineKey();
+    document.documentElement.style.visibility = 'hidden';
+    try { await window.stOffline?.forgetCachedData(userId); } catch {}
+    location.reload();
+  }
+
+  const pendingLogoutKey = 'st_pending_logout';
+
+  async function finishPendingLogout() {
+    const marker = localStorage.getItem(pendingLogoutKey);
+    if (!marker) return;
+    try {
+      const res = await origFetch('/api/auth/logout', {
+        method: 'POST', headers: { 'X-ST-Session': marker }, signal: AbortSignal.timeout?.(4000),
+      });
+      if ((res.ok || res.status === 401) && localStorage.getItem(pendingLogoutKey) === marker) {
+        localStorage.removeItem(pendingLogoutKey);
       }
+    } catch {}
+  }
+
+  window.addEventListener('online', finishPendingLogout);
+  void finishPendingLogout();
+
+  window.logoutStUser = async () => {
+    const session = window.getStSession();
+    const userId = window.getStUser()?.id;
+    if (!session || !userId) return reloadSession();
+    localStorage.setItem(pendingLogoutKey, session.id);
+    if (navigator.onLine) await finishPendingLogout();
+    await finishLogout(session, userId);
+  };
+
+  window.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.origin);
+    if (url.origin !== location.origin || !url.pathname.startsWith('/api/') || url.pathname === '/api/auth/login') {
+      return origFetch(input, init);
     }
+    const session = window.getStSession();
+    const userId = window.getStUser()?.id;
+    if (!session || !userId) throw new DOMException('Sesi berubah.', 'AbortError');
+    const headers = new Headers(init.headers || input.headers);
+    headers.set('X-ST-Session', session.id);
+    const originalSignal = init.signal || input.signal;
+    const signal = originalSignal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([originalSignal, sessionAbort.signal])
+      : originalSignal || sessionAbort.signal;
+    const res = await origFetch(input, { ...init, headers, signal, credentials: 'same-origin' });
+    if (window.getStSession()?.id !== session.id) throw new DOMException('Sesi berubah.', 'AbortError');
+    if (res.status === 401) await finishLogout(session, userId);
     return res;
   };
+
+  const reloadOnSessionChange = () => {
+    const current = readSession();
+    if (current?.id !== initialSession?.id) return reloadSession();
+    if (current?.id && current.expiresAt <= Date.now()) void finishLogout(current, current.userId);
+  };
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'st_session' || event.key === null) reloadOnSessionChange();
+  });
+  window.addEventListener('pageshow', reloadOnSessionChange);
+  document.addEventListener('visibilitychange', reloadOnSessionChange);
+  if (initialSession?.expiresAt > Date.now()) {
+    setTimeout(reloadOnSessionChange, initialSession.expiresAt - Date.now());
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
     const u = window.getStUser();
-    const token = localStorage.getItem('st_token');
-    if (!u || !u.id || !token) {
+    if (!u?.id) {
+      if (readSession()?.id === initialSession?.id) clearAccountCache();
+      forgetOfflineKey();
       document.body.style.overflow = 'hidden';
       const overlay = document.createElement('div');
       overlay.id = 'st-auth-overlay';
@@ -169,7 +292,8 @@ window.compressReceiptImage = compressReceiptImage;
           }
           clearAccountCache();
           localStorage.setItem('st_user', JSON.stringify(data.user));
-          if (data.token) localStorage.setItem('st_token', data.token);
+          storeOfflineKey(data.session, data.offlineKey);
+          localStorage.setItem('st_session', JSON.stringify({ ...data.session, userId: Number(data.user.id) }));
           location.reload();
         } catch (err) {
           errEl.textContent = 'Gagal terhubung ke server';
@@ -178,25 +302,6 @@ window.compressReceiptImage = compressReceiptImage;
         }
       };
     } else {
-      const bootUserId = Number(u.id);
-      const syncSessionTab = () => {
-        const latestUser = window.getStUser();
-        const latestToken = localStorage.getItem('st_token');
-        if (!latestUser || !latestToken || Number(latestUser.id) !== bootUserId) {
-          location.reload();
-        }
-      };
-      window.addEventListener('storage', (e) => {
-        if (e.key === 'st_token' || e.key === 'st_user') {
-          syncSessionTab();
-        }
-      });
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          syncSessionTab();
-        }
-      });
-
       const logoutBtn = document.getElementById('btn-logout-user');
       if (logoutBtn) {
         logoutBtn.style.display = 'flex';
@@ -298,7 +403,15 @@ function getOfflineStatusBadgeHtml(exp) {
 async function renderOfflineSyncBanner() {
   const banner = document.getElementById('offline-sync-banner');
   if (!banner) return;
-  const items = window.stOffline ? await window.stOffline.getOutboxItems() : [];
+  let items;
+  try {
+    items = window.stOffline ? await window.stOffline.getOutboxItems() : [];
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    banner.textContent = 'Antrean lokal terkunci. Sambungkan perangkat untuk memuat antrean.';
+    banner.style.display = 'flex';
+    return;
+  }
   const isOffline = navigator.onLine === false;
 
   if (!isOffline && items.length === 0) {
@@ -357,7 +470,13 @@ async function openOfflineOutboxModal(focusQueueId = null) {
   if (existing) existing.remove();
   if (!window.stOffline) return;
 
-  const items = await window.stOffline.getOutboxItems();
+  let items;
+  try {
+    items = await window.stOffline.getOutboxItems();
+  } catch (err) {
+    if (err.name !== 'AbortError') alert('Antrean lokal terkunci. Sambungkan perangkat untuk membukanya.');
+    return;
+  }
   const objectUrls = [];
 
   const modal = document.createElement('div');
@@ -595,14 +714,14 @@ const displayCategory = (cat) => (cat === 'Upah Perjalanan Dinas' ? 'UPD' : (cat
 
 function getUpdDailyRate() {
   try {
-    const val = parseInt(localStorage.getItem('st_upd_daily') || '', 10);
+    const val = parseInt(window.getStSetting('st_upd_daily') || '', 10);
     return Number.isFinite(val) && val > 0 ? val : 79500;
   } catch { return 79500; }
 }
 
 function getUpdOvernightRate() {
   try {
-    const val = parseInt(localStorage.getItem('st_upd_overnight') || '', 10);
+    const val = parseInt(window.getStSetting('st_upd_overnight') || '', 10);
     return Number.isFinite(val) && val > 0 ? val : 132500;
   } catch { return 132500; }
 }
@@ -611,8 +730,8 @@ function saveUpdRates(daily, overnight) {
   const d = Number.isFinite(daily) && daily > 0 ? daily : 79500;
   const o = Number.isFinite(overnight) && overnight > 0 ? overnight : 132500;
   try {
-    localStorage.setItem('st_upd_daily', String(d));
-    localStorage.setItem('st_upd_overnight', String(o));
+    window.setStSetting('st_upd_daily', String(d));
+    window.setStSetting('st_upd_overnight', String(o));
   } catch {}
   return { daily: d, overnight: o };
 }
@@ -623,8 +742,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSpeechRecognition();
   ['quick-input-text', 'manual-notes', 'camera-notes-input', 'edit-exp-notes'].forEach(attachFuzzyNoteSuggest);
   const u = window.getStUser?.();
-  const token = localStorage.getItem('st_token');
-  if (!u || !u.id || !token) return;
+  if (!u?.id) return;
   await loadInitialData();
   initRealtimeSse();
   triggerBackgroundAutoSync();
@@ -778,6 +896,9 @@ function showRealtimeToast(message, variant = 'info') {
 }
 
 async function refreshLocalCacheFromServer() {
+  const session = window.getStSession();
+  if (!session) return;
+  const stillActive = () => window.getStSession()?.id === session.id;
   try {
     const [woRes, stRes, pengRes] = await Promise.all([
       fetch('/api/wo?include_closed=true'),
@@ -785,11 +906,14 @@ async function refreshLocalCacheFromServer() {
       fetch('/api/pengajuan-st')
     ]);
     if (woRes.ok) {
-      allMasterWos = await woRes.json();
-      window.stOffline?.cacheSet('wo_list', allMasterWos);
+      const wos = await woRes.json();
+      if (!stillActive()) return;
+      allMasterWos = wos;
+      await window.stOffline?.cacheSet('wo_list', wos, session);
     }
     if (pengRes.ok) {
       const pengData = await pengRes.json();
+      if (!stillActive()) return;
       cachedPengajuanList = Array.isArray(pengData.items) ? pengData.items : [];
       pengajuanProfileCache = pengData.profile || null;
       pengajuanFormSchemaCache = pengData.form_schema || null;
@@ -800,7 +924,9 @@ async function refreshLocalCacheFromServer() {
     }
     if (stRes.ok) {
       const newList = await stRes.json();
-      window.stOffline?.cacheSet('st_list', newList);
+      if (!stillActive()) return;
+      await window.stOffline?.cacheSet('st_list', newList, session);
+      if (!stillActive()) return;
       const prevSnapshot = JSON.stringify(cachedStPickerList || []);
       const nextSnapshot = JSON.stringify(newList || []);
       cachedStPickerList = newList;
@@ -817,69 +943,73 @@ async function refreshLocalCacheFromServer() {
   } catch (e) {}
 }
 
-let stEventSource = null;
-let stEventSourceToken = '';
+let realtimeStream;
 function initRealtimeSse() {
-  const u = window.getStUser?.();
-  const token = localStorage.getItem('st_token') || '';
-  if (!u || !u.id || !token || typeof EventSource === 'undefined') return;
-  if (stEventSource && stEventSource.readyState !== EventSource.CLOSED && stEventSourceToken === token) return;
-  if (stEventSource) {
-    try { stEventSource.close(); } catch {}
-    stEventSource = null;
-  }
+  if (realtimeStream || !window.getStSession()) return;
+  realtimeStream = readRealtimeStream().catch(() => {}).finally(() => {
+    realtimeStream = null;
+    if (window.getStSession()) setTimeout(initRealtimeSse, 5000);
+  });
+}
 
+async function readRealtimeStream() {
+  const session = window.getStSession();
+  const res = await fetch('/api/events', { headers: { Accept: 'text/event-stream' } });
+  if (!res.ok || !res.body) return;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
   try {
-    stEventSourceToken = token;
-    stEventSource = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
-    stEventSource.onerror = () => {
-      if (!localStorage.getItem('st_token')) {
-        try { stEventSource.close(); } catch {}
-        stEventSource = null;
-        stEventSourceToken = '';
+    while (window.getStSession()?.id === session.id) {
+      const { done, value } = await reader.read();
+      if (done || window.getStSession()?.id !== session.id) break;
+      buffer += decoder.decode(value, { stream: true });
+      const messages = buffer.split('\n\n');
+      buffer = messages.pop();
+      for (const message of messages) {
+        if (window.getStSession()?.id !== session.id) return;
+        const event = message.match(/^event: (.+)$/m)?.[1];
+        const data = message.match(/^data: (.+)$/m)?.[1];
+        if (event && data) await handleRealtimeEvent(event, JSON.parse(data), session.id);
       }
-    };
-    stEventSource.addEventListener('sync_update', async (ev) => {
-      localStorage.setItem('st_last_sync', String(Date.now()));
-      await refreshLocalCacheFromServer();
-      try {
-        const info = JSON.parse(ev.data || '{}');
-        if (Array.isArray(info.statusChanges) && info.statusChanges.length > 0) {
-          const ch = info.statusChanges[0];
-          const variant = ch.to === 'DECLINED' ? 'warn' : (ch.to === 'DECLARED' ? 'success' : 'info');
-          showRealtimeToast(`🔔 Status ST ${ch.st_number}: ${ch.to}`, variant);
-        } else if (Array.isArray(info.pengajuanStatusChanges) && info.pengajuanStatusChanges.length > 0) {
-          const pch = info.pengajuanStatusChanges[0];
-          const variant = pch.to === 'DECLINED' || pch.to === 'CANCELED' ? 'warn' : (pch.to === 'APPROVED' ? 'success' : 'info');
-          showRealtimeToast(`📝 Pengajuan ${pch.st_number}: ${pch.to}`, variant);
-        } else if (Array.isArray(info.newSts) && info.newSts.length > 0) {
-          showRealtimeToast(`📋 ${info.newSts.length} Surat Tugas baru ditemukan`, 'success');
-        } else if (Array.isArray(info.newPengajuan) && info.newPengajuan.length > 0) {
-          showRealtimeToast(`📝 ${info.newPengajuan.length} Pengajuan ST baru tersinkron`, 'info');
-        } else if (info.addedWoCount > 0) {
-          showRealtimeToast(`🔧 ${info.addedWoCount} Work Order baru tersinkron`, 'info');
-        }
-      } catch {}
-    });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
 
-    stEventSource.addEventListener('job_update', async () => {
-      await refreshLocalCacheFromServer();
-    });
-
-    stEventSource.addEventListener('auth_expired', (ev) => {
-      try {
-        const info = JSON.parse(ev.data || '{}');
-        showRealtimeToast(info.message || 'Sesi portal BP kedaluwarsa. Silakan Sync ulang.', 'warn');
-      } catch {}
-    });
-  } catch {}
+async function handleRealtimeEvent(event, info, sessionId) {
+  if (event === 'auth_expired') {
+    showRealtimeToast(info.message || 'Sesi portal BP kedaluwarsa. Silakan Sync ulang.', 'warn');
+    return;
+  }
+  if (event === 'job_update') return refreshLocalCacheFromServer();
+  if (event !== 'sync_update') return;
+  window.setStSetting('st_last_sync', String(Date.now()));
+  await refreshLocalCacheFromServer();
+  if (window.getStSession()?.id === sessionId) {
+    if (Array.isArray(info.statusChanges) && info.statusChanges.length > 0) {
+      const ch = info.statusChanges[0];
+      const variant = ch.to === 'DECLINED' ? 'warn' : (ch.to === 'DECLARED' ? 'success' : 'info');
+      showRealtimeToast(`🔔 Status ST ${ch.st_number}: ${ch.to}`, variant);
+    } else if (Array.isArray(info.pengajuanStatusChanges) && info.pengajuanStatusChanges.length > 0) {
+      const pch = info.pengajuanStatusChanges[0];
+      const variant = pch.to === 'DECLINED' || pch.to === 'CANCELED' ? 'warn' : (pch.to === 'APPROVED' ? 'success' : 'info');
+      showRealtimeToast(`📝 Pengajuan ${pch.st_number}: ${pch.to}`, variant);
+    } else if (Array.isArray(info.newSts) && info.newSts.length > 0) {
+      showRealtimeToast(`📋 ${info.newSts.length} Surat Tugas baru ditemukan`, 'success');
+    } else if (Array.isArray(info.newPengajuan) && info.newPengajuan.length > 0) {
+      showRealtimeToast(`📝 ${info.newPengajuan.length} Pengajuan ST baru tersinkron`, 'info');
+    } else if (info.addedWoCount > 0) {
+      showRealtimeToast(`🔧 ${info.addedWoCount} Work Order baru tersinkron`, 'info');
+    }
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     const u = window.getStUser?.();
-    const token = localStorage.getItem('st_token');
-    if (!u || !u.id || !token) return;
+    if (!u?.id) return;
     initRealtimeSse();
     triggerBackgroundAutoSync();
   }
@@ -887,11 +1017,10 @@ document.addEventListener('visibilitychange', () => {
 
 async function triggerBackgroundAutoSync() {
   const u = window.getStUser?.();
-  const token = localStorage.getItem('st_token');
-  if (!u || !u.id || !token) return;
+  if (!u?.id) return;
 
   const COOLDOWN_MS = 5 * 60 * 1000; // 5 menit (fast sync)
-  const lastSync = Number(localStorage.getItem('st_last_sync') || 0);
+  const lastSync = Number(window.getStSetting('st_last_sync') || 0);
   if (Date.now() - lastSync < COOLDOWN_MS) return;
 
   try {
@@ -901,7 +1030,7 @@ async function triggerBackgroundAutoSync() {
       body: JSON.stringify({ fast: true })
     });
     if (!res.ok) return;
-    localStorage.setItem('st_last_sync', String(Date.now()));
+    window.setStSetting('st_last_sync', String(Date.now()));
     await refreshLocalCacheFromServer();
   } catch (err) {
     console.warn('[Auto-Sync] Gagal di background:', err?.message || err);
@@ -940,7 +1069,7 @@ async function loadInitialData() {
     if (!rawList) return;
     const list = Array.isArray(rawList) ? rawList : [];
     cachedStPickerList = list;
-    const savedSelection = localStorage.getItem('st_selected_id');
+    const savedSelection = window.getStSetting('st_selected_id');
     if (savedSelection === 'non-st') {
       await loadNonStDetail();
     } else if (list.length > 0) {
@@ -1184,7 +1313,7 @@ async function loadStDetail(stId) {
       : await (await fetch(`/api/st/${stId}`)).json();
     currentSt = data.st;
     currentDays = data.days;
-    localStorage.setItem('st_selected_id', String(currentSt.id));
+    window.setStSetting('st_selected_id', String(currentSt.id));
 
     // Load all expenses for this ST + refresh declared dates (fallback cache lokal saat offline)
     const [serverExpenses] = await Promise.all([
@@ -1491,7 +1620,7 @@ async function loadNonStDetail() {
   currentSt = null;
   currentDays = [];
   allExpenses = [];
-  localStorage.setItem('st_selected_id', 'non-st');
+  window.setStSetting('st_selected_id', 'non-st');
   try {
     await checkUnassignedExpenses();
     const list = Array.isArray(unassignedExpensesList) ? unassignedExpensesList : [];
@@ -2971,7 +3100,7 @@ function updateEditExpWoCard(woNum, isExplicit = false) {
 
   if (finalWo) {
     const matchedWo = allMasterWos.find(w => w.wo_number === finalWo);
-    display.innerHTML = `<span style="color:var(--bp-orange-dark); font-weight:850;">WO #${finalWo}</span>`;
+    display.innerHTML = `<span style="color:var(--bp-orange-dark); font-weight:850;">WO #${escapeHtml(finalWo)}</span>`;
     if (matchedWo && matchedWo.customer) {
       hint.textContent = `${matchedWo.customer} • ${matchedWo.job_description || '-'}`;
     } else {
@@ -3444,7 +3573,7 @@ function applySelectedWoToManual(woNum, fullDetail) {
   if (inp) inp.value = woNum;
   if (label) {
     if (woNum) {
-      label.innerHTML = `<strong style="color:var(--ink);">${woNum}</strong> <span style="font-size:11px; color:var(--muted); font-weight:600;">• ${fullDetail.split(' - ')[1] || ''}</span>`;
+      label.innerHTML = `<strong style="color:var(--ink);">${escapeHtml(woNum)}</strong> <span style="font-size:11px; color:var(--muted); font-weight:600;">• ${escapeHtml(fullDetail.split(' - ')[1] || '')}</span>`;
     } else {
       label.textContent = 'Tanpa WO (Overhead)';
     }
@@ -3790,12 +3919,16 @@ async function parseVoiceInput(text, alternatives = []) {
     return;
   }
 
+  if (!window.getStSession()?.aiEnabled || !navigator.onLine || !confirm(
+    'Kirim transkrip suara ke layanan AI yang dikonfigurasi perusahaan? Anda dapat melanjutkan dengan hasil pembacaan lokal.'
+  )) {
+    renderVoiceParseResult(localExpense, 'local');
+    return;
+  }
+
   // Kalimat kompleks / nominal atau kategori kurang jelas -> kroscek & revisi dengan AI
   renderVoiceParseResult(localExpense, 'ai-loading', 'Sedang mengkroscek kalimat dengan AI...');
   try {
-    const availableDays = Array.isArray(currentDays)
-      ? currentDays.map(d => ({ date: d.date, wo_number: d.wo_number || '' }))
-      : [];
     const voiceFetch = window.stOffline
       ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 8000)
       : fetch;
@@ -3806,7 +3939,7 @@ async function parseVoiceInput(text, alternatives = []) {
         text: picked.text,
         alternatives: picked.alternatives,
         defaultDate: localExpense.date,
-        availableDays
+        consent: true,
       })
     });
     if (!res.ok) throw new Error('AI voice parse HTTP ' + res.status);
@@ -4765,6 +4898,13 @@ function setupEventListeners() {
       return;
     }
 
+    if (!window.getStSession()?.aiEnabled || !confirm(
+      'Kirim gambar nota ke layanan AI yang dikonfigurasi perusahaan? Anda juga dapat mengisi data secara manual.'
+    )) {
+      setStatus('Nota terpasang. Silakan isi data secara manual.');
+      return;
+    }
+
     setStatus('⏳ Sedang membaca nota...');
     amountInput?.classList.add('ai-scanning');
 
@@ -4776,7 +4916,7 @@ function setupEventListeners() {
       const res = await scanFetch('/api/receipts/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64Data, mimeType: 'image/jpeg' })
+        body: JSON.stringify({ imageBase64: base64Data, mimeType: 'image/jpeg', consent: true })
       });
 
       if (scanSeq !== cameraScanSeq) return;
@@ -5382,7 +5522,7 @@ function setupEventListeners() {
     }
 
     currentInlinePage = pageName;
-    try { localStorage.setItem('st_active_page', pageName); } catch {}
+    try { window.setStSetting('st_active_page', pageName); } catch {}
 
     Object.values(sections).forEach((cfg) => {
       if (cfg.el) cfg.el.style.display = 'none';
@@ -6369,7 +6509,7 @@ function setupEventListeners() {
     }
   };
   const getDefaultReviewTab = () => (
-    (window.isViewingNonSt || (!currentSt && localStorage.getItem('st_selected_id') === 'non-st'))
+    (window.isViewingNonSt || (!currentSt && window.getStSetting('st_selected_id') === 'non-st'))
       ? 'nonst'
       : 'st'
   );
@@ -6678,10 +6818,7 @@ function setupEventListeners() {
     let missingWo = [];
     let missingReceipt = [];
     try {
-      const token = localStorage.getItem('st_token') || '';
-      const res = await fetch(`/api/st/${currentSt.id}/check-completeness`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await fetch(`/api/st/${currentSt.id}/check-completeness`);
       if (res.ok) {
         const data = await res.json();
         missingWo = data.missingWo || [];
@@ -7452,14 +7589,14 @@ function renderStPickerList(sts) {
 
 window.selectActiveSt = async function(stId) {
   window.isViewingNonSt = false;
-  localStorage.setItem('st_selected_id', String(stId));
+  window.setStSetting('st_selected_id', String(stId));
   showInlinePage('home');
   await loadStDetail(stId);
 };
 
 window.selectNonSt = async function() {
   window.isViewingNonSt = true;
-  localStorage.setItem('st_selected_id', 'non-st');
+  window.setStSetting('st_selected_id', 'non-st');
   showInlinePage('home');
   await loadNonStDetail();
 };
@@ -8024,7 +8161,7 @@ function renderPengajuanProfileAndSchema() {
   const nohpInp = document.getElementById('pengajuan-nohp');
   if (nohpInp && !nohpInp.value.trim()) {
     try {
-      const savedHp = localStorage.getItem('st_user_nohp') || '';
+      const savedHp = window.getStSetting('st_user_nohp') || '';
       if (savedHp) nohpInp.value = savedHp;
     } catch {}
   }
@@ -8615,7 +8752,7 @@ function savePengajuanFormToLocalDraft() {
   try {
     if (document.getElementById('pengajuan-edit-id')?.value) return;
     const payload = collectPengajuanFormValues();
-    localStorage.setItem(pengajuanDraftStorageKey, JSON.stringify(payload));
+    window.setStSetting(pengajuanDraftStorageKey, JSON.stringify(payload));
   } catch {}
 }
 
@@ -8838,7 +8975,7 @@ function resetPengajuanFormFields(clearSavedDraft = true) {
   syncLuxSelectTriggers();
   syncPengajuanBitrixFieldStates();
   if (clearSavedDraft) {
-    try { localStorage.removeItem(pengajuanDraftStorageKey); } catch {}
+    try { window.removeStSetting(pengajuanDraftStorageKey); } catch {}
   }
 }
 
@@ -8913,7 +9050,7 @@ window.openPengajuanForm = async function(draftItem = null) {
   let sourceData = draftItem;
   if (!sourceData) {
     try {
-      const savedRaw = localStorage.getItem(pengajuanDraftStorageKey);
+      const savedRaw = window.getStSetting(pengajuanDraftStorageKey);
       if (savedRaw) sourceData = JSON.parse(savedRaw);
     } catch {}
   }
@@ -9165,7 +9302,7 @@ function initPengajuanModule() {
   });
 
   document.getElementById('pengajuan-nohp')?.addEventListener('input', (e) => {
-    try { localStorage.setItem('st_user_nohp', e.target.value.trim()); } catch {}
+    try { window.setStSetting('st_user_nohp', e.target.value.trim()); } catch {}
     savePengajuanFormToLocalDraft();
   });
 
@@ -9249,7 +9386,7 @@ function initPengajuanModule() {
     if (!res.ok || data.error) {
       throw new Error(data.error || 'Gagal menyimpan draft pengajuan');
     }
-    try { localStorage.removeItem(pengajuanDraftStorageKey); } catch {}
+    try { window.removeStSetting(pengajuanDraftStorageKey); } catch {}
     const pengRes = await fetch('/api/pengajuan-st');
     if (pengRes.ok) {
       const pengData = await pengRes.json();
@@ -9534,7 +9671,7 @@ function applySelectedWoToSplitDay(dayId, woNum) {
   if (inp) inp.value = woNum || '';
   if (label) {
     if (woNum) {
-      label.innerHTML = `<span style="color:var(--bp-orange-dark); font-weight:850;">${woNum}</span>`;
+      label.innerHTML = `<span style="color:var(--bp-orange-dark); font-weight:850;">${escapeHtml(woNum)}</span>`;
     } else {
       label.innerHTML = `<span style="color:var(--muted); font-style:italic;">Tanpa WO</span>`;
     }
@@ -10193,7 +10330,7 @@ async function checkUnassignedExpenses() {
       const matchedCount = unassignedExpensesList.filter(e => stDates.has(e.date)).length;
       if (bannerText) {
         if (matchedCount > 0) {
-          bannerText.innerHTML = `Ditemukan <strong>${matchedCount} nota</strong> yang tanggalnya cocok dengan periode ST aktif (${currentSt.st_number}).`;
+          bannerText.innerHTML = `Ditemukan <strong>${matchedCount} nota</strong> yang tanggalnya cocok dengan periode ST aktif (${escapeHtml(currentSt.st_number)}).`;
         } else {
           bannerText.textContent = `Ada ${unassignedExpensesList.length} nota mandiri dicatat sebelum ST. Buka untuk menautkan.`;
         }
@@ -10398,9 +10535,8 @@ async function submitStagingAssign() {
 const restoreLastActivePage = () => {
   try {
     const u = window.getStUser?.();
-    const token = localStorage.getItem('st_token');
-    if (!u || !u.id || !token) return;
-    const lastPage = localStorage.getItem('st_active_page');
+    if (!u?.id) return;
+    const lastPage = window.getStSetting('st_active_page');
     if (lastPage === 'review') {
       setTimeout(() => document.getElementById('nav-tab-review')?.click(), 350);
     } else if (lastPage === 'st') {

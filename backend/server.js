@@ -6,8 +6,9 @@ import fs from 'fs';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { db, initDatabase, checkpointWal } from './db.js';
-import { encryptSecret, decryptSecret, signToken, verifyToken } from './crypto-utils.js';
-import { syncBitrixData, fetchWorkOrdersFromBP, authenticateBP, checkPengajuanStEligibility, fetchPengajuanDetailFast } from './bp-sync.js';
+import { encryptSecret, decryptSecret } from './crypto-utils.js';
+import { readSession, createSession, revokeSession, isSessionActive, getOfflineKey, wrapLegacyOutboxKey } from './auth-sessions.js';
+import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fetchPengajuanDetailFast, isBpOwner } from './bp-sync.js';
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import {
@@ -37,6 +38,7 @@ import { startMaintenanceScheduler } from './maintenance.js';
 import { httpCompression } from './http-compression.js';
 import {
   registerSseClient,
+  closeSessionSseClients,
   broadcastUserEvent,
   clearUserAuthError,
   runWithManualPriority,
@@ -98,7 +100,7 @@ app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
   next();
 });
@@ -110,12 +112,14 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3005,ht
   .filter(Boolean);
 
 app.use(httpCompression());
-app.use(cors({
-  origin: (origin, cb) => {
-    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+app.use(cors((req, cb) => {
+  const origin = req.get('Origin');
+  if (!origin || origin === `${req.protocol}://${req.get('Host')}` || allowedOrigins.includes(origin)) {
+    cb(null, { origin: true });
+  } else {
     const err = new Error('Origin tidak diizinkan oleh CORS');
     err.statusCode = 403;
-    return cb(err);
+    cb(err);
   }
 }));
 app.use(express.json({ limit: '2mb' }));
@@ -132,32 +136,33 @@ app.use(express.static(path.join(ROOT_DIR, 'public'), {
 function userOwnsUploadFile(userId, relPath, normalizedUrl) {
   if (!userId || !relPath) return false;
   if (relPath.startsWith('screenshots/')) {
-    const dJob = db.prepare('SELECT 1 FROM deklarasi_jobs WHERE user_id = ? AND screenshot_path = ? LIMIT 1').get(userId, normalizedUrl);
+    const dJob = db.prepare(`SELECT 1 FROM deklarasi_jobs j JOIN visible_surat_tugas st ON st.id = j.st_id AND st.user_id = j.user_id
+      WHERE j.user_id = ? AND j.screenshot_path = ? LIMIT 1`).get(userId, normalizedUrl);
     if (dJob) return true;
-    const pJob = db.prepare('SELECT 1 FROM pengajuan_jobs WHERE user_id = ? AND screenshot_path = ? LIMIT 1').get(userId, normalizedUrl);
+    const pJob = db.prepare(`SELECT 1 FROM pengajuan_jobs j JOIN visible_pengajuan_st p ON p.id = j.pengajuan_id AND p.user_id = j.user_id
+      WHERE j.user_id = ? AND j.screenshot_path = ? LIMIT 1`).get(userId, normalizedUrl);
     if (pJob) return true;
-    const lJob = db.prepare('SELECT 1 FROM lembur_jobs WHERE user_id = ? AND screenshot_path = ? LIMIT 1').get(userId, normalizedUrl);
+    const lJob = db.prepare(`SELECT 1 FROM lembur_jobs j JOIN visible_lembur_requests l ON l.id = j.lembur_id AND l.user_id = j.user_id
+      WHERE j.user_id = ? AND j.screenshot_path = ? LIMIT 1`).get(userId, normalizedUrl);
     if (lJob) return true;
     return false;
   }
   const baseName = path.basename(relPath);
   const exp = db.prepare(
-    'SELECT 1 FROM expenses WHERE user_id = ? AND (receipt_path = ? OR receipt_path = ? OR receipt_path = ?) LIMIT 1'
+    'SELECT 1 FROM visible_expenses WHERE user_id = ? AND (receipt_path = ? OR receipt_path = ? OR receipt_path = ?) LIMIT 1'
   ).get(userId, normalizedUrl, relPath, baseName);
   return Boolean(exp);
 }
 
-app.use('/uploads', (req, res, next) => {
-  const authHeader = req.headers.authorization || '';
-  const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const queryToken = typeof req.query?.token === 'string' ? req.query.token.trim() : '';
-  const token = headerToken || queryToken;
-  const payload = verifyToken(token);
-  if (!payload || !payload.userId) {
+app.use('/uploads', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const session = readSession(req);
+  if (!session) {
     return res.status(401).json({ error: 'Akses file ditolak. Silakan login ulang.' });
   }
-  const relPath = req.path.replace(/^\/+/, '');
-  if (!relPath || relPath.includes('..')) {
+  let relPath;
+  try { relPath = decodeURIComponent(req.path.replace(/^\/+/, '')); } catch {}
+  if (!relPath || !/^(?:screenshots\/)?[^/\\\x00]+$/.test(relPath) || relPath.includes('..')) {
     return res.status(400).json({ error: 'Path file tidak valid.' });
   }
   const baseDir = path.resolve(UPLOAD_DIR);
@@ -165,14 +170,13 @@ app.use('/uploads', (req, res, next) => {
   if (!targetPath.startsWith(baseDir + path.sep)) {
     return res.status(403).json({ error: 'Akses ditolak.' });
   }
-  const normalizedUrl = `/uploads/${relPath.replace(/\\/g, '/')}`;
-  const isOwner = userOwnsUploadFile(payload.userId, relPath, normalizedUrl);
+  const normalizedUrl = `/uploads/${relPath}`;
+  const isOwner = userOwnsUploadFile(session.user_id, relPath, normalizedUrl);
   if (!isOwner) {
     return res.status(403).json({ error: 'Akses ditolak. Anda tidak memiliki izin melihat file ini.' });
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "sandbox");
-  res.setHeader('Cache-Control', 'no-store');
   return res.sendFile(targetPath, (err) => {
     if (err && !res.headersSent) {
       res.status(err.statusCode === 404 ? 404 : 500).json({ error: 'File tidak ditemukan.' });
@@ -191,32 +195,46 @@ app.get('/api/health', (req, res) => {
 
 // Auth middleware for all /api/* routes except /api/auth/login and /api/health
 app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.path === '/auth/login' || req.path === '/health') return next();
-  const authHeader = req.headers.authorization || '';
-  const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const queryToken = (req.path === '/events' && typeof req.query?.token === 'string') ? req.query.token.trim() : '';
-  const token = headerToken || queryToken;
-  const payload = verifyToken(token);
-  const tokenUserId = Number(payload?.userId);
-  if (!payload || !Number.isInteger(tokenUserId) || tokenUserId <= 0) {
+  const session = readSession(req);
+  if (!session || req.get('X-ST-Session') !== session.session_id) {
     return res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan login ulang.' });
   }
-  const dbUser = db.prepare('SELECT id, token_version FROM users WHERE id = ?').get(tokenUserId);
-  if (!dbUser || (payload.tv != null && Number(payload.tv) !== Number(dbUser.token_version || 1))) {
-    return res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan login ulang.' });
-  }
-  req.authUserId = dbUser.id;
-  req.headers['x-user-id'] = String(req.authUserId);
+  req.authSession = session;
+  req.authUserId = session.user_id;
   next();
 });
 
 // Server-Sent Events stream untuk push update real-time saat aplikasi dibuka
 app.get('/api/events', (req, res) => {
-  registerSseClient(req.authUserId, res);
+  const id = req.authSession.session_id;
+  registerSseClient(req.authUserId, id, () => isSessionActive(id), res);
 });
 
-// Current session user helper (for demo, defaults to first user)
-const DEFAULT_USER_ID = 1;
+app.get('/api/auth/session', (req, res) => {
+  res.json({ offlineKey: getOfflineKey(req.authUserId) });
+});
+
+app.post('/api/auth/legacy-outbox-key', (req, res) => {
+  const { userId, itemId, key } = req.body || {};
+  if (!Number.isSafeInteger(userId) || userId <= 0 || typeof itemId !== 'string' || !/^[A-Za-z0-9-]{8,128}$/.test(itemId)
+    || typeof key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(key)) {
+    return res.sendStatus(400);
+  }
+  const wrappedKey = wrapLegacyOutboxKey(userId, itemId, key);
+  if (!wrappedKey) return res.sendStatus(404);
+  res.json(wrappedKey);
+});
+function endSession(session) {
+  revokeSession(session.session_id);
+  closeSessionSseClients(session.user_id, session.session_id);
+}
+
+app.post('/api/auth/logout', (req, res) => {
+  endSession(req.authSession);
+  res.sendStatus(204);
+});
 
 function getIdempotencyKey(req) {
   const raw = req.get('x-idempotency-key');
@@ -253,9 +271,9 @@ app.get('/api/st', (req, res) => {
   const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : null;
   let q = `
     SELECT st.*, 
-      COALESCE((SELECT SUM(amount) FROM expenses WHERE st_id = st.id), 0) as total_expenses,
+      COALESCE((SELECT SUM(amount) FROM visible_expenses WHERE st_id = st.id AND user_id = st.user_id), 0) as total_expenses,
       (SELECT COUNT(*) FROM daily_plans WHERE st_id = st.id) as total_days
-    FROM surat_tugas st
+    FROM visible_surat_tugas st
     WHERE user_id = ?
     ORDER BY start_date DESC
   `;
@@ -343,7 +361,7 @@ app.post('/api/st/:id/extend', (req, res) => {
     return res.status(400).json({ error: 'Tanggal akhir baru (new_end_date) tidak valid (gunakan YYYY-MM-DD).' });
   }
 
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) {
     return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
   }
@@ -374,7 +392,7 @@ app.post('/api/st/:id/extend', (req, res) => {
     db.prepare(`
       DELETE FROM daily_plans
       WHERE st_id = ? AND date > ?
-        AND id NOT IN (SELECT DISTINCT daily_plan_id FROM expenses WHERE st_id = ? AND daily_plan_id IS NOT NULL)
+        AND id NOT IN (SELECT DISTINCT daily_plan_id FROM visible_expenses WHERE st_id = ? AND daily_plan_id IS NOT NULL)
     `).run(st.id, new_end_date, st.id);
 
     // Auto-generate daily_plans untuk tanggal-tanggal baru dengan UTC penuh agar tidak bergeser timezone
@@ -397,7 +415,7 @@ app.post('/api/st/:id/extend', (req, res) => {
   }
 
   const autoLinkedCount = autoLinkUnassignedExpensesToSt(st.id);
-  const updatedSt = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(st.id, userId);
+  const updatedSt = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(st.id, userId);
 
   res.json({
     success: true,
@@ -409,18 +427,18 @@ app.post('/api/st/:id/extend', (req, res) => {
 
 app.get('/api/st/:id', (req, res) => {
   const userId = req.authUserId;
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(req.params.id, userId);
+  const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(req.params.id, userId);
   if (!st) return res.status(404).json({ error: 'ST tidak ditemukan' });
 
   const days = db.prepare(`
     SELECT dp.*, 
-      COALESCE((SELECT SUM(amount) FROM expenses WHERE daily_plan_id = dp.id), 0) as day_expenses
+      COALESCE((SELECT SUM(amount) FROM visible_expenses WHERE daily_plan_id = dp.id AND st_id = dp.st_id AND user_id = ?), 0) as day_expenses
     FROM daily_plans dp
     WHERE dp.st_id = ?
     ORDER BY dp.date DESC
-  `).all(st.id);
+  `).all(userId, st.id);
 
-  const totalExpense = db.prepare('SELECT SUM(amount) as total FROM expenses WHERE st_id = ?').get(st.id)?.total || 0;
+  const totalExpense = db.prepare('SELECT SUM(amount) as total FROM visible_expenses WHERE st_id = ? AND user_id = ?').get(st.id, userId)?.total || 0;
 
   res.json({ st, days, total_expenses: totalExpense });
 });
@@ -438,7 +456,7 @@ function parseJsonSafe(raw, fallback = null) {
 app.get('/api/pengajuan-st', (req, res) => {
   const userId = req.authUserId;
   const items = db.prepare(`
-    SELECT * FROM pengajuan_st
+    SELECT * FROM visible_pengajuan_st
     WHERE user_id = ?
     ORDER BY
       CASE WHEN source = 'LOCAL' THEN 0 ELSE 1 END ASC,
@@ -463,7 +481,7 @@ app.get('/api/pengajuan-st/:id/detail', async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'ID pengajuan tidak valid.' });
 
-    const row = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+    const row = db.prepare('SELECT * FROM visible_pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
     if (!row) return res.status(404).json({ error: 'Pengajuan ST tidak ditemukan.' });
 
     const forceRefresh = req.query.refresh === '1';
@@ -476,16 +494,8 @@ app.get('/api/pengajuan-st/:id/detail', async (req, res) => {
       return res.json({ success: true, cached: false, detail: null });
     }
 
-    const user = db.prepare('SELECT bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
-    if (!user?.bp_login || !user?.bp_password) {
-      return res.status(400).json({ error: 'Kredensial BP NET belum diatur.' });
-    }
-
-    let bpPassword = '';
-    try { bpPassword = decryptSecret(user.bp_password); } catch {}
-    if (!bpPassword) return res.status(400).json({ error: 'Gagal mendekripsi kredensial BP NET.' });
-
-    const fetched = await fetchPengajuanDetailFast(user.bp_login, bpPassword, user.bp_cookies || null, row.detail_path);
+    const { bpLogin, bpPassword, bpCookies, accountId } = resolveUserBpCredentials(userId);
+    const fetched = await fetchPengajuanDetailFast(bpLogin, bpPassword, bpCookies, row.detail_path, accountId);
     if (fetched.refreshedCookies) {
       db.prepare('UPDATE users SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(fetched.refreshedCookies, userId);
     }
@@ -501,13 +511,13 @@ app.get('/api/pengajuan-st/:id/detail', async (req, res) => {
 });
 
 async function checkUserPengajuanEligibility(userId) {
-  const row = db.prepare('SELECT username, bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
-  if (!row) return { allowed: true, checked: false };
+  const row = db.prepare('SELECT bp_login, bp_password, bp_cookies, bp_account_id FROM users WHERE id = ?').get(userId);
+  if (!row?.bp_account_id) return { allowed: true, checked: false };
   let bpPass = '';
   if (row.bp_password) {
     try { bpPass = decryptSecret(row.bp_password); } catch {}
   }
-  const result = await checkPengajuanStEligibility(row.bp_login || row.username || '', bpPass, row.bp_cookies || '');
+  const result = await checkPengajuanStEligibility(row.bp_login, bpPass, row.bp_cookies || '', row.bp_account_id);
   if (result.cookies && result.cookies !== row.bp_cookies) {
     db.prepare("UPDATE users SET bp_cookies = ?, bp_cookies_updated_at = datetime('now') WHERE id = ?").run(result.cookies, userId);
   }
@@ -573,14 +583,14 @@ app.post('/api/pengajuan-st', (req, res) => {
     extraJson
   );
 
-  const created = db.prepare('SELECT * FROM pengajuan_st WHERE id = ?').get(info.lastInsertRowid);
+  const created = db.prepare('SELECT * FROM visible_pengajuan_st WHERE id = ?').get(info.lastInsertRowid);
   res.json({ success: true, item: created });
 });
 
 app.put('/api/pengajuan-st/:id', (req, res) => {
   const userId = req.authUserId;
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+  const existing = db.prepare('SELECT * FROM visible_pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
   if (!existing) return res.status(404).json({ error: 'Draft pengajuan ST tidak ditemukan.' });
   if (existing.source !== 'LOCAL' || existing.status !== 'DRAFT') {
     return res.status(400).json({ error: 'Hanya draft lokal berstatus DRAFT yang dapat diubah.' });
@@ -622,14 +632,14 @@ app.put('/api/pengajuan-st/:id', (req, res) => {
     userId
   );
 
-  const updated = db.prepare('SELECT * FROM pengajuan_st WHERE id = ?').get(id);
+  const updated = db.prepare('SELECT * FROM visible_pengajuan_st WHERE id = ?').get(id);
   res.json({ success: true, item: updated });
 });
 
 app.delete('/api/pengajuan-st/:id', (req, res) => {
   const userId = req.authUserId;
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT id, source, status FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+  const existing = db.prepare('SELECT id, source, status FROM visible_pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
   if (!existing) return res.status(404).json({ error: 'Data pengajuan ST tidak ditemukan.' });
   if (existing.source !== 'LOCAL' || existing.status !== 'DRAFT') {
     return res.status(400).json({ error: 'Hanya draft lokal berstatus DRAFT yang dapat dihapus.' });
@@ -642,7 +652,7 @@ app.post('/api/pengajuan-st/:id/submit', async (req, res) => {
   try {
     const userId = req.authUserId;
     const id = Number(req.params.id);
-    const item = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
+    const item = db.prepare('SELECT * FROM visible_pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
     if (!item) return res.status(404).json({ error: 'Pengajuan ST tidak ditemukan.' });
     if (item.status !== 'DRAFT') {
       return res.status(400).json({ error: 'Pengajuan ST yang sudah dikirim atau disetujui tidak dapat diajukan ulang.' });
@@ -693,7 +703,7 @@ app.get('/api/pengajuan-jobs/:jobId', (req, res) => {
 
 // Fungsi otomatis tautkan transaksi non-ST (st_id IS NULL) ke ST aktif yang sesuai periodenya
 function autoLinkUnassignedExpensesToSt(stId) {
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(stId);
+  const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ?').get(stId);
   if (!st || st.status !== 'ACTIVE') return 0;
 
   // Dapatkan seluruh daily plans untuk ST ini
@@ -704,7 +714,7 @@ function autoLinkUnassignedExpensesToSt(stId) {
   // Ambil transaksi non-ST milik user yang sama yang tanggalnya masuk dalam rentang ST ini
   // Abaikan transaksi yang ditandai manual Non-ST agar tidak memotong ST aktif
   const unassigned = db.prepare(`
-    SELECT * FROM expenses 
+    SELECT * FROM visible_expenses
     WHERE user_id = ? AND st_id IS NULL AND COALESCE(is_manual_non_st, 0) = 0 AND date >= ? AND date <= ?
   `).all(st.user_id, st.start_date, st.end_date);
 
@@ -747,7 +757,7 @@ app.put('/api/daily-plan/:id', (req, res) => {
   const plan = db.prepare(`
     SELECT dp.id, dp.upd_amount, st.status, st.raw_status
     FROM daily_plans dp
-    JOIN surat_tugas st ON st.id = dp.st_id
+    JOIN visible_surat_tugas st ON st.id = dp.st_id
     WHERE dp.id = ? AND st.user_id = ?
   `).get(req.params.id, userId);
   if (!plan) return res.status(404).json({ error: 'Daily plan tidak ditemukan.' });
@@ -765,7 +775,7 @@ app.put('/api/daily-plan/:id', (req, res) => {
   const result = db.prepare(`
     UPDATE daily_plans 
     SET wo_number = ?, job_description = ?, customer = ?, upd_amount = ?
-    WHERE id = ? AND st_id IN (SELECT id FROM surat_tugas WHERE user_id = ?)
+    WHERE id = ? AND st_id IN (SELECT id FROM visible_surat_tugas WHERE user_id = ?)
   `).run(wo_number || '', job_description || '', customer || '', parsedUpd, req.params.id, userId);
   if (result.changes === 0) return res.status(404).json({ error: 'Daily plan tidak ditemukan.' });
   res.json({ success: true });
@@ -779,7 +789,7 @@ app.post('/api/daily-plan', (req, res) => {
     return res.status(400).json({ error: 'st_id dan date wajib diisi' });
   }
 
-  const st = db.prepare('SELECT user_id, start_date, end_date, status, raw_status FROM surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
+  const st = db.prepare('SELECT user_id, start_date, end_date, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
   if (!st) {
     return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
   }
@@ -876,7 +886,6 @@ app.post('/api/wo', (req, res) => {
 });
 
 // ==================== AUTHENTICATION API (MULTI-USER VIA APPS BP) ====================
-// Temporary 1-hour audit login for user ROHIM (id: 3)
 const loginAttempts = new Map();
 function loginRateLimiter(req, res, next) {
   const ip = req.ip || req.socket?.remoteAddress || 'unknown';
@@ -910,60 +919,66 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Username dan password Apps BP wajib diisi' });
     }
 
-    let cookies;
+    let account;
     try {
-      cookies = await authenticateBP(cleanUser, password);
-    } catch (err) {
-      return res.status(401).json({ error: 'Login Apps Bina Pertiwi gagal: ' + (err.message || 'Kredensial tidak valid') });
+      account = await authenticateBPAccount(cleanUser, password);
+    } catch {
+      return res.status(401).json({ error: 'Gagal memverifikasi akun di portal Apps Bina Pertiwi.' });
     }
 
-    let user = db.prepare(`
-      SELECT id, username, fullname, nrp, dept, bp_login, token_version
-      FROM users
-      WHERE username = ? OR bp_login = ?
-      ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END ASC, id ASC
-      LIMIT 1
-    `).get(cleanUser, cleanUser, cleanUser);
-
+    const { cookies, accountId } = account;
     const encryptedPass = encryptSecret(password);
-    if (!user) {
-      const info = db.prepare('INSERT INTO users (username, fullname, bp_login, bp_password, bp_cookies) VALUES (?, ?, ?, ?, ?)').run(
-        cleanUser,
-        cleanUser,
-        cleanUser,
-        encryptedPass,
-        cookies || null
-      );
-      user = { id: Number(info.lastInsertRowid), username: cleanUser, fullname: cleanUser, nrp: cleanUser, dept: '', bp_login: cleanUser, token_version: 1 };
-    } else {
-      db.prepare("UPDATE users SET bp_login = ?, bp_password = ?, bp_cookies = ?, fullname = COALESCE(NULLIF(fullname, ''), ?) WHERE id = ?").run(
-        cleanUser,
-        encryptedPass,
-        cookies || null,
-        cleanUser,
-        user.id
-      );
+    let userId;
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      const matches = db.prepare(`
+        SELECT id, bp_login, bp_account_id FROM users
+        WHERE lower(bp_login) = lower(?) OR lower(username) = lower(?) OR bp_account_id = ?
+      `).all(cleanUser, cleanUser, accountId);
+      const [existing] = matches;
+      if (matches.length > 1 || (existing && (!isBpOwner(existing.bp_login, cleanUser)
+        || (existing.bp_account_id && existing.bp_account_id !== accountId)))) {
+        db.exec('ROLLBACK;');
+        return res.status(409).json({ error: 'Identitas akun BP bentrok dengan data lama. Hubungi administrator.' });
+      }
+      if (existing) {
+        userId = existing.id;
+        db.prepare(`
+          UPDATE users SET bp_account_id = ?, bp_password = ?, bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP,
+                           nrp = bp_login, fullname = COALESCE(NULLIF(fullname, ''), bp_login)
+          WHERE id = ?
+        `).run(accountId, encryptedPass, cookies, userId);
+      } else {
+        const info = db.prepare(`
+          INSERT INTO users (username, fullname, nrp, bp_login, bp_account_id, bp_password, bp_cookies, bp_cookies_updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        `).run(cleanUser, cleanUser, cleanUser, cleanUser, accountId, encryptedPass, cookies);
+        userId = Number(info.lastInsertRowid);
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
     }
 
-    clearUserAuthError(user.id);
-    const token = signToken({ userId: user.id, username: user.username, tv: Number(user.token_version || 1) });
+    const user = db.prepare('SELECT id, username, fullname, nrp, dept, bp_login FROM users WHERE id = ?').get(userId);
+    const previousSession = readSession(req);
+    if (previousSession) endSession(previousSession);
+    const session = createSession(req, res, userId);
+    clearUserAuthError(userId);
     res.json({
       success: true,
-      token,
-      user: {
-        id: user.id,
-        username: user.username,
-        fullname: user.fullname || cleanUser,
-        nrp: user.nrp || cleanUser,
-        dept: user.dept || '',
-        bp_login: cleanUser
-      }
+      session: { ...session, aiEnabled: EXTERNAL_AI_ENABLED && Boolean(resolveDeepseekApiKey()) },
+      user,
+      offlineKey: getOfflineKey(userId),
     });
 
     // Jalankan fast sync di latar belakang dan simpan ke SQLite agar data langsung siap pakai
-    enqueueBackgroundSync(user.id, { fastOnly: true }, () =>
-      executeUserSync(user.id, cleanUser, password, { fastOnly: true, sessionPoolSize: 2 })
-    );
+    if (process.env.DISABLE_SCHEDULERS !== '1') {
+      enqueueBackgroundSync(userId, { fastOnly: true }, () =>
+        executeUserSync(userId, { fastOnly: true, sessionPoolSize: 2 })
+      );
+    }
   } catch (err) {
     console.error('[Auth Login DB Error]', err);
     if (!res.headersSent) {
@@ -988,35 +1003,26 @@ app.post('/api/user/bp-account', async (req, res) => {
       return res.status(400).json({ error: 'Username BP wajib diisi' });
     }
 
-    const currentUser = db.prepare('SELECT bp_login FROM users WHERE id = ?').get(userId);
-    if (currentUser?.bp_login && currentUser.bp_login !== cleanBpLogin) {
+    const currentUser = db.prepare('SELECT bp_login, bp_account_id FROM users WHERE id = ?').get(userId);
+    if (!isBpOwner(currentUser?.bp_login, cleanBpLogin)) {
       return res.status(403).json({ error: 'Ganti akun hanya dapat dilakukan melalui Keluar / Ganti Akun di menu Pengaturan.' });
     }
 
-    const conflictUser = db.prepare(
-      'SELECT id FROM users WHERE id != ? AND (username = ? OR bp_login = ?) LIMIT 1'
-    ).get(userId, cleanBpLogin, cleanBpLogin);
-    if (conflictUser) {
-      return res.status(409).json({ error: 'Username/NRP BP tersebut sudah terdaftar pada akun lain.' });
-    }
-
-    const loginChanged = currentUser && currentUser.bp_login !== cleanBpLogin;
-    let verifiedCookies = null;
     if (typeof bp_password === 'string' && bp_password) {
+      let account;
       try {
-        verifiedCookies = await authenticateBP(cleanBpLogin, bp_password);
-      } catch (err) {
-        return res.status(401).json({ error: 'Verifikasi kredensial BP gagal: ' + (err.message || 'Password salah') });
+        account = await authenticateBPAccount(currentUser.bp_login, bp_password);
+      } catch {
+        return res.status(400).json({ error: 'Gagal memverifikasi kata sandi akun BP.' });
+      }
+      if (account.accountId !== currentUser.bp_account_id) {
+        return res.status(409).json({ error: 'Identitas portal BP berubah. Hubungi administrator.' });
       }
       db.prepare(`
         UPDATE users 
-        SET bp_login = ?, bp_password = ?, bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(cleanBpLogin, encryptSecret(bp_password), verifiedCookies || null, userId);
-    } else if (loginChanged) {
-      return res.status(400).json({ error: 'Password BP wajib diisi untuk menautkan akun BP baru.' });
-    } else {
-      db.prepare('UPDATE users SET bp_login = ? WHERE id = ?').run(cleanBpLogin, userId);
+        SET bp_password = ?, bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND bp_account_id = ?
+      `).run(encryptSecret(bp_password), account.cookies, userId, currentUser.bp_account_id);
     }
 
     clearUserAuthError(userId);
@@ -1030,31 +1036,17 @@ app.post('/api/user/bp-account', async (req, res) => {
 // SYNC DATA (WO & SURAT TUGAS & PROFIL) FROM apps.binapertiwi.co.id
 const syncInFlight = new Map();
 
-async function executeUserSync(userId, overrideLogin, overridePassword, syncOptions = {}) {
+async function executeUserSync(userId, syncOptions = {}) {
   if (syncInFlight.has(userId)) {
     return syncInFlight.get(userId);
   }
 
   const runPromise = (async () => {
-    let bp_login = overrideLogin;
-    let bp_password = overridePassword;
+    const user = db.prepare('SELECT bp_login, bp_password, bp_cookies, bp_account_id FROM users WHERE id = ?').get(userId);
+    const bp_login = user?.bp_login;
+    const bp_password = decryptSecret(user?.bp_password);
 
-    const user = db.prepare('SELECT bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
-
-    if (bp_login && user?.bp_login && String(bp_login).trim() !== user.bp_login) {
-      const err = new Error('Tidak dapat sinkronisasi menggunakan akun BP lain yang berbeda dari akun aktif.');
-      err.statusCode = 403;
-      throw err;
-    }
-
-    if (!bp_login || !bp_password) {
-      if (user && user.bp_login && user.bp_password) {
-        bp_login = user.bp_login;
-        bp_password = decryptSecret(user.bp_password);
-      }
-    }
-
-    if (!bp_login || !bp_password) {
+    if (!bp_login || !bp_password || !user?.bp_account_id) {
       const err = new Error('Akun portal Bina Pertiwi belum disetting. Silakan masukkan Username & Password akun apps.binapertiwi Anda.');
       err.statusCode = 400;
       throw err;
@@ -1080,8 +1072,8 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 
     const existingStRows = db.prepare(`
       SELECT st_number, status, wo_required,
-             (SELECT COUNT(*) FROM expenses e WHERE e.st_id = surat_tugas.id) AS exp_cnt
-      FROM surat_tugas
+             (SELECT COUNT(*) FROM visible_expenses e WHERE e.st_id = st.id AND e.user_id = st.user_id) AS exp_cnt
+      FROM visible_surat_tugas st
       WHERE user_id = ?
     `).all(userId);
     const knownStMap = new Map(
@@ -1093,7 +1085,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     );
 
     const existingPengajuanRows = db.prepare(`
-      SELECT id, st_number, status, raw_status FROM pengajuan_st WHERE user_id = ? AND source = 'BP_ESS'
+      SELECT id, st_number, status, raw_status FROM visible_pengajuan_st WHERE user_id = ? AND source = 'BP_ESS'
     `).all(userId);
 
     const existingSchemaRow = db.prepare(`
@@ -1102,9 +1094,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     `).get(userId);
     const needsPengajuanSchema = !existingSchemaRow || (!syncOptions.fastOnly && Boolean(syncOptions.forceFull));
 
-    const activeCookie = (overrideLogin && user?.bp_login && overrideLogin.trim() !== user.bp_login)
-      ? null
-      : (user?.bp_cookies || null);
+    const activeCookie = user.bp_cookies || null;
 
     // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies + Incremental/Fast Fetch
     const result = await syncBitrixData(bp_login, bp_password, activeCookie, {
@@ -1115,6 +1105,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
       fastOnly: Boolean(syncOptions.fastOnly),
       fetchPengajuanSchema: needsPengajuanSchema,
       sessionPoolSize: syncOptions.sessionPoolSize,
+      accountId: user.bp_account_id,
     });
     clearUserAuthError(userId);
 
@@ -1173,7 +1164,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     `);
     const updateStStmt = db.prepare(`
       UPDATE surat_tugas 
-      SET title = ?, start_date = ?, end_date = ?, status = ?, raw_status = COALESCE(NULLIF(?, ''), raw_status), ess_form_id = COALESCE(?, ess_form_id), wo_required = COALESCE(?, wo_required)
+      SET title = ?, start_date = ?, end_date = ?, status = ?, raw_status = COALESCE(NULLIF(?, ''), raw_status), ess_form_id = COALESCE(?, ess_form_id), wo_required = COALESCE(?, wo_required), bp_owner_verified = 1
       WHERE id = ?
     `);
     const insertDailyStmt = db.prepare(`
@@ -1200,20 +1191,6 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
           wo.detail_fetched ? nowIso : null
         );
         woCount++;
-      }
-
-      // 3. Upsert data Surat Tugas dari ESS ke SQLite (jangan hapus ST lokal yang tidak muncul di hasil sync parsial)
-      const existingUserSts = db.prepare("SELECT id, st_number FROM surat_tugas WHERE user_id = ?").all(userId);
-      for (const row of existingUserSts) {
-        const isStaleDkl = row.st_number && row.st_number.startsWith('BP/HC/DKL/');
-        if (isStaleDkl) {
-          const hasLocalExpenses = db.prepare('SELECT 1 FROM expenses WHERE st_id = ? LIMIT 1').get(row.id);
-          if (!hasLocalExpenses) {
-            db.prepare("DELETE FROM daily_plans WHERE st_id = ?").run(row.id);
-            db.prepare("DELETE FROM deklarasi_jobs WHERE st_id = ?").run(row.id);
-            db.prepare("DELETE FROM surat_tugas WHERE id = ?").run(row.id);
-          }
-        }
       }
 
       for (const st of result.stList) {
@@ -1259,7 +1236,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 
         // Simpan atau perbarui rincian pengeluaran hasil sync dari portal BP
         if (Array.isArray(st.expenses) && st.expenses.length > 0) {
-          const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM expenses WHERE st_id = ?").get(stId);
+          const expCountRow = db.prepare("SELECT COUNT(*) as cnt FROM visible_expenses WHERE st_id = ?").get(stId);
           if (!expCountRow || expCountRow.cnt === 0) {
             const insExp = db.prepare("INSERT INTO expenses (user_id, st_id, date, category, keterangan, amount, wo_number, receipt_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
             for (const ex of st.expenses) {
@@ -1268,11 +1245,11 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
           } else {
             const updExpWo = db.prepare(`
               UPDATE expenses SET wo_number = ?
-              WHERE st_id = ? AND date = ? AND amount = ? AND (wo_number IS NULL OR wo_number = '')
+              WHERE st_id = ? AND user_id = ? AND date = ? AND amount = ? AND (wo_number IS NULL OR wo_number = '')
             `);
             const updExpReceipt = db.prepare(`
               UPDATE expenses SET receipt_path = ?
-              WHERE st_id = ? AND date = ? AND amount = ? AND (receipt_path IS NULL OR receipt_path = '')
+              WHERE st_id = ? AND user_id = ? AND date = ? AND amount = ? AND (receipt_path IS NULL OR receipt_path = '')
             `);
             const updPlanWo = db.prepare(`
               UPDATE daily_plans SET wo_number = ?
@@ -1281,11 +1258,11 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
             for (const ex of st.expenses) {
               const exDate = ex.date || st.start_date;
               if (ex.wo_number) {
-                updExpWo.run(ex.wo_number, stId, exDate, ex.amount);
+                updExpWo.run(ex.wo_number, stId, userId, exDate, ex.amount);
                 updPlanWo.run(ex.wo_number, stId, exDate);
               }
               if (ex.receipt_url) {
-                updExpReceipt.run(ex.receipt_url, stId, exDate, ex.amount);
+                updExpReceipt.run(ex.receipt_url, stId, userId, exDate, ex.amount);
               }
             }
           }
@@ -1296,14 +1273,6 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 
       // 4. Upsert daftar Pengajuan ST dari /ess/list_pengajuandinas.php
       if (Array.isArray(result.pengajuanList) && result.pengajuanList.length > 0) {
-        const syncedPengNumbers = new Set(result.pengajuanList.map(p => p.st_number).filter(Boolean));
-        const existingEssPeng = db.prepare("SELECT id, st_number FROM pengajuan_st WHERE user_id = ? AND source = 'BP_ESS'").all(userId);
-        for (const row of existingEssPeng) {
-          if (row.st_number && !syncedPengNumbers.has(row.st_number)) {
-            db.prepare('DELETE FROM pengajuan_st WHERE id = ?').run(row.id);
-          }
-        }
-
         const checkPengStmt = db.prepare("SELECT id FROM pengajuan_st WHERE user_id = ? AND st_number = ? AND source = 'BP_ESS'");
         const insPengStmt = db.prepare(`
           INSERT INTO pengajuan_st (
@@ -1386,7 +1355,7 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
     // 2b. Backfill paralel maks 5 WO lama secara non-blocking di background agar respons sync langsung cepat
     const missingWos = db.prepare(`
       SELECT wo_number FROM work_orders
-      WHERE (user_id = ? OR user_id IS NULL) AND wo_number != 'Worktime'
+      WHERE user_id = ? AND wo_number != 'Worktime'
         AND (detail_checked_at IS NULL OR detail_checked_at < datetime('now', '-7 days') OR bp_created_at IS NULL OR bp_created_at = '')
         AND (unit_model IS NULL OR LENGTH(unit_model) = 0 OR customer IS NULL OR customer = '' OR customer GLOB '[0-9]*' OR customer IN ('PT Bina Pertiwi', 'PT Bina Pertiwi Customer') OR bp_created_at IS NULL OR bp_created_at = '')
       ORDER BY id DESC LIMIT 5
@@ -1441,8 +1410,8 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 
     // Ambil daftar WO, ST, & Pengajuan ST terbaru
     const updatedWos = db.prepare(`SELECT * FROM work_orders WHERE user_id = ? AND wo_number != 'Worktime' ORDER BY ${WO_ORDER_BY} LIMIT 200`).all(userId);
-    const updatedSts = db.prepare("SELECT * FROM surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
-    const updatedPengajuan = db.prepare("SELECT * FROM pengajuan_st WHERE user_id = ? ORDER BY start_date DESC, id DESC").all(userId);
+    const updatedSts = db.prepare("SELECT * FROM visible_surat_tugas WHERE user_id = ? ORDER BY id DESC").all(userId);
+    const updatedPengajuan = db.prepare("SELECT * FROM visible_pengajuan_st WHERE user_id = ? ORDER BY start_date DESC, id DESC").all(userId);
     const updatedUser = db.prepare("SELECT id, username, fullname, nrp, dept FROM users WHERE id = ?").get(userId);
 
     // Deteksi perubahan ST/WO/Pengajuan dan dorong update real-time via SSE ke browser user yang sedang membuka app
@@ -1514,12 +1483,15 @@ async function executeUserSync(userId, overrideLogin, overridePassword, syncOpti
 async function handleSyncRequest(req, res) {
   try {
     const userId = req.authUserId;
-    const { bp_login, bp_password, full, fast } = req.body || {};
+    const { bp_login, full, fast } = req.body || {};
+    if (bp_login && !isBpOwner(db.prepare('SELECT bp_login FROM users WHERE id = ?').get(userId)?.bp_login, bp_login)) {
+      return res.status(403).json({ error: 'Sinkronisasi hanya tersedia untuk akun BP aktif.' });
+    }
     const isFast = Boolean(fast || req.query?.fast === '1' || req.query?.fast === 'true') && !Boolean(full);
     const payload = isFast
-      ? await executeUserSync(userId, bp_login, bp_password, { fastOnly: true, sessionPoolSize: 2 })
+      ? await executeUserSync(userId, { fastOnly: true, sessionPoolSize: 2 })
       : await runWithManualPriority(() =>
-          executeUserSync(userId, bp_login, bp_password, { forceFull: true })
+          executeUserSync(userId, { forceFull: true })
         );
     res.json(payload);
   } catch (err) {
@@ -1535,16 +1507,16 @@ app.post('/api/sync', handleSyncRequest);
 
 // ==================== BP NET PLAYWRIGHT (LEMBUR & ABSEN) ====================
 function resolveUserBpCredentials(userId) {
-  const user = db.prepare('SELECT bp_login, bp_password, bp_cookies FROM users WHERE id = ?').get(userId);
+  const user = db.prepare('SELECT bp_login, bp_password, bp_cookies, bp_account_id FROM users WHERE id = ?').get(userId);
   const bpLogin = user?.bp_login || '';
   const bpPassword = user?.bp_password ? decryptSecret(user.bp_password) : '';
   const bpCookies = user?.bp_cookies || '';
-  if (!bpCookies && (!bpLogin || !bpPassword)) {
+  if (!user?.bp_account_id || (!bpCookies && (!bpLogin || !bpPassword))) {
     const err = new Error('Akun portal Bina Pertiwi belum disetting. Silakan masukkan Username & Password akun BP Anda.');
     err.statusCode = 400;
     throw err;
   }
-  return { bpLogin, bpPassword, bpCookies };
+  return { bpLogin, bpPassword, bpCookies, accountId: user.bp_account_id };
 }
 
 function persistRefreshedBpCookies(userId, refreshedCookies) {
@@ -1557,13 +1529,21 @@ function persistRefreshedBpCookies(userId, refreshedCookies) {
 }
 
 async function syncLemburFormForUser(userId, { formId = 0, includeList = true } = {}) {
-  const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
+  const { bpLogin, bpPassword, bpCookies, accountId } = resolveUserBpCredentials(userId);
+  if (!Number.isSafeInteger(formId) || formId < 0 || (formId > 0 && !db.prepare(`
+    SELECT 1 FROM visible_lembur_requests WHERE user_id = ? AND ess_lembur_id = ? AND source = 'BP_ESS'
+  `).get(userId, formId))) {
+    const err = new Error('Formulir lembur tidak ditemukan untuk akun aktif.');
+    err.statusCode = 404;
+    throw err;
+  }
   const data = await fetchLemburFormWithPlaywright({
     cookies: bpCookies,
     username: bpLogin,
     password: bpPassword,
     formId,
     includeList,
+    accountId,
   });
   persistRefreshedBpCookies(userId, data.refreshedCookies);
 
@@ -1702,7 +1682,7 @@ function upsertAttendanceRecords(userId, records) {
 }
 
 async function syncAttendanceForUser(userId, { from, to, includeDetails = false, maxDetails = 31, selfOnly = true } = {}) {
-  const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
+  const { bpLogin, bpPassword, bpCookies, accountId } = resolveUserBpCredentials(userId);
   const data = await fetchAttendanceFast({
     cookies: bpCookies,
     username: bpLogin,
@@ -1712,6 +1692,7 @@ async function syncAttendanceForUser(userId, { from, to, includeDetails = false,
     includeDetails,
     maxDetails,
     selfOnly,
+    accountId,
   });
   persistRefreshedBpCookies(userId, data.refreshedCookies);
   const syncedCount = upsertAttendanceRecords(userId, data.records);
@@ -1731,7 +1712,7 @@ app.get('/api/bp/absen', async (req, res) => {
       });
     }
 
-    let q = 'SELECT * FROM bp_attendance WHERE user_id = ?';
+    let q = 'SELECT * FROM visible_bp_attendance WHERE user_id = ?';
     const params = [userId];
     if (from) { q += ' AND work_date >= ?'; params.push(String(from)); }
     if (to) { q += ' AND work_date <= ?'; params.push(String(to)); }
@@ -1786,7 +1767,7 @@ function upsertBpLemburHistory(userId, splList) {
   `);
   const updateReq = db.prepare(`
     UPDATE lembur_requests
-    SET periode = ?, title = ?, status = ?, raw_status = ?, no_registrasi = ?,
+    SET periode = ?, title = ?, status = ?, raw_status = ?, no_registrasi = ?, bp_owner_verified = 1,
         total_jam = ?, total_faktor = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `);
@@ -1860,15 +1841,14 @@ app.post('/api/bp/lembur-history/sync', async (req, res) => {
       if (bounds) targetPeriode = formatPeriodeFromIso(bounds.from);
     }
 
-    const { bpLogin, bpPassword, bpCookies } = resolveUserBpCredentials(userId);
-    const userRow = db.prepare('SELECT nrp FROM users WHERE id = ?').get(userId);
+    const { bpLogin, bpPassword, bpCookies, accountId } = resolveUserBpCredentials(userId);
     const data = await fetchLemburHistoryFast({
       cookies: bpCookies,
       username: bpLogin,
       password: bpPassword,
       periode: targetPeriode,
       selfOnly: true,
-      selfNrp: userRow?.nrp || '',
+      accountId,
     });
     persistRefreshedBpCookies(userId, data.refreshedCookies);
     const syncedCount = upsertBpLemburHistory(userId, data.splList);
@@ -1970,14 +1950,14 @@ function normalizeAndValidateLemburItems(rawItems, holidayMap) {
 
 function getLemburWithItems(userId, lemburId = null) {
   const reqs = lemburId
-    ? db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').all(lemburId, userId)
-    : db.prepare('SELECT * FROM lembur_requests WHERE user_id = ? ORDER BY created_at DESC, id DESC').all(userId);
+    ? db.prepare('SELECT * FROM visible_lembur_requests WHERE id = ? AND user_id = ?').all(lemburId, userId)
+    : db.prepare('SELECT * FROM visible_lembur_requests WHERE user_id = ? ORDER BY created_at DESC, id DESC').all(userId);
   if (reqs.length === 0) return [];
 
-  const itemStmt = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? ORDER BY work_date ASC, id ASC');
+  const itemStmt = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? AND user_id = ? ORDER BY work_date ASC, id ASC');
   return reqs.map((reqRow) => ({
     ...reqRow,
-    items: itemStmt.all(reqRow.id),
+    items: itemStmt.all(reqRow.id, userId),
   }));
 }
 
@@ -1988,7 +1968,7 @@ function buildDefaultLemburTitle(items, periode) {
 }
 
 function recalculateDraftRequest(userId, lemburId, holidayMap) {
-  const reqRow = db.prepare('SELECT id, status, title FROM lembur_requests WHERE id = ? AND user_id = ?').get(lemburId, userId);
+  const reqRow = db.prepare('SELECT id, status, title FROM visible_lembur_requests WHERE id = ? AND user_id = ?').get(lemburId, userId);
   if (!reqRow || reqRow.status !== 'DRAFT') return null;
 
   const remaining = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? ORDER BY work_date ASC, id ASC').all(lemburId);
@@ -2029,7 +2009,7 @@ function consolidateOverlappingDraftItems(userId, targetLemburId, items, holiday
   const affectedRows = db.prepare(`
     SELECT DISTINCT li.lembur_id
     FROM lembur_items li
-    JOIN lembur_requests lr ON lr.id = li.lembur_id
+    JOIN visible_lembur_requests lr ON lr.id = li.lembur_id
     WHERE li.user_id = ?
       AND lr.status = 'DRAFT'
       AND li.lembur_id != ?
@@ -2044,7 +2024,7 @@ function consolidateOverlappingDraftItems(userId, targetLemburId, items, holiday
     WHERE user_id = ?
       AND lembur_id != ?
       AND lembur_id IN (
-        SELECT id FROM lembur_requests
+        SELECT id FROM visible_lembur_requests
         WHERE user_id = ? AND status = 'DRAFT'
           AND id NOT IN (SELECT lembur_id FROM lembur_jobs WHERE user_id = ? AND status IN ('pending', 'running'))
       )
@@ -2060,7 +2040,7 @@ function assertNoDuplicateLemburDates(userId, items, excludeLemburId = null) {
   const existingRows = db.prepare(`
     SELECT li.work_date, lr.id AS lembur_id, lr.status, lr.no_registrasi
     FROM lembur_items li
-    JOIN lembur_requests lr ON lr.id = li.lembur_id
+    JOIN visible_lembur_requests lr ON lr.id = li.lembur_id
     WHERE li.user_id = ?
       AND lr.status NOT IN ('DECLINED', 'DRAFT')
       ${excludeLemburId ? 'AND lr.id != ?' : ''}
@@ -2079,7 +2059,7 @@ function assertNoDuplicateLemburDates(userId, items, excludeLemburId = null) {
 }
 
 function validateLemburItemsAgainstAttendance(userId, items, holidayMap) {
-  const attStmt = db.prepare('SELECT * FROM bp_attendance WHERE user_id = ? AND work_date = ? ORDER BY id DESC');
+  const attStmt = db.prepare('SELECT * FROM visible_bp_attendance WHERE user_id = ? AND work_date = ? ORDER BY id DESC');
   for (const it of items) {
     const attRows = attStmt.all(userId, it.work_date);
     if (attRows.length === 0) {
@@ -2164,7 +2144,7 @@ app.get('/api/lembur', (req, res) => {
     }
   }
 
-  let attQ = 'SELECT * FROM bp_attendance WHERE user_id = ?';
+  let attQ = 'SELECT * FROM visible_bp_attendance WHERE user_id = ?';
   const attParams = [userId];
   if (from) { attQ += ' AND work_date >= ?'; attParams.push(String(from)); }
   if (to) { attQ += ' AND work_date <= ?'; attParams.push(String(to)); }
@@ -2248,7 +2228,7 @@ app.put('/api/lembur/:id', (req, res) => {
   try {
     const userId = req.authUserId;
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+    const existing = db.prepare('SELECT * FROM visible_lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
     if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
     if (existing.status !== 'DRAFT') {
       return res.status(400).json({ error: 'Hanya pengajuan lembur berstatus DRAFT yang dapat diubah.' });
@@ -2295,7 +2275,7 @@ app.delete('/api/lembur/:id/items/:workDate', (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) {
     return res.status(400).json({ error: 'Format tanggal tidak valid.' });
   }
-  const existing = db.prepare('SELECT id, status FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+  const existing = db.prepare('SELECT id, status FROM visible_lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
   if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
   if (existing.status !== 'DRAFT') {
     return res.status(400).json({ error: 'Hanya item berstatus DRAFT yang dapat dibatalkan.' });
@@ -2327,7 +2307,7 @@ app.delete('/api/lembur/:id/items/:workDate', (req, res) => {
 app.delete('/api/lembur/:id', (req, res) => {
   const userId = req.authUserId;
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT id, status FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+  const existing = db.prepare('SELECT id, status FROM visible_lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
   if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
   if (existing.status !== 'DRAFT') {
     return res.status(400).json({ error: 'Pengajuan yang sudah dikirim tidak dapat dihapus dari lokal.' });
@@ -2343,7 +2323,7 @@ app.delete('/api/lembur/:id', (req, res) => {
 app.post('/api/lembur/:id/submit-bitrix', (req, res) => {
   const userId = req.authUserId;
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
+  const existing = db.prepare('SELECT * FROM visible_lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
   if (!existing) return res.status(404).json({ error: 'Pengajuan lembur tidak ditemukan.' });
   if (existing.status !== 'DRAFT') {
     return res.status(400).json({ error: 'Pengajuan lembur yang sudah disubmit atau disetujui tidak dapat diajukan lagi.' });
@@ -2411,7 +2391,7 @@ app.delete('/api/lembur/holidays/:date', (req, res) => {
 app.get('/api/expenses', (req, res) => {
   const userId = req.authUserId;
   const { st_id, date, unassigned } = req.query;
-  let q = 'SELECT * FROM expenses WHERE user_id = ?';
+  let q = 'SELECT * FROM visible_expenses WHERE user_id = ?';
   const params = [userId];
   if (unassigned === 'true' || unassigned === '1') {
     q += ' AND st_id IS NULL';
@@ -2482,6 +2462,7 @@ function renameReceiptFile(file, { userId, date, category, amount }) {
 }
 
 const DEEPSEEK_KEY_PATH = path.join(ROOT_DIR, '.deepseek-key');
+const EXTERNAL_AI_ENABLED = process.env.ALLOW_EXTERNAL_AI === '1';
 const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
 const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek-flash';
 const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat';
@@ -2538,6 +2519,8 @@ function isValidIsoDate(str) {
 // Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
 app.post('/api/receipts/scan', async (req, res) => {
   try {
+    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan AI eksternal dinonaktifkan.' });
+    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman nota ke layanan AI diperlukan.' });
     const apiKey = resolveDeepseekApiKey();
     if (!apiKey) {
       return res.status(503).json({ error: 'API key scan nota belum dikonfigurasi di server.' });
@@ -2595,8 +2578,7 @@ app.post('/api/receipts/scan', async (req, res) => {
     });
 
     if (!aiRes.ok) {
-      const errBody = await aiRes.text().catch(() => '');
-      console.warn(`[ReceiptScan] Upstream HTTP ${aiRes.status}:`, errBody.slice(0, 200));
+      console.warn(`[ReceiptScan] Upstream HTTP ${aiRes.status}`);
       return res.status(502).json({ error: 'Gagal memindai nota saat ini. Silakan isi manual.' });
     }
 
@@ -2605,7 +2587,7 @@ app.post('/api/receipts/scan', async (req, res) => {
     const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     const jsonMatch = stripped.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      console.warn('[ReceiptScan] Empty/non-JSON AI content:', { finishReason: data?.choices?.[0]?.finish_reason, rawText: rawText.slice(0, 120) });
+      console.warn('[ReceiptScan] Penyedia AI tidak mengembalikan hasil terstruktur.');
       return res.status(422).json({ error: 'Nota tidak terbaca jelas. Silakan isi manual.' });
     }
     const parsed = JSON.parse(jsonMatch[0]);
@@ -2623,8 +2605,8 @@ app.post('/api/receipts/scan', async (req, res) => {
       merchant,
       receiptDate,
     });
-  } catch (err) {
-    console.warn('[ReceiptScan] Gagal memproses nota:', err.message);
+  } catch {
+    console.warn('[ReceiptScan] Gagal memproses respons penyedia AI.');
     return res.status(500).json({ error: 'Gagal membaca nota otomatis. Silakan isi manual.' });
   }
 });
@@ -2632,6 +2614,8 @@ app.post('/api/receipts/scan', async (req, res) => {
 // Parse & Kroscek Transkrip Suara Pengeluaran menggunakan DeepSeek
 app.post('/api/voice/parse', async (req, res) => {
   try {
+    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan AI eksternal dinonaktifkan.' });
+    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman transkrip ke layanan AI diperlukan.' });
     const apiKey = resolveDeepseekApiKey();
     if (!apiKey) {
       return res.status(503).json({ error: 'API key AI belum dikonfigurasi di server.' });
@@ -2653,10 +2637,6 @@ app.post('/api/voice/parse', async (req, res) => {
       : '';
 
     const defaultDate = isValidIsoDate(req.body?.defaultDate) ? req.body.defaultDate : getJakartaTodayIso();
-    const availableDays = Array.isArray(req.body?.availableDays) ? req.body.availableDays.slice(0, 14) : [];
-    const daysHint = availableDays.length > 0
-      ? `Daftar tanggal & WO ST aktif: ${availableDays.map(d => `${d.date} (WO: ${d.wo_number || '-'})`).join(', ')}.`
-      : '';
 
     const prompt = [
       'Anda adalah asisten pencatat pengeluaran perjalanan dinas Indonesia (PT Bina Pertiwi).',
@@ -2671,7 +2651,7 @@ app.post('/api/voice/parse', async (req, res) => {
       '- Ticket: tiket pesawat/kapal/kereta/bus/damri, garuda, citilink, lion, batik, airasia, pelni, asdp, ferry, speedboat, kai, whoosh, railink, boarding pass.',
       '- Airport Tax: airport tax, pajak bandara, psc, wrapping koper/bagasi, excess baggage, kelebihan bagasi, porter.',
       '- Upah Perjalanan Dinas: UPD (79500 harian/standar, 132500 full/menginap), makan, makan di hotel, sarapan, makan siang/malam, warung, warteg, warkop, resto, kopi/ngopi, gofood, grabfood, shopeefood, snack.',
-      `Tanggal default hari ini: ${defaultDate}. ${daysHint}`,
+      `Tanggal default hari ini: ${defaultDate}.`,
       'Aturan:',
       '- amount: angka bulat rupiah (tanpa titik/koma). Jika tidak ada nominal jelas, isi 0.',
       '- wo_number: ekstrak nomor WO (7-12 digit, termasuk jika dibaca berspasi/tanda hubung) HANYA jika disebutkan di transkrip, jika tidak disebutkan isi "" (tidak wajib).',
@@ -2699,8 +2679,7 @@ app.post('/api/voice/parse', async (req, res) => {
     });
 
     if (!aiRes.ok) {
-      const errBody = await aiRes.text().catch(() => '');
-      console.warn(`[VoiceParse] Upstream HTTP ${aiRes.status}:`, errBody.slice(0, 200));
+      console.warn(`[VoiceParse] Upstream HTTP ${aiRes.status}`);
       return res.status(502).json({ error: 'Gagal memproses suara dengan AI.' });
     }
 
@@ -2732,8 +2711,8 @@ app.post('/api/voice/parse', async (req, res) => {
       date,
       note
     });
-  } catch (err) {
-    console.warn('[VoiceParse] Gagal memproses suara:', err.message);
+  } catch {
+    console.warn('[VoiceParse] Gagal memproses respons penyedia AI.');
     return res.status(500).json({ error: 'Gagal memproses suara dengan AI.' });
   }
 });
@@ -2786,7 +2765,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
       cleanupTempUpload();
       return res.status(400).json({ error: 'ID Surat Tugas tidak valid.' });
     }
-    const ownedSt = db.prepare('SELECT id, status, raw_status FROM surat_tugas WHERE id = ? AND user_id = ?').get(requestedStId, userId);
+    const ownedSt = db.prepare('SELECT id, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(requestedStId, userId);
     if (!ownedSt) {
       cleanupTempUpload();
       return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
@@ -2832,7 +2811,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
       }
     } else {
       const overlappingActiveSt = db.prepare(`
-        SELECT id FROM surat_tugas
+        SELECT id FROM visible_surat_tugas
         WHERE user_id = ? AND status = 'ACTIVE' AND start_date <= ? AND end_date >= ?
         LIMIT 1
       `).get(userId, cleanDate, cleanDate);
@@ -2843,7 +2822,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
 
     if (isUpdCategory(cleanCategory)) {
       const existingUpd = db.prepare(`
-        SELECT id FROM expenses
+        SELECT id FROM visible_expenses
         WHERE user_id = ? AND date = ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
         LIMIT 1
       `).get(userId, cleanDate);
@@ -2921,7 +2900,7 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
 
     const parsedStId = (st_id && st_id !== 'null' && st_id !== 'undefined' && st_id !== '') ? parseInt(st_id, 10) : null;
     if (parsedStId) {
-      const ownedSt = db.prepare('SELECT id, status, raw_status FROM surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
+      const ownedSt = db.prepare('SELECT id, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
       if (!ownedSt) {
         cleanupTempUpload();
         return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
@@ -2946,7 +2925,7 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
     `);
     const checkOverlapActiveSt = db.prepare(`
-      SELECT id FROM surat_tugas
+      SELECT id FROM visible_surat_tugas
       WHERE user_id = ? AND status = 'ACTIVE' AND start_date <= ? AND end_date >= ?
       LIMIT 1
     `);
@@ -2963,7 +2942,7 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
       if (isUpdCategory(cleanCategory)) {
         const seenDates = new Set();
         const checkUpdStmt = db.prepare(`
-          SELECT id FROM expenses
+          SELECT id FROM visible_expenses
           WHERE user_id = ? AND date = ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
           LIMIT 1
         `);
@@ -3056,7 +3035,7 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
       return res.status(400).json({ error: 'Data tidak lengkap (st_id dan expense_ids diperlukan).' });
     }
 
-    const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
+    const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
     if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan' });
     if (isStFinishedBackend(st)) {
       return res.status(400).json({ error: 'Surat Tugas sudah selesai dan tidak dapat ditautkan pengeluaran baru.' });
@@ -3071,7 +3050,7 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
       SET st_id = ?, daily_plan_id = ?, is_manual_non_st = 0
       WHERE id = ? AND user_id = ?
     `);
-    const getExp = db.prepare('SELECT * FROM expenses WHERE id = ? AND user_id = ?');
+    const getExp = db.prepare('SELECT * FROM visible_expenses WHERE id = ? AND user_id = ?');
 
     let updatedCount = 0;
     db.exec('BEGIN IMMEDIATE;');
@@ -3135,8 +3114,8 @@ app.delete('/api/expenses/:id', (req, res) => {
   const userId = req.authUserId;
   const existing = db.prepare(`
     SELECT e.receipt_path, st.status AS st_status, st.raw_status AS st_raw_status
-    FROM expenses e
-    LEFT JOIN surat_tugas st ON st.id = e.st_id
+    FROM visible_expenses e
+    LEFT JOIN visible_surat_tugas st ON st.id = e.st_id AND st.user_id = e.user_id
     WHERE e.id = ? AND e.user_id = ?
   `).get(req.params.id, userId);
   if (!existing) return res.status(404).json({ error: 'Pengeluaran tidak ditemukan' });
@@ -3166,8 +3145,8 @@ app.post('/api/expenses/bulk-delete', (req, res) => {
     const placeholders = cleanIds.map(() => '?').join(',');
     const rows = db.prepare(`
       SELECT e.id, e.receipt_path, st.status AS st_status, st.raw_status AS st_raw_status
-      FROM expenses e
-      LEFT JOIN surat_tugas st ON st.id = e.st_id
+      FROM visible_expenses e
+      LEFT JOIN visible_surat_tugas st ON st.id = e.st_id AND st.user_id = e.user_id
       WHERE e.user_id = ? AND e.id IN (${placeholders})
     `).all(userId, ...cleanIds);
     const blocked = rows.find(r => r.st_status && isStFinishedBackend({ status: r.st_status, raw_status: r.st_raw_status }));
@@ -3175,7 +3154,9 @@ app.post('/api/expenses/bulk-delete', (req, res) => {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Sebagian pengeluaran berada pada ST yang sudah selesai dan tidak dapat dihapus.' });
     }
-    const result = db.prepare(`DELETE FROM expenses WHERE user_id = ? AND id IN (${placeholders})`).run(userId, ...cleanIds);
+    const result = db.prepare(`DELETE FROM expenses WHERE user_id = ? AND id IN (
+      SELECT id FROM visible_expenses WHERE user_id = ? AND id IN (${placeholders})
+    )`).run(userId, userId, ...cleanIds);
     db.exec('COMMIT');
     rows.forEach(r => deleteReceiptFile(r.receipt_path));
     res.json({ success: true, deletedCount: result.changes });
@@ -3201,13 +3182,13 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     return res.status(400).json({ error: 'Isi file unggahan tidak sesuai dengan format gambar/PDF yang diizinkan.' });
   }
 
-  const existing = db.prepare('SELECT * FROM expenses WHERE id = ? AND user_id = ?').get(expenseId, userId);
+  const existing = db.prepare('SELECT * FROM visible_expenses WHERE id = ? AND user_id = ?').get(expenseId, userId);
   if (!existing) {
     cleanupTempUpload();
     return res.status(404).json({ error: 'Pengeluaran tidak ditemukan' });
   }
   if (existing.st_id) {
-    const oldSt = db.prepare('SELECT status, raw_status FROM surat_tugas WHERE id = ? AND user_id = ?').get(existing.st_id, userId);
+    const oldSt = db.prepare('SELECT status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(existing.st_id, userId);
     if (oldSt && isStFinishedBackend(oldSt)) {
       cleanupTempUpload();
       return res.status(400).json({ error: 'Pengeluaran pada ST yang sudah selesai tidak dapat diubah.' });
@@ -3251,7 +3232,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   }
 
   if (targetStId) {
-    const targetSt = db.prepare('SELECT id, status, raw_status FROM surat_tugas WHERE id = ? AND user_id = ?').get(targetStId, userId);
+    const targetSt = db.prepare('SELECT id, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(targetStId, userId);
     if (!targetSt) {
       cleanupTempUpload();
       return res.status(404).json({ error: 'Surat Tugas tujuan tidak ditemukan' });
@@ -3276,7 +3257,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   try {
     if (isUpdCategory(newCategory)) {
       const dupUpd = db.prepare(`
-        SELECT id FROM expenses
+        SELECT id FROM visible_expenses
         WHERE user_id = ? AND date = ? AND id != ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
         LIMIT 1
       `).get(userId, newDate, expenseId);
@@ -3343,7 +3324,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
 app.get('/api/st/:id/analysis', (req, res) => {
   const userId = req.authUserId;
   const stId = req.params.id;
-  const st = db.prepare('SELECT id FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  const st = db.prepare('SELECT id FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
 
   // Breakdown by WO
@@ -3352,20 +3333,20 @@ app.get('/api/st/:id/analysis', (req, res) => {
       CASE WHEN wo_number IS NULL OR wo_number = '' THEN 'Tanpa WO (Overhead)' ELSE wo_number END as wo,
       SUM(amount) as total_amount,
       COUNT(*) as count_items
-    FROM expenses
-    WHERE st_id = ?
+    FROM visible_expenses
+    WHERE st_id = ? AND user_id = ?
     GROUP BY wo
     ORDER BY total_amount DESC
-  `).all(stId);
+  `).all(stId, userId);
 
   // Breakdown by Category
   const catSummary = db.prepare(`
     SELECT category, SUM(amount) as total_amount, COUNT(*) as count_items
-    FROM expenses
-    WHERE st_id = ?
+    FROM visible_expenses
+    WHERE st_id = ? AND user_id = ?
     GROUP BY category
     ORDER BY total_amount DESC
-  `).all(stId);
+  `).all(stId, userId);
 
   res.json({ by_wo: woSummary, by_category: catSummary });
 });
@@ -3383,12 +3364,12 @@ function csvEscape(val) {
 app.get('/api/st/:id/export-csv', (req, res) => {
   const userId = req.authUserId;
   const stId = req.params.id;
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).send('ST not found');
 
   const expenses = db.prepare(`
     SELECT e.date, e.category, e.amount, e.keterangan, e.wo_number
-    FROM expenses e
+    FROM visible_expenses e
     WHERE e.st_id = ? AND e.user_id = ?
     ORDER BY e.date ASC, e.id ASC
   `).all(stId, userId);
@@ -3451,12 +3432,13 @@ app.get('/api/st/:id/export-csv', (req, res) => {
 app.get('/api/st/:id/check-completeness', (req, res) => {
   const userId = req.authUserId;
   const stId = Number(req.params.id);
-  const st = db.prepare('SELECT id, wo_required FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  const st = db.prepare('SELECT id, wo_required FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
   if (st.wo_required === 0 || st.wo_required === false) {
     return res.json({ missingWo: [], missingReceipt: [] });
   }
-  const exps = db.prepare('SELECT *, date AS dayDate, keterangan AS description FROM expenses WHERE st_id = ? ORDER BY date ASC, id ASC').all(stId);
+  const exps = db.prepare(`SELECT *, date AS dayDate, keterangan AS description FROM visible_expenses
+    WHERE st_id = ? AND user_id = ? ORDER BY date ASC, id ASC`).all(stId, userId);
   const missingWo = exps.filter(e => !e.wo_number || !String(e.wo_number).trim());
   const missingReceipt = exps.filter(e => {
     const cat = (e.category || '').trim();
@@ -3471,7 +3453,7 @@ app.get('/api/st/:id/check-completeness', (req, res) => {
 app.post('/api/st/:id/declare', (req, res) => {
   const userId = req.authUserId;
   const stId = Number(req.params.id);
-  const st = db.prepare('SELECT id, status FROM surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  const st = db.prepare('SELECT id, status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
 
   const stStatus = (st.status || '').toUpperCase();
@@ -3485,10 +3467,10 @@ app.post('/api/st/:id/declare', (req, res) => {
     SELECT e.date, e.category, e.wo_number, e.keterangan, e.receipt_path,
            w.job_description AS wo_job_description, w.unit_model AS wo_unit_model,
            w.serial_number AS wo_serial_number, w.customer AS wo_customer
-    FROM expenses e
+    FROM visible_expenses e
     LEFT JOIN work_orders w ON e.wo_number = w.wo_number AND w.user_id = ?
-    WHERE e.st_id = ?
-  `).all(userId, stId);
+    WHERE e.st_id = ? AND e.user_id = ?
+  `).all(userId, stId, userId);
   const missingKet = exps.filter(e => {
     const woDetail = [e.wo_job_description, e.wo_unit_model, e.wo_serial_number].filter(Boolean).join(' ');
     const woContext = [woDetail, e.wo_customer].filter(Boolean).join(' - ');

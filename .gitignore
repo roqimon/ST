@@ -7,5 +7,6 @@ uploads/
 Thumbs.db
 *.log
 .app-secret
+.app-secret.*.tmp
 .deepseek-key
 .env

@@ -66,7 +66,7 @@ export function initDatabase() {
 
     CREATE TABLE IF NOT EXISTS work_orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER DEFAULT 1,
+      user_id INTEGER,
       wo_number TEXT NOT NULL,
       customer TEXT,
       unit_model TEXT,
@@ -79,7 +79,7 @@ export function initDatabase() {
 
     CREATE TABLE IF NOT EXISTS expenses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER DEFAULT 1,
+      user_id INTEGER,
       st_id INTEGER,
       daily_plan_id INTEGER,
       date DATE NOT NULL,
@@ -280,7 +280,7 @@ export function initDatabase() {
     db.exec('ALTER TABLE work_orders ADD COLUMN serial_number TEXT;');
   }
   if (!woColumns.includes('user_id')) {
-    db.exec('ALTER TABLE work_orders ADD COLUMN user_id INTEGER DEFAULT 1;');
+    db.exec('ALTER TABLE work_orders ADD COLUMN user_id INTEGER;');
   }
   if (!woColumns.includes('detail_checked_at')) {
     db.exec('ALTER TABLE work_orders ADD COLUMN detail_checked_at DATETIME;');
@@ -297,7 +297,7 @@ export function initDatabase() {
       db.exec(`
         CREATE TABLE work_orders_new (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
-          user_id INTEGER DEFAULT 1,
+          user_id INTEGER,
           wo_number TEXT NOT NULL,
           customer TEXT,
           unit_model TEXT,
@@ -310,7 +310,7 @@ export function initDatabase() {
           UNIQUE(user_id, wo_number)
         );
         INSERT INTO work_orders_new (id, user_id, wo_number, customer, unit_model, serial_number, job_description, status, created_at, bp_created_at, detail_checked_at)
-        SELECT id, COALESCE(user_id, 1), wo_number, customer, unit_model, serial_number, job_description, status, created_at, COALESCE(bp_created_at, ''), detail_checked_at
+        SELECT id, user_id, wo_number, customer, unit_model, serial_number, job_description, status, created_at, COALESCE(bp_created_at, ''), detail_checked_at
         FROM work_orders;
         DROP TABLE work_orders;
         ALTER TABLE work_orders_new RENAME TO work_orders;
@@ -327,14 +327,6 @@ export function initDatabase() {
   const expColumns = db.prepare('PRAGMA table_info(expenses)').all().map(c => c.name);
   if (!expColumns.includes('user_id')) {
     db.exec('ALTER TABLE expenses ADD COLUMN user_id INTEGER;');
-    db.exec(`
-      UPDATE expenses
-      SET user_id = COALESCE(
-        (SELECT st.user_id FROM surat_tugas st WHERE st.id = expenses.st_id),
-        1
-      )
-      WHERE user_id IS NULL;
-    `);
   }
   if (!expColumns.includes('is_manual_non_st')) {
     db.exec('ALTER TABLE expenses ADD COLUMN is_manual_non_st INTEGER DEFAULT 0;');
@@ -407,10 +399,69 @@ export function initDatabase() {
     }
   }
 
-  // Auto-migration token_version pada users untuk mendukung invalidasi sesi/token
-  const userCols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
-  if (!userCols.includes('token_version')) {
-    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;');
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    if (!db.prepare('PRAGMA table_info(users)').all().some(col => col.name === 'offline_key')) {
+      db.exec(`
+        ALTER TABLE users ADD COLUMN offline_key TEXT;
+        ALTER TABLE users ADD COLUMN bp_account_id TEXT;
+        ALTER TABLE work_orders ADD COLUMN legacy_owner_id INTEGER;
+        ALTER TABLE expenses ADD COLUMN legacy_owner_id INTEGER;
+        ALTER TABLE surat_tugas ADD COLUMN bp_owner_verified INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE lembur_requests ADD COLUMN bp_owner_verified INTEGER NOT NULL DEFAULT 1;
+
+        UPDATE work_orders SET legacy_owner_id = user_id, user_id = NULL
+        WHERE user_id = 1 OR user_id NOT IN (SELECT id FROM users);
+
+        UPDATE expenses SET user_id = (SELECT user_id FROM surat_tugas WHERE id = expenses.st_id)
+        WHERE user_id IS NULL AND st_id IS NOT NULL;
+
+        UPDATE expenses SET legacy_owner_id = user_id, user_id = NULL
+        WHERE user_id NOT IN (SELECT id FROM users)
+           OR (st_id IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM surat_tugas st WHERE st.id = expenses.st_id AND st.user_id = expenses.user_id
+           ))
+           OR (daily_plan_id IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM daily_plans dp WHERE dp.id = expenses.daily_plan_id AND dp.st_id = expenses.st_id
+           ))
+           OR (user_id = 1 AND st_id IS NULL AND COALESCE(receipt_path, '') NOT GLOB '/uploads/u1_*');
+
+        UPDATE surat_tugas SET bp_owner_verified = 0 WHERE ess_form_id IS NOT NULL OR trim(COALESCE(raw_status, '')) != '';
+        UPDATE lembur_requests SET bp_owner_verified = 0 WHERE source = 'BP_ESS';
+        UPDATE pengajuan_st SET detail_json = NULL WHERE source = 'BP_ESS';
+        UPDATE users SET fullname = bp_login, dept = NULL
+        WHERE bp_login IS NOT NULL AND lower(trim(COALESCE(nrp, ''))) != lower(trim(bp_login));
+        UPDATE users SET bp_cookies = NULL, bp_cookies_updated_at = NULL, nrp = NULLIF(bp_login, '');
+        DELETE FROM ess_form_schemas;
+      `);
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token_hash TEXT PRIMARY KEY,
+        session_id TEXT UNIQUE NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_bp_account_id ON users(bp_account_id) WHERE bp_account_id IS NOT NULL;
+      CREATE VIEW IF NOT EXISTS visible_surat_tugas AS SELECT * FROM surat_tugas WHERE bp_owner_verified = 1;
+      CREATE VIEW IF NOT EXISTS visible_expenses AS
+        SELECT e.* FROM expenses e WHERE e.user_id IS NOT NULL AND (
+          e.st_id IS NULL OR EXISTS (SELECT 1 FROM visible_surat_tugas st WHERE st.id = e.st_id AND st.user_id = e.user_id)
+        ) AND (
+          e.daily_plan_id IS NULL OR EXISTS (SELECT 1 FROM daily_plans dp WHERE dp.id = e.daily_plan_id AND dp.st_id = e.st_id)
+        );
+      CREATE VIEW IF NOT EXISTS visible_pengajuan_st AS
+        SELECT p.* FROM pengajuan_st p JOIN users u ON u.id = p.user_id
+        WHERE COALESCE(p.source, 'LOCAL') != 'BP_ESS' OR lower(trim(p.nrp)) = lower(trim(u.bp_login));
+      CREATE VIEW IF NOT EXISTS visible_lembur_requests AS SELECT * FROM lembur_requests WHERE bp_owner_verified = 1;
+      CREATE VIEW IF NOT EXISTS visible_bp_attendance AS
+        SELECT a.* FROM bp_attendance a JOIN users u ON u.id = a.user_id WHERE a.bp_employee_id = u.bp_account_id;
+    `);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
   }
 
   // Indexes untuk menjaga query tetap cepat seiring bertambahnya data
@@ -476,15 +527,6 @@ export function initDatabase() {
     for (const [d, name] of defaultHolidays) {
       insHol.run(d, name);
     }
-  }
-
-  // Default demo user if empty
-  const userCheck = db.prepare('SELECT COUNT(*) as count FROM users').get();
-  if (userCheck.count === 0) {
-    db.prepare(`
-      INSERT INTO users (username, fullname, bp_login, bp_password)
-      VALUES (?, ?, ?, ?)
-    `).run('mekanik', 'Mekanik Lapangan', '', '');
   }
 
   // Idempotency keys untuk mencegah data ganda saat retry / sinyal putus-nyambung

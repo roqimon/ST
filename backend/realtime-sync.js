@@ -1,6 +1,6 @@
 // SSE Hub + Staggered Background Sync Queue + Manual Priority Control
 
-const sseClientsByUser = new Map(); // userId -> Set<ServerResponse>
+const sseClientsByUser = new Map(); // userId -> Map<ServerResponse, sessionId>
 const authBackoffUsers = new Set(); // userId with repeated/invalid BP credentials
 
 const MAX_MANUAL_CONCURRENT = 3;
@@ -15,23 +15,24 @@ let activeBgCount = 0;
 const bgQueue = []; // Array<{ userId, fastOnly, sessionPoolSize, syncFn }>
 const bgQueuedKeys = new Set(); // `${userId}:${fastOnly ? 'fast' : 'full'}`
 
-export function registerSseClient(userId, res) {
+export function registerSseClient(userId, sessionId, isActive, res) {
   const uid = Number(userId);
   if (!sseClientsByUser.has(uid)) {
-    sseClientsByUser.set(uid, new Set());
+    sseClientsByUser.set(uid, new Map());
   }
   const clients = sseClientsByUser.get(uid);
-  clients.add(res);
+  clients.set(res, { sessionId, isActive });
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
+    'Cache-Control': 'no-store, no-transform',
     'Connection': 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
   res.write(`event: connected\ndata: ${JSON.stringify({ userId: uid, ts: Date.now() })}\n\n`);
 
   const heartbeat = setInterval(() => {
+    if (!isActive()) return res.end();
     if (!res.writableEnded) {
       res.write(': ping\n\n');
     }
@@ -55,7 +56,11 @@ export function broadcastUserEvent(userId, eventName, payload = {}) {
   if (!clients || clients.size === 0) return;
 
   const msg = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of clients) {
+  for (const [res, { isActive }] of clients) {
+    if (!isActive()) {
+      res.end();
+      continue;
+    }
     if (!res.writableEnded) {
       try {
         res.write(msg);
@@ -72,13 +77,21 @@ export function getOnlineUserIds() {
 
 export function closeAllSseClients() {
   for (const clients of sseClientsByUser.values()) {
-    for (const res of clients) {
+    for (const res of clients.keys()) {
       try {
         res.end();
       } catch {}
     }
   }
   sseClientsByUser.clear();
+}
+
+export function closeSessionSseClients(userId, sessionId) {
+  const clients = sseClientsByUser.get(Number(userId));
+  if (!clients) return;
+  for (const [res, client] of clients) {
+    if (client.sessionId === sessionId) res.end();
+  }
 }
 
 export function markUserAuthError(userId) {
@@ -174,7 +187,7 @@ export function startSyncSchedulers({ db, executeUserSync }) {
       setTimeout(() => {
         if (!getOnlineUserIds().includes(uid)) return;
         enqueueBackgroundSync(uid, { fastOnly: true }, () =>
-          executeUserSync(uid, undefined, undefined, { fastOnly: true, sessionPoolSize: 2 })
+          executeUserSync(uid, { fastOnly: true, sessionPoolSize: 2 })
         );
       }, idx * 400);
     });
@@ -193,7 +206,7 @@ export function startSyncSchedulers({ db, executeUserSync }) {
                (SELECT COUNT(*) FROM work_orders w WHERE w.user_id = u.id) AS wo_cnt,
                (SELECT COUNT(*) FROM surat_tugas s WHERE s.user_id = u.id) AS st_cnt
         FROM users u
-        WHERE u.bp_login IS NOT NULL AND u.bp_login != ''
+        WHERE u.bp_account_id IS NOT NULL AND u.bp_login IS NOT NULL AND u.bp_login != ''
           AND u.bp_password IS NOT NULL AND u.bp_password != ''
       `).all();
 
@@ -205,8 +218,6 @@ export function startSyncSchedulers({ db, executeUserSync }) {
         enqueueBackgroundSync(user.id, { fastOnly: isEmptyAccount }, () =>
           executeUserSync(
             user.id,
-            undefined,
-            undefined,
             isEmptyAccount ? { fastOnly: true, sessionPoolSize: 2 } : { forceFull: true, sessionPoolSize: 4 }
           )
         );

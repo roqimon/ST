@@ -1,7 +1,7 @@
 // Offline Cache & Expense Outbox Queue (IndexedDB) for ST Bina Pertiwi PWA
 (function initStOfflineModule() {
   const DB_NAME = 'st_bp_offline_v1';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORE_CACHE = 'kv_cache';
   const STORE_OUTBOX = 'expense_outbox';
   const MEMORY_CACHE = new Map();
@@ -11,25 +11,50 @@
   let periodicTimer = null;
   const listeners = new Set();
 
-  function getActiveUserId() {
-    try {
-      const u = typeof window.getStUser === 'function'
-        ? window.getStUser()
-        : JSON.parse(localStorage.getItem('st_user') || 'null');
-      return u && u.id ? Number(u.id) : 0;
-    } catch {
-      return 0;
-    }
+  function activeSession() {
+    const session = window.getStSession?.();
+    const userId = Number(window.getStUser?.()?.id);
+    return session && userId > 0 ? { ...session, userId } : null;
   }
 
-  function hasValidSession() {
-    try {
-      const uid = getActiveUserId();
-      const token = localStorage.getItem('st_token');
-      return Boolean(uid > 0 && token);
-    } catch {
-      return false;
+  function sameSession(session) {
+    const current = activeSession();
+    return Boolean(current && session && current.id === session.id && current.userId === session.userId);
+  }
+
+  function requireSession(session) {
+    if (!sameSession(session)) throw new DOMException('Sesi berubah.', 'AbortError');
+  }
+
+  let encryptionKey;
+  const decodeBase64Url = value => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const encodeBase64Url = value => btoa(String.fromCharCode(...value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const importKey = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+  async function getEncryptionKey(session) {
+    requireSession(session);
+    if (encryptionKey?.sessionId === session.id) return encryptionKey.key;
+    const encoded = await window.getStOfflineKey?.(session);
+    requireSession(session);
+    if (!encoded || !globalThis.crypto?.subtle) {
+      throw new Error('Penyimpanan offline terkunci. Hubungkan perangkat dan masuk kembali.');
     }
+    const key = await importKey(decodeBase64Url(encoded));
+    requireSession(session);
+    encryptionKey = { sessionId: session.id, key };
+    return key;
+  }
+
+  async function seal(key, label, data) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(label) }, key, data);
+    return { iv, sealed };
+  }
+
+  function unseal(key, label, record) {
+    return crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: record.iv, additionalData: new TextEncoder().encode(label) }, key, record.sealed
+    );
   }
 
   function generateIdemKey() {
@@ -52,13 +77,20 @@
           if (!db.objectStoreNames.contains(STORE_CACHE)) {
             db.createObjectStore(STORE_CACHE, { keyPath: 'key' });
           }
+          if (event.oldVersion === 1) {
+            event.target.transaction.objectStore(STORE_CACHE).clear();
+          }
           if (!db.objectStoreNames.contains(STORE_OUTBOX)) {
             const store = db.createObjectStore(STORE_OUTBOX, { keyPath: 'id' });
             store.createIndex('userId', 'userId', { unique: false });
           }
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          req.result.onversionchange = () => req.result.close();
+          resolve(req.result);
+        };
         req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
       } catch {
         resolve(null);
       }
@@ -73,36 +105,64 @@
     });
   }
 
-  async function cacheSet(name, value) {
-    const uid = getActiveUserId();
-    if (!uid) return;
-    const key = `${uid}:${name}`;
-    const record = { key, value, updatedAt: Date.now() };
-    MEMORY_CACHE.set(key, record);
-    const db = await openDb();
-    if (!db) return;
+  function idbCommit(tx) {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error('Penyimpanan lokal dibatalkan.'));
+    });
+  }
+
+  async function cacheSet(name, value, session = activeSession()) {
+    if (!sameSession(session)) return;
+    const key = `${session.userId}:${name}`;
+    MEMORY_CACHE.set(key, { value, updatedAt: Date.now() });
     try {
+      const db = await openDb();
+      if (!db) return;
+      const cipher = await getEncryptionKey(session);
+      const payload = await seal(cipher, `cache:${key}`, new TextEncoder().encode(JSON.stringify(value)));
+      requireSession(session);
       const tx = db.transaction(STORE_CACHE, 'readwrite');
-      await idbRequest(tx.objectStore(STORE_CACHE).put(record));
+      tx.objectStore(STORE_CACHE).put({ key, ...payload, updatedAt: Date.now() });
+      await idbCommit(tx);
     } catch {}
   }
 
-  async function cacheGet(name) {
-    const uid = getActiveUserId();
-    if (!uid) return null;
-    const key = `${uid}:${name}`;
+  async function cacheGet(name, session) {
+    requireSession(session);
+    const key = `${session.userId}:${name}`;
+    const inMemory = MEMORY_CACHE.get(key);
+    if (inMemory) return inMemory;
     const db = await openDb();
-    if (db) {
-      try {
-        const tx = db.transaction(STORE_CACHE, 'readonly');
-        const record = await idbRequest(tx.objectStore(STORE_CACHE).get(key));
-        if (record) {
-          MEMORY_CACHE.set(key, record);
-          return record;
-        }
-      } catch {}
+    try {
+      if (!db) return null;
+      const tx = db.transaction(STORE_CACHE, 'readonly');
+      const record = await idbRequest(tx.objectStore(STORE_CACHE).get(key));
+      if (record?.sealed) {
+        const cipher = await getEncryptionKey(session);
+        const raw = await unseal(cipher, `cache:${key}`, record);
+        requireSession(session);
+        const decoded = { value: JSON.parse(new TextDecoder().decode(raw)), updatedAt: record.updatedAt };
+        MEMORY_CACHE.set(key, decoded);
+        return decoded;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
     }
-    return MEMORY_CACHE.get(key) || null;
+    requireSession(session);
+    return null;
+  }
+
+  async function forgetCachedData(userId) {
+    MEMORY_CACHE.clear();
+    encryptionKey = null;
+    if (!userId) return;
+    const db = await openDb();
+    if (!db) return;
+    const prefix = `${userId}:`;
+    const tx = db.transaction(STORE_CACHE, 'readwrite');
+    tx.objectStore(STORE_CACHE).delete(IDBKeyRange.bound(prefix, `${userId};`, false, true));
+    await idbCommit(tx);
   }
 
   async function fetchWithTimeout(input, init = {}, timeoutMs = 10000) {
@@ -128,8 +188,10 @@
   }
 
   async function fetchJsonWithCache(url, cacheName, { timeoutMs = 9000 } = {}) {
+    const session = activeSession();
+    requireSession(session);
     if (navigator.onLine === false) {
-      const cached = await cacheGet(cacheName);
+      const cached = await cacheGet(cacheName, session);
       if (cached) return { data: cached.value, fromCache: true, updatedAt: cached.updatedAt };
       throw new Error('Tidak ada koneksi internet dan cache belum tersedia.');
     }
@@ -138,7 +200,9 @@
       const res = await fetchWithTimeout(url, {}, timeoutMs);
       if (res.ok) {
         const data = await res.json();
-        await cacheSet(cacheName, data);
+        requireSession(session);
+        await cacheSet(cacheName, data, session);
+        requireSession(session);
         return { data, fromCache: false, updatedAt: Date.now() };
       }
       if (!isTransientStatus(res.status) && res.status < 500) {
@@ -147,61 +211,143 @@
         err.status = res.status;
         throw err;
       }
-      const cached = await cacheGet(cacheName);
+      const cached = await cacheGet(cacheName, session);
       if (cached) return { data: cached.value, fromCache: true, updatedAt: cached.updatedAt };
       throw new Error(`Server error (${res.status})`);
     } catch (err) {
       if (err && err.status && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
         throw err;
       }
-      const cached = await cacheGet(cacheName);
+      const cached = await cacheGet(cacheName, session);
       if (cached) return { data: cached.value, fromCache: true, updatedAt: cached.updatedAt };
       throw err;
     }
   }
 
-  async function putOutboxRecord(record) {
+  async function sealOutboxRecord(record, key) {
+    const { id, userId, receiptBlob, ...data } = record;
+    const label = `outbox:${userId}:${id}`;
+    const sealed = await seal(key, label, new TextEncoder().encode(JSON.stringify(data)));
+    const receipt = receiptBlob ? await seal(key, `${label}:receipt`, await receiptBlob.arrayBuffer()) : null;
+    return { id, userId, ...sealed, receipt };
+  }
+
+  async function putOutboxRecord(record, session) {
+    requireSession(session);
+    if (record.userId !== session.userId) throw new Error('Pengeluaran berasal dari akun lain.');
     const db = await openDb();
     if (!db) throw new Error('Penyimpanan lokal IndexedDB tidak tersedia di perangkat ini.');
+    const key = await getEncryptionKey(session);
+    const sealed = await sealOutboxRecord(record, key);
+    requireSession(session);
     const tx = db.transaction(STORE_OUTBOX, 'readwrite');
-    await idbRequest(tx.objectStore(STORE_OUTBOX).put(record));
+    tx.objectStore(STORE_OUTBOX).put(sealed);
+    await idbCommit(tx);
   }
 
-  async function deleteOutboxRecord(id) {
+  let legacyProtection;
+  function protectLegacyOutbox() {
+    const session = activeSession();
+    if (!session || !navigator.onLine) return Promise.resolve();
+    if (legacyProtection) return legacyProtection;
+    legacyProtection = (async () => {
+      const db = await openDb();
+      if (!db) return;
+      const tx = db.transaction(STORE_OUTBOX, 'readonly');
+      const legacy = [];
+      await new Promise((resolve, reject) => {
+        const request = tx.objectStore(STORE_OUTBOX).openCursor();
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return resolve();
+          const row = cursor.value;
+          if (!row.sealed && row.userId !== session.userId) legacy.push(row);
+          cursor.continue();
+        };
+      });
+      for (const record of legacy) {
+        requireSession(session);
+        const raw = crypto.getRandomValues(new Uint8Array(32));
+        const res = await fetchWithTimeout('/api/auth/legacy-outbox-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: record.userId, itemId: record.id, key: encodeBase64Url(raw) }),
+        });
+        if (res.status === 400 || res.status === 404) continue;
+        if (!res.ok) throw new Error('Gagal melindungi antrean offline lama.');
+        const wrappedKey = await res.json();
+        const sealed = await sealOutboxRecord(record, await importKey(raw));
+        requireSession(session);
+        const store = db.transaction(STORE_OUTBOX, 'readwrite').objectStore(STORE_OUTBOX);
+        const current = await idbRequest(store.get(record.id));
+        if (sameSession(session) && current?.userId === record.userId && !current.sealed) {
+          await idbRequest(store.put({ ...sealed, wrappedKey }));
+        }
+      }
+    })().catch(err => {
+      legacyProtection = null;
+      throw err;
+    });
+    return legacyProtection;
+  }
+
+  async function deleteOutboxRecord(id, session) {
+    requireSession(session);
     const db = await openDb();
+    requireSession(session);
     if (!db) return;
     const tx = db.transaction(STORE_OUTBOX, 'readwrite');
-    await idbRequest(tx.objectStore(STORE_OUTBOX).delete(id));
+    const store = tx.objectStore(STORE_OUTBOX);
+    const record = await idbRequest(store.get(id));
+    if (sameSession(session) && record?.userId === session.userId) await idbRequest(store.delete(id));
   }
 
-  async function getOutboxItems(userIdOverride = null) {
-    const uid = userIdOverride || getActiveUserId();
-    if (!uid) return [];
+  async function getOutboxItems(session = activeSession()) {
+    if (!sameSession(session)) return [];
     const db = await openDb();
-    if (!db) return [];
-    try {
-      const tx = db.transaction(STORE_OUTBOX, 'readonly');
-      const idx = tx.objectStore(STORE_OUTBOX).index('userId');
-      const list = await idbRequest(idx.getAll(uid));
-      return (Array.isArray(list) ? list : []).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    } catch {
-      return [];
+    if (!db || !sameSession(session)) return [];
+    const tx = db.transaction(STORE_OUTBOX, 'readonly');
+    const idx = tx.objectStore(STORE_OUTBOX).index('userId');
+    const rows = await idbRequest(idx.getAll(session.userId));
+    if (!rows.length || !sameSession(session)) return [];
+    const key = await getEncryptionKey(session);
+    const items = [];
+    for (const row of rows) {
+      requireSession(session);
+      if (!row.sealed) {
+        await putOutboxRecord(row, session);
+        items.push(row);
+        continue;
+      }
+      const label = `outbox:${row.userId}:${row.id}`;
+      const itemKey = row.wrappedKey ? await importKey(await unseal(key, `outbox-wrap:${row.userId}:${row.id}`, {
+        iv: decodeBase64Url(row.wrappedKey.iv), sealed: decodeBase64Url(row.wrappedKey.sealed),
+      })) : key;
+      const raw = await unseal(itemKey, label, row);
+      const data = JSON.parse(new TextDecoder().decode(raw));
+      const receipt = row.receipt && await unseal(itemKey, `${label}:receipt`, row.receipt);
+      items.push({ ...data, id: row.id, userId: row.userId,
+        receiptBlob: receipt ? new Blob([receipt], { type: data.receiptType }) : null });
     }
+    requireSession(session);
+    return items.sort((a, b) => a.createdAt - b.createdAt);
   }
 
   async function recoverStaleSyncingItems() {
-    const items = await getOutboxItems();
+    const session = activeSession();
+    const items = await getOutboxItems(session);
     let changed = false;
     const now = Date.now();
     for (const item of items) {
       if (item.status === 'syncing') {
         item.status = 'pending';
         item.updatedAt = now;
-        await putOutboxRecord(item);
+        await putOutboxRecord(item, session);
         changed = true;
       }
     }
-    if (changed) notifyListeners({ type: 'outbox-updated' });
+    if (changed && sameSession(session)) notifyListeners({ type: 'outbox-updated' });
   }
 
   function registerAndroidBgSync() {
@@ -230,7 +376,9 @@
     return fd;
   }
 
-  async function sendOutboxItem(item) {
+  async function sendOutboxItem(item, session) {
+    requireSession(session);
+    if (item.userId !== session.userId) throw new Error('Pengeluaran berasal dari akun lain.');
     const fd = buildFormDataFromOutboxItem(item);
     const timeoutMs = item.receiptBlob ? 25000 : 12000;
     const res = await fetchWithTimeout(item.endpoint || '/api/expenses', {
@@ -256,7 +404,8 @@
   }
 
   async function submitExpense({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
-    const userId = getActiveUserId();
+    const session = activeSession();
+    const userId = session?.userId;
     if (!userId) {
       throw new Error('Sesi pengguna tidak ditemukan. Silakan login terlebih dahulu.');
     }
@@ -312,7 +461,7 @@
     };
 
     // Write-ahead ke IndexedDB agar aman jika sinyal putus / browser mati / 401 reload
-    await putOutboxRecord(item);
+    await putOutboxRecord(item, session);
 
     if (navigator.onLine === false) {
       registerAndroidBgSync();
@@ -321,9 +470,9 @@
     }
 
     try {
-      const result = await sendOutboxItem(item);
+      const result = await sendOutboxItem(item, session);
       if (result.ok) {
-        await deleteOutboxRecord(item.id);
+        await deleteOutboxRecord(item.id, session);
         notifyListeners({ type: 'outbox-updated' });
         return { queued: false, data: result.data };
       }
@@ -331,13 +480,13 @@
       if (result.status === 401) {
         item.status = 'pending';
         item.updatedAt = Date.now();
-        await putOutboxRecord(item);
+        await putOutboxRecord(item, session);
         notifyListeners({ type: 'outbox-updated' });
         return { queued: true, reason: 'auth', item };
       }
 
       if (!result.transient && result.status >= 400 && result.status < 500) {
-        await deleteOutboxRecord(item.id);
+        await deleteOutboxRecord(item.id, session);
         notifyListeners({ type: 'outbox-updated' });
         const valErr = new Error(result.error);
         valErr.isValidationError = true;
@@ -347,11 +496,12 @@
       item.status = 'pending';
       item.retryCount = (item.retryCount || 0) + 1;
       item.updatedAt = Date.now();
-      await putOutboxRecord(item);
+      await putOutboxRecord(item, session);
       registerAndroidBgSync();
       notifyListeners({ type: 'outbox-updated' });
       return { queued: true, reason: 'network', item };
     } catch (err) {
+      if (!sameSession(session)) return { queued: true, reason: 'auth', item };
       if (err && err.isValidationError) {
         throw err;
       }
@@ -359,7 +509,7 @@
       item.status = 'pending';
       item.retryCount = (item.retryCount || 0) + 1;
       item.updatedAt = Date.now();
-      await putOutboxRecord(item);
+      await putOutboxRecord(item, session);
       registerAndroidBgSync();
       notifyListeners({ type: 'outbox-updated' });
       return { queued: true, reason: 'network', item };
@@ -368,13 +518,14 @@
 
   async function flushOutbox({ manual = false } = {}) {
     if (flushPromise) return flushPromise;
+    const session = activeSession();
     flushPromise = (async () => {
-      if (!hasValidSession() || navigator.onLine === false) {
-        const items = await getOutboxItems();
+      if (!session || navigator.onLine === false) {
+        const items = await getOutboxItems(session);
         return { synced: 0, remaining: items.length };
       }
 
-      const items = await getOutboxItems();
+      const items = await getOutboxItems(session);
       const targets = items.filter((it) => it.status === 'pending' || it.status === 'syncing' || (manual && it.status === 'failed'));
       if (targets.length === 0) {
         return { synced: 0, remaining: items.length };
@@ -385,19 +536,19 @@
       notifyListeners({ type: 'sync-start', total: targets.length });
 
       for (const item of targets) {
-        if (navigator.onLine === false) {
+        if (!sameSession(session) || navigator.onLine === false) {
           stoppedByNetwork = true;
           break;
         }
         item.status = 'syncing';
         item.updatedAt = Date.now();
-        await putOutboxRecord(item);
+        await putOutboxRecord(item, session);
         notifyListeners({ type: 'outbox-updated' });
 
         try {
-          const result = await sendOutboxItem(item);
+          const result = await sendOutboxItem(item, session);
           if (result.ok) {
-            await deleteOutboxRecord(item.id);
+            await deleteOutboxRecord(item.id, session);
             synced += 1;
             notifyListeners({ type: 'outbox-updated' });
             continue;
@@ -405,34 +556,35 @@
           if (result.status === 401) {
             item.status = 'pending';
             item.updatedAt = Date.now();
-            await putOutboxRecord(item);
+            await putOutboxRecord(item, session);
             break;
           }
           if (!result.transient && result.status >= 400 && result.status < 500) {
             item.status = 'failed';
             item.error = result.error;
             item.updatedAt = Date.now();
-            await putOutboxRecord(item);
+            await putOutboxRecord(item, session);
             notifyListeners({ type: 'outbox-updated' });
             continue;
           }
           item.status = 'pending';
           item.retryCount = (item.retryCount || 0) + 1;
           item.updatedAt = Date.now();
-          await putOutboxRecord(item);
+          await putOutboxRecord(item, session);
           stoppedByNetwork = true;
           break;
         } catch {
+          if (!sameSession(session)) break;
           item.status = 'pending';
           item.retryCount = (item.retryCount || 0) + 1;
           item.updatedAt = Date.now();
-          await putOutboxRecord(item);
+          await putOutboxRecord(item, session);
           stoppedByNetwork = true;
           break;
         }
       }
 
-      const remainingList = await getOutboxItems();
+      const remainingList = await getOutboxItems(session);
       notifyListeners({
         type: 'sync-end',
         synced,
@@ -447,18 +599,19 @@
   }
 
   async function removeOutboxItem(id) {
-    await deleteOutboxRecord(id);
+    await deleteOutboxRecord(id, activeSession());
     notifyListeners({ type: 'outbox-updated' });
   }
 
   async function retryOutboxItem(id) {
-    const items = await getOutboxItems();
+    const session = activeSession();
+    const items = await getOutboxItems(session);
     const target = items.find((it) => it.id === id);
     if (!target) return { synced: 0, remaining: items.length };
     target.status = 'pending';
     target.error = '';
     target.updatedAt = Date.now();
-    await putOutboxRecord(target);
+    await putOutboxRecord(target, session);
     notifyListeners({ type: 'outbox-updated' });
     return flushOutbox({ manual: true });
   }
@@ -538,13 +691,16 @@
   }
 
   function startAutoSyncListeners() {
+    void openDb();
+    protectLegacyOutbox().catch(() => {});
     recoverStaleSyncingItems().then(() => {
-      if (navigator.onLine !== false && hasValidSession()) {
+      if (navigator.onLine !== false && activeSession()) {
         flushOutbox().catch(() => {});
       }
-    });
+    }).catch(() => {});
 
     window.addEventListener('online', () => {
+      protectLegacyOutbox().catch(() => {});
       notifyListeners({ type: 'network-change', online: true });
       flushOutbox().catch(() => {});
     });
@@ -552,7 +708,7 @@
       notifyListeners({ type: 'network-change', online: false });
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && navigator.onLine !== false && hasValidSession()) {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false && activeSession()) {
         flushOutbox().catch(() => {});
       }
     });
@@ -564,12 +720,9 @@
       });
     }
     if (!periodicTimer) {
-      periodicTimer = setInterval(async () => {
-        if (navigator.onLine !== false && hasValidSession()) {
-          const items = await getOutboxItems();
-          if (items.some((it) => it.status === 'pending')) {
-            flushOutbox().catch(() => {});
-          }
+      periodicTimer = setInterval(() => {
+        if (navigator.onLine !== false && activeSession()) {
+          flushOutbox().catch(() => {});
         }
       }, 30000);
     }
@@ -583,7 +736,8 @@
 
   window.stOffline = {
     cacheSet,
-    cacheGet,
+    forgetCachedData,
+    protectLegacyOutbox,
     fetchWithTimeout,
     fetchJsonWithCache,
     submitExpense,

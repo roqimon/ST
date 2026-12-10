@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { authenticateBP } from './bp-sync.js';
+import { authenticateBP, extractAuthenticatedBitrixUserId, isBpOwner, resolveSafeBpUrl } from './bp-sync.js';
 import {
   fetchAttendanceWithPlaywright,
   fetchLemburHistoryWithPlaywright,
@@ -69,15 +69,15 @@ function isLoginHtml(html) {
   );
 }
 
-async function getFreshCookies(username, password) {
+async function getFreshCookies(username, password, accountId) {
   if (!username || !password) {
     throw new Error('AUTH_EXPIRED: Sesi BP NET berakhir dan kredensial login BP belum diatur.');
   }
   const cleanUser = String(username).trim();
   const credHash = crypto.createHash('sha256').update(String(password)).digest('hex').slice(0, 16);
-  const key = `${cleanUser.toLowerCase()}:${credHash}`;
+  const key = `${accountId || ""}:${cleanUser}:${credHash}`;
   if (!inFlightReauth.has(key)) {
-    const p = authenticateBP(cleanUser, password).finally(() => {
+    const p = authenticateBP(cleanUser, password, accountId).finally(() => {
       inFlightReauth.delete(key);
     });
     inFlightReauth.set(key, p);
@@ -99,21 +99,22 @@ async function fetchHtml(url, cookies, timeoutMs = 20000) {
   return resp.text();
 }
 
-async function fetchAuthedHtml(url, { cookies, username, password }, timeoutMs = 20000) {
+async function fetchAuthedHtml(url, { cookies, username, password, accountId }, timeoutMs = 20000) {
   let activeCookies = cookies || '';
   let refreshedCookies = null;
 
+  const hasIdentity = html => !accountId || extractAuthenticatedBitrixUserId(html) === accountId;
   if (activeCookies) {
     const html = await fetchHtml(url, activeCookies, timeoutMs);
-    if (!isLoginHtml(html)) {
+    if (!isLoginHtml(html) && hasIdentity(html)) {
       return { html, activeCookies, refreshedCookies };
     }
   }
 
-  activeCookies = await getFreshCookies(username, password);
+  activeCookies = await getFreshCookies(username, password, accountId);
   refreshedCookies = activeCookies;
   const html = await fetchHtml(url, activeCookies, timeoutMs);
-  if (isLoginHtml(html)) {
+  if (isLoginHtml(html) || !hasIdentity(html)) {
     throw new Error('AUTH_FAILED: Gagal login ke portal BP NET dengan kredensial tersimpan.');
   }
   return { html, activeCookies, refreshedCookies };
@@ -153,17 +154,7 @@ function parseAttendanceGridHtml(rawHtml) {
   const periodTitleMatch = html.match(/class="[^"]*\btimeman-top-title\b[^"]*"[^>]*>([\s\S]*?)<\/(?:div|span|h\d)>/i);
   const periodTitle = stripTags(periodTitleMatch?.[1] || '');
 
-  let selfBpEmployeeId = '';
-  const userBlockMatch = html.match(/id="user-block"[^>]*data-user-id="(\d+)"/i);
-  if (userBlockMatch) selfBpEmployeeId = userBlockMatch[1];
-  if (!selfBpEmployeeId) {
-    const bxMatch = html.match(/['"]USER_ID['"]\s*:\s*['"]?(\d+)['"]?/);
-    if (bxMatch && bxMatch[1] !== '0') selfBpEmployeeId = bxMatch[1];
-  }
-  if (!selfBpEmployeeId) {
-    const hrefMatch = html.match(/\/company\/personal\/user\/(\d+)\//i);
-    if (hrefMatch) selfBpEmployeeId = hrefMatch[1];
-  }
+  const selfBpEmployeeId = extractAuthenticatedBitrixUserId(html);
 
   const selfNameMatch =
     html.match(/<[^>]*id="user-name"[^>]*>([\s\S]*?)<\/[^>]+>/i) ||
@@ -358,6 +349,7 @@ export async function fetchAttendanceFast({
   includeDetails = false,
   maxDetails = 31,
   selfOnly = false,
+  accountId = '',
 } = {}) {
   const fromDmy = toBitrixDmy(from);
   const toDmy = toBitrixDmy(to);
@@ -376,7 +368,7 @@ export async function fetchAttendanceFast({
   let activeCookies;
   let refreshedCookies = null;
   try {
-    const res = await fetchAuthedHtml(targetUrl, { cookies, username, password }, 20000);
+    const res = await fetchAuthedHtml(targetUrl, { cookies, username, password, accountId }, 20000);
     html = res.html;
     activeCookies = res.activeCookies;
     refreshedCookies = res.refreshedCookies;
@@ -391,6 +383,7 @@ export async function fetchAttendanceFast({
       includeDetails,
       maxDetails,
       selfOnly,
+      accountId,
     });
   }
 
@@ -405,25 +398,15 @@ export async function fetchAttendanceFast({
       includeDetails,
       maxDetails,
       selfOnly,
+      accountId,
     });
   }
 
   if (selfOnly) {
-    const targetId = String(parsed.selfBpEmployeeId || '').trim();
-    const targetName = String(parsed.selfName || '').trim().toLowerCase();
-    const multiEmployee = parsed.employees.length > 1;
-    if (targetId || targetName) {
-      const matchesSelf = (row) => {
-        if (targetId && row.bp_employee_id) return String(row.bp_employee_id) === targetId;
-        if (targetName && row.employee_name) return row.employee_name.trim().toLowerCase() === targetName;
-        return !multiEmployee;
-      };
-      parsed.employees = parsed.employees.filter(matchesSelf);
-      parsed.records = parsed.records.filter(matchesSelf);
-    } else if (multiEmployee) {
-      parsed.employees = [];
-      parsed.records = [];
-    }
+    const ownId = accountId && parsed.selfBpEmployeeId === accountId ? accountId : '';
+    const matchesSelf = row => Boolean(ownId) && String(row.bp_employee_id) === ownId;
+    parsed.employees = parsed.employees.filter(matchesSelf);
+    parsed.records = parsed.records.filter(matchesSelf);
   }
 
   if (includeDetails && parsed.records.length > 0) {
@@ -572,18 +555,17 @@ export async function fetchLemburHistoryFast({
   periode = '',
   maxDetails = 20,
   selfOnly = true,
-  selfNrp = '',
+  accountId = '',
   pageOneOnly = false,
   targetNoRegistrasi = '',
 } = {}) {
   const targetPeriode = String(periode || '').trim().toLowerCase();
-  const targetNrp = String(selfNrp || '').trim();
 
   let firstHtml;
   let activeCookies;
   let refreshedCookies = null;
   try {
-    const res = await fetchAuthedHtml(LIST_LEMBUR_URL, { cookies, username, password }, 20000);
+    const res = await fetchAuthedHtml(LIST_LEMBUR_URL, { cookies, username, password, accountId }, 20000);
     firstHtml = res.html;
     activeCookies = res.activeCookies;
     refreshedCookies = res.refreshedCookies;
@@ -596,10 +578,15 @@ export async function fetchLemburHistoryFast({
       periode,
       maxDetails,
       selfOnly,
-      selfNrp,
+      accountId,
+      pageOneOnly,
+      targetNoRegistrasi,
     });
   }
 
+  if (selfOnly && (!accountId || extractAuthenticatedBitrixUserId(firstHtml) !== accountId)) {
+    throw new Error('AUTH_FAILED: Identitas portal BP untuk riwayat lembur tidak dapat diverifikasi.');
+  }
   const firstPage = parseLemburListHtml(firstHtml);
   if (!firstPage.hasGridMarkup) {
     return fetchLemburHistoryWithPlaywright({
@@ -609,7 +596,9 @@ export async function fetchLemburHistoryFast({
       periode,
       maxDetails,
       selfOnly,
-      selfNrp,
+      accountId,
+      pageOneOnly,
+      targetNoRegistrasi,
     });
   }
 
@@ -618,8 +607,8 @@ export async function fetchLemburHistoryFast({
     const visitedPages = new Set([LIST_LEMBUR_URL]);
     const extraUrls = [];
     for (const relUrl of firstPage.pageUrls) {
-      const fullUrl = relUrl.startsWith('http') ? relUrl : `${BASE_URL}${relUrl}`;
-      if (visitedPages.has(fullUrl)) continue;
+      const fullUrl = resolveSafeBpUrl(relUrl, '/ess/');
+      if (!fullUrl || visitedPages.has(fullUrl)) continue;
       visitedPages.add(fullUrl);
       extraUrls.push(fullUrl);
     }
@@ -635,20 +624,10 @@ export async function fetchLemburHistoryFast({
     }
   }
 
-  const selfNameLower = String(firstPage.selfName || '').trim().toLowerCase();
-  const distinctRequesters = new Set(allListRows.map((r) => String(r.nrp || r.pemohon || '').trim().toLowerCase()).filter(Boolean));
-  const filteredRows = allListRows.filter((r) => {
-    if (targetPeriode && String(r.periode || '').trim().toLowerCase() !== targetPeriode) {
-      return false;
-    }
-    if (selfOnly) {
-      if (targetNrp && r.nrp) return String(r.nrp).trim() === targetNrp;
-      if (selfNameLower && r.pemohon) return r.pemohon.trim().toLowerCase() === selfNameLower;
-      if (targetNrp || selfNameLower) return false;
-      if (distinctRequesters.size > 1) return false;
-    }
-    return true;
-  });
+  const filteredRows = allListRows.filter(row =>
+    (!targetPeriode || String(row.periode || '').trim().toLowerCase() === targetPeriode)
+    && (!selfOnly || isBpOwner(row.nrp, username))
+  );
 
   const targetReg = String(targetNoRegistrasi || '').trim().toUpperCase();
   const dedupedSpl = [];
@@ -669,6 +648,7 @@ export async function fetchLemburHistoryFast({
       batch.map(async (spl) => {
         try {
           const dHtml = await fetchHtml(`${FORM_LEMBUR_URL}?id=${spl.ess_lembur_id}`, activeCookies, 20000);
+          if (selfOnly && extractAuthenticatedBitrixUserId(dHtml) !== accountId) return null;
           const detailRows = parseLemburDetailHtml(dHtml);
           const items = [];
           let totalJam = 0;

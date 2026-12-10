@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v65-offline-expenses';
+const CACHE_NAME = 'st-bp-v66-account-sessions';
 const APP_SHELL = [
   './',
   './index.html',
@@ -25,7 +25,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('st-bp-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -34,7 +34,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
+  const shellPaths = APP_SHELL.map((entry) => new URL(entry, self.registration.scope).pathname);
+  if (url.origin !== self.location.origin || !shellPaths.includes(url.pathname)) return;
 
   event.respondWith(
     fetch(event.request)

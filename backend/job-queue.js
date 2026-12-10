@@ -10,8 +10,8 @@ import { fetchLemburHistoryFast } from './bp-fast-lembur.js';
 const POST_SUBMIT_VERIFY_DELAY_MS = 2000;
 
 function getUserBpAuth(userId) {
-  const user = db.prepare('SELECT id, bp_login, bp_password, bp_cookies, nrp FROM users WHERE id = ?').get(userId);
-  if (!user || !user.bp_login || !user.bp_password) return null;
+  const user = db.prepare('SELECT id, bp_login, bp_password, bp_cookies, bp_account_id, dept FROM users WHERE id = ?').get(userId);
+  if (!user?.bp_account_id || !user.bp_login || !user.bp_password) return null;
   let bpPassword = '';
   try {
     bpPassword = decryptSecret(user.bp_password);
@@ -23,7 +23,8 @@ function getUserBpAuth(userId) {
     bpLogin: user.bp_login,
     bpPassword,
     bpCookies: user.bp_cookies || null,
-    nrp: user.nrp || '',
+    accountId: user.bp_account_id,
+    dept: user.dept || '',
   };
 }
 
@@ -49,7 +50,7 @@ function schedulePostSubmitVerify(scope, userId, taskFn) {
 async function verifyDeklarasiAfterSubmit(userId, stId, stNumber) {
   const auth = getUserBpAuth(userId);
   if (!auth) return;
-  const res = await fetchDeklarasiStFast(auth.bpLogin, auth.bpPassword, auth.bpCookies, { targetStNumber: stNumber });
+  const res = await fetchDeklarasiStFast(auth.bpLogin, auth.bpPassword, auth.bpCookies, { targetStNumber: stNumber, accountId: auth.accountId });
   saveRefreshedCookies(userId, res.refreshedCookies);
   const stList = res.stList || [];
   const matched = stList.find((s) => s.st_number === stNumber);
@@ -84,7 +85,7 @@ async function verifyDeklarasiAfterSubmit(userId, stId, stNumber) {
 async function verifyPengajuanAfterSubmit(userId, pengajuanId) {
   const auth = getUserBpAuth(userId);
   if (!auth) return;
-  const res = await fetchPengajuanStFast(auth.bpLogin, auth.bpPassword, auth.bpCookies);
+  const res = await fetchPengajuanStFast(auth.bpLogin, auth.bpPassword, auth.bpCookies, auth.accountId);
   saveRefreshedCookies(userId, res.refreshedCookies);
   const pengajuanList = res.pengajuanList || [];
 
@@ -149,7 +150,7 @@ async function verifyLemburAfterSubmit(userId, lemburId, noRegistrasi) {
     password: auth.bpPassword,
     maxDetails: targetReg ? 1 : 5,
     selfOnly: true,
-    selfNrp: auth.nrp,
+    accountId: auth.accountId,
     pageOneOnly: true,
     targetNoRegistrasi: targetReg,
   });
@@ -276,10 +277,10 @@ export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
   const existing = db.prepare(`
     SELECT id, status, auto_submit
     FROM deklarasi_jobs
-    WHERE st_id = ? AND status IN ('pending', 'running')
+    WHERE st_id = ? AND user_id = ? AND status IN ('pending', 'running')
     ORDER BY id DESC
     LIMIT 1
-  `).get(stId);
+  `).get(stId, userId);
 
   if (existing) {
     if (Number(existing.auto_submit || 0) !== autoSubmitInt) {
@@ -319,7 +320,8 @@ export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
 
 export function getJobStatus(jobId, userId = null) {
   const job = (userId !== null && userId !== undefined)
-    ? db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ? AND user_id = ?').get(jobId, userId)
+    ? db.prepare(`SELECT j.* FROM deklarasi_jobs j JOIN visible_surat_tugas p ON p.id = j.st_id AND p.user_id = j.user_id
+      WHERE j.id = ? AND j.user_id = ?`).get(jobId, userId)
     : db.prepare('SELECT * FROM deklarasi_jobs WHERE id = ?').get(jobId);
 
   if (job && job.status === 'pending') {
@@ -336,14 +338,15 @@ export function getJobStatus(jobId, userId = null) {
 
 async function runSingleJob(job, uploadsDir) {
   try {
-    const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ? AND user_id = ?').get(job.st_id, job.user_id);
+    const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(job.st_id, job.user_id);
     if (!st) throw new Error('Surat Tugas tidak ditemukan atau bukan milik pengguna.');
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);
+    const auth = getUserBpAuth(job.user_id);
+    if (!auth) throw new Error('Login BP diperlukan untuk memverifikasi akun sebelum melanjutkan.');
     const dailyPlans = db.prepare('SELECT * FROM daily_plans WHERE st_id = ? ORDER BY date ASC').all(job.st_id);
     const expenses = db.prepare(`
       SELECT e.*, wo.job_description AS wo_job_description, wo.unit_model AS wo_unit_model,
              wo.serial_number AS wo_serial_number, wo.customer AS wo_customer
-      FROM expenses e
+      FROM visible_expenses e
       LEFT JOIN work_orders wo ON wo.wo_number = e.wo_number AND wo.user_id = ?
       WHERE e.st_id = ? AND e.user_id = ?
       ORDER BY e.date ASC, e.id ASC
@@ -355,10 +358,11 @@ async function runSingleJob(job, uploadsDir) {
       st,
       dailyPlans,
       expenses,
-      cookies: user?.bp_cookies,
-      username: user?.bp_login || '',
-      password: user?.bp_password ? decryptSecret(user.bp_password) : '',
-      userDept: user?.dept || '',
+      cookies: auth.bpCookies,
+      username: auth.bpLogin,
+      password: auth.bpPassword,
+      accountId: auth.accountId,
+      userDept: auth.dept,
       uploadsDir,
       autoSubmit,
       onProgress: (msg) => {
@@ -525,7 +529,8 @@ export function enqueuePengajuanJob(pengajuanId, userId, autoSubmit = false) {
 
 export function getPengajuanJobStatus(jobId, userId = null) {
   const job = (userId !== null && userId !== undefined)
-    ? db.prepare('SELECT * FROM pengajuan_jobs WHERE id = ? AND user_id = ?').get(jobId, userId)
+    ? db.prepare(`SELECT j.* FROM pengajuan_jobs j JOIN visible_pengajuan_st p ON p.id = j.pengajuan_id AND p.user_id = j.user_id
+      WHERE j.id = ? AND j.user_id = ?`).get(jobId, userId)
     : db.prepare('SELECT * FROM pengajuan_jobs WHERE id = ?').get(jobId);
 
   if (job && job.status === 'pending') {
@@ -542,16 +547,18 @@ export function getPengajuanJobStatus(jobId, userId = null) {
 
 async function runSinglePengajuanJob(job, uploadsDir) {
   try {
-    const pengajuan = db.prepare('SELECT * FROM pengajuan_st WHERE id = ? AND user_id = ?').get(job.pengajuan_id, job.user_id);
+    const pengajuan = db.prepare('SELECT * FROM visible_pengajuan_st WHERE id = ? AND user_id = ?').get(job.pengajuan_id, job.user_id);
     if (!pengajuan) throw new Error('Data pengajuan ST tidak ditemukan.');
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);
+    const auth = getUserBpAuth(job.user_id);
+    if (!auth) throw new Error('Login BP diperlukan untuk memverifikasi akun sebelum melanjutkan.');
     const autoSubmit = Boolean(job.auto_submit);
 
     const result = await runBitrixPengajuanAutofill({
       pengajuan,
-      cookies: user?.bp_cookies,
-      username: user?.bp_login || '',
-      password: user?.bp_password ? decryptSecret(user.bp_password) : '',
+      cookies: auth.bpCookies,
+      username: auth.bpLogin,
+      password: auth.bpPassword,
+      accountId: auth.accountId,
       uploadsDir,
       autoSubmit,
       onProgress: (msg) => {
@@ -658,7 +665,8 @@ export function enqueueLemburJob(lemburId, userId, autoSubmit = false) {
 
 export function getLemburJobStatus(jobId, userId = null) {
   const job = (userId !== null && userId !== undefined)
-    ? db.prepare('SELECT * FROM lembur_jobs WHERE id = ? AND user_id = ?').get(jobId, userId)
+    ? db.prepare(`SELECT j.* FROM lembur_jobs j JOIN visible_lembur_requests p ON p.id = j.lembur_id AND p.user_id = j.user_id
+      WHERE j.id = ? AND j.user_id = ?`).get(jobId, userId)
     : db.prepare('SELECT * FROM lembur_jobs WHERE id = ?').get(jobId);
 
   if (job && job.status === 'pending') {
@@ -675,21 +683,23 @@ export function getLemburJobStatus(jobId, userId = null) {
 
 async function runSingleLemburJob(job, uploadsDir) {
   try {
-    const lembur = db.prepare('SELECT * FROM lembur_requests WHERE id = ? AND user_id = ?').get(job.lembur_id, job.user_id);
+    const lembur = db.prepare('SELECT * FROM visible_lembur_requests WHERE id = ? AND user_id = ?').get(job.lembur_id, job.user_id);
     if (!lembur) throw new Error('Data pengajuan lembur tidak ditemukan.');
     if (lembur.status !== 'DRAFT') throw new Error('Pengajuan lembur yang sudah disubmit atau disetujui tidak dapat diajukan lagi.');
     const items = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? AND user_id = ? ORDER BY work_date ASC, id ASC').all(job.lembur_id, job.user_id);
     if (items.length === 0) throw new Error('Baris detail lembur kosong.');
 
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(job.user_id);
+    const auth = getUserBpAuth(job.user_id);
+    if (!auth) throw new Error('Login BP diperlukan untuk memverifikasi akun sebelum melanjutkan.');
     const autoSubmit = Boolean(job.auto_submit);
 
     const result = await runBitrixLemburAutofill({
       lembur,
       items,
-      cookies: user?.bp_cookies || '',
-      username: user?.bp_login || '',
-      password: user?.bp_password ? decryptSecret(user.bp_password) : '',
+      cookies: auth.bpCookies,
+      username: auth.bpLogin,
+      password: auth.bpPassword,
+      accountId: auth.accountId,
       uploadsDir,
       autoSubmit,
       onProgress: (msg) => {

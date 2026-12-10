@@ -1,4 +1,4 @@
-import { authenticateBP } from './bp-sync.js';
+import { authenticateBP, extractAuthenticatedBitrixUserId, isBpOwner, resolveSafeBpUrl } from './bp-sync.js';
 import {
   getSharedBrowser,
   parseCookieHeader,
@@ -41,7 +41,7 @@ async function gotoWithFallback(page, url, timeout = 35000) {
  * Membuka halaman BP NET terautentikasi menggunakan browser Playwright bersama.
  * Jika cookie sesi kedaluwarsa/kosong, otomatis login ulang via authenticateBP.
  */
-async function withAuthenticatedPage({ cookies, username, password }, targetUrl, handler) {
+async function withAuthenticatedPage({ cookies, username, password, accountId }, targetUrl, handler) {
   const browser = await getSharedBrowser();
   let context = null;
   let activeCookies = cookies || '';
@@ -67,11 +67,12 @@ async function withAuthenticatedPage({ cookies, username, password }, targetUrl,
 
     await gotoWithFallback(page, targetUrl);
 
-    if (await isLoginRequired(page)) {
+    const identityMatches = async () => !accountId || extractAuthenticatedBitrixUserId(await page.content()) === accountId;
+    if (await isLoginRequired(page) || !(await identityMatches())) {
       if (!username || !password) {
         throw new Error('AUTH_EXPIRED: Sesi BP NET berakhir dan kredensial login BP belum diatur.');
       }
-      activeCookies = await authenticateBP(username, password);
+      activeCookies = await authenticateBP(username, password, accountId);
       refreshedCookies = activeCookies;
       await context.close().catch(() => {});
       session = await openContext(activeCookies);
@@ -79,7 +80,7 @@ async function withAuthenticatedPage({ cookies, username, password }, targetUrl,
       page = session.page;
       await gotoWithFallback(page, targetUrl);
 
-      if (await isLoginRequired(page)) {
+      if (await isLoginRequired(page) || !(await identityMatches())) {
         throw new Error('AUTH_FAILED: Gagal login ke portal BP NET dengan kredensial tersimpan.');
       }
     }
@@ -104,11 +105,12 @@ export async function fetchLemburFormWithPlaywright({
   password,
   formId = 0,
   includeList = true,
+  accountId = '',
 } = {}) {
   const safeId = Number.isFinite(Number(formId)) ? Number(formId) : 0;
   const targetUrl = `${FORM_LEMBUR_URL}?id=${safeId}`;
 
-  return withAuthenticatedPage({ cookies, username, password }, targetUrl, async (page) => {
+  return withAuthenticatedPage({ cookies, username, password, accountId }, targetUrl, async (page) => {
     const formData = await page.evaluate(() => {
       const form = document.querySelector('#newLembur');
       const normalize = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -226,8 +228,12 @@ export async function fetchLemburFormWithPlaywright({
       };
     });
 
+    if (!isBpOwner(formData.header?.nrp, username)) {
+      const err = new Error('Formulir lembur tidak ditemukan untuk akun aktif.');
+      err.statusCode = 404;
+      throw err;
+    }
     let recentList = [];
-    let totalRecords = 0;
     if (includeList) {
       await gotoWithFallback(page, LIST_LEMBUR_URL);
       const listResult = await page.evaluate(() => {
@@ -255,21 +261,15 @@ export async function fetchLemburFormWithPlaywright({
             status: texts[7] || '',
           });
         }
-        const panelText = normalize(document.querySelector('.main-grid-panel-total')?.innerText || '');
-        const totalMatch = panelText.match(/TOTAL\s*:?\s*(\d+)/i);
-        return {
-          rows,
-          totalRecords: totalMatch ? Number(totalMatch[1]) : rows.length,
-        };
+        return rows;
       });
-      recentList = listResult.rows;
-      totalRecords = listResult.totalRecords;
+      recentList = listResult.filter(row => isBpOwner(row.nrp, username));
     }
 
     return {
       ...formData,
       recentList,
-      totalListRecords: totalRecords,
+      totalListRecords: recentList.length,
     };
   });
 }
@@ -288,6 +288,7 @@ export async function fetchAttendanceWithPlaywright({
   includeDetails = false,
   maxDetails = 31,
   selfOnly = false,
+  accountId = '',
 } = {}) {
   const fromDmy = toBitrixDmy(from);
   const toDmy = toBitrixDmy(to);
@@ -302,7 +303,7 @@ export async function fetchAttendanceWithPlaywright({
     targetUrl = `${TIMEMAN_URL}?${params.toString()}`;
   }
 
-  return withAuthenticatedPage({ cookies, username, password }, targetUrl, async (page) => {
+  return withAuthenticatedPage({ cookies, username, password, accountId }, targetUrl, async (page) => {
     const parsed = await page.evaluate(() => {
       const normalize = (s) => String(s || '').replace(/\s+/g, ' ').trim();
       const periodTitle = normalize(document.querySelector('.timeman-top-title')?.innerText || '');
@@ -422,21 +423,9 @@ export async function fetchAttendanceWithPlaywright({
     });
 
     if (selfOnly) {
-      const targetId = String(parsed.selfBpEmployeeId || '').trim();
-      const targetName = String(parsed.selfName || '').trim().toLowerCase();
-      const multiEmployee = parsed.employees.length > 1;
-      if (targetId || targetName) {
-        const matchesSelf = (row) => {
-          if (targetId && row.bp_employee_id) return String(row.bp_employee_id) === targetId;
-          if (targetName && row.employee_name) return row.employee_name.trim().toLowerCase() === targetName;
-          return !multiEmployee;
-        };
-        parsed.employees = parsed.employees.filter(matchesSelf);
-        parsed.records = parsed.records.filter(matchesSelf);
-      } else if (multiEmployee) {
-        parsed.employees = [];
-        parsed.records = [];
-      }
+      const matchesSelf = row => Boolean(accountId) && String(row.bp_employee_id) === accountId;
+      parsed.employees = parsed.employees.filter(matchesSelf);
+      parsed.records = parsed.records.filter(matchesSelf);
     }
 
     if (includeDetails && parsed.records.length > 0) {
@@ -533,12 +522,14 @@ export async function fetchLemburHistoryWithPlaywright({
   periode = '',
   maxDetails = 20,
   selfOnly = true,
-  selfNrp = '',
+  accountId = '',
+  pageOneOnly = false,
+  targetNoRegistrasi = '',
 } = {}) {
   const targetPeriode = String(periode || '').trim().toLowerCase();
-  const targetNrp = String(selfNrp || '').trim();
+  const targetReg = String(targetNoRegistrasi || '').trim().toUpperCase();
 
-  return withAuthenticatedPage({ cookies, username, password }, LIST_LEMBUR_URL, async (page) => {
+  return withAuthenticatedPage({ cookies, username, password, accountId }, LIST_LEMBUR_URL, async (page) => {
     const extractListFromCurrentPage = () => page.evaluate(() => {
       const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
       const selfName = norm(document.querySelector('#user-name, .user-name')?.innerText || '');
@@ -569,29 +560,20 @@ export async function fetchLemburHistoryWithPlaywright({
     const allListRows = [...firstPage.rows];
     const visitedPages = new Set([LIST_LEMBUR_URL]);
 
-    for (const relUrl of firstPage.pageUrls) {
-      const fullUrl = relUrl.startsWith('http') ? relUrl : `${BASE_URL}${relUrl}`;
-      if (visitedPages.has(fullUrl)) continue;
+    for (const relUrl of pageOneOnly ? [] : firstPage.pageUrls) {
+      const fullUrl = resolveSafeBpUrl(relUrl, '/ess/');
+      if (!fullUrl || visitedPages.has(fullUrl)) continue;
       visitedPages.add(fullUrl);
       await gotoWithFallback(page, fullUrl);
       const nextData = await extractListFromCurrentPage();
       allListRows.push(...nextData.rows);
     }
 
-    const selfNameLower = String(firstPage.selfName || '').trim().toLowerCase();
-    const distinctRequesters = new Set(allListRows.map((r) => String(r.nrp || r.pemohon || '').trim().toLowerCase()).filter(Boolean));
-    const filteredRows = allListRows.filter((r) => {
-      if (targetPeriode && String(r.periode || '').trim().toLowerCase() !== targetPeriode) {
-        return false;
-      }
-      if (selfOnly) {
-        if (targetNrp && r.nrp) return String(r.nrp).trim() === targetNrp;
-        if (selfNameLower && r.pemohon) return r.pemohon.trim().toLowerCase() === selfNameLower;
-        if (targetNrp || selfNameLower) return false;
-        if (distinctRequesters.size > 1) return false;
-      }
-      return true;
-    });
+    const filteredRows = allListRows.filter(row =>
+      (!targetPeriode || String(row.periode || '').trim().toLowerCase() === targetPeriode)
+      && (!selfOnly || isBpOwner(row.nrp, username))
+      && (!targetReg || String(row.no_registrasi || '').trim().toUpperCase() === targetReg)
+    );
 
     const dedupedSpl = [];
     const seenIds = new Set();
@@ -605,6 +587,7 @@ export async function fetchLemburHistoryWithPlaywright({
     const splList = [];
     for (const spl of dedupedSpl) {
       await gotoWithFallback(page, `${FORM_LEMBUR_URL}?id=${spl.ess_lembur_id}`);
+      if (selfOnly && extractAuthenticatedBitrixUserId(await page.content()) !== accountId) continue;
       const detailRows = await page.evaluate(() => {
         const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
         const readCellVal = (td) => {

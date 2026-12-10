@@ -4,7 +4,7 @@ import fs from 'fs';
 import { db } from './db.js';
 
 export async function generateDeklarasiExcel(stId, outputPath) {
-  const st = db.prepare('SELECT * FROM surat_tugas WHERE id = ?').get(stId);
+  const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ?').get(stId);
   if (!st) throw new Error('Surat Tugas tidak ditemukan');
 
   const days = db.prepare(`
@@ -12,8 +12,8 @@ export async function generateDeklarasiExcel(stId, outputPath) {
   `).all(stId);
 
   const expenses = db.prepare(`
-    SELECT * FROM expenses WHERE st_id = ? ORDER BY date ASC, id ASC
-  `).all(stId);
+    SELECT * FROM visible_expenses WHERE st_id = ? AND user_id = ? ORDER BY date ASC, id ASC
+  `).all(stId, st.user_id);
 
   const workbook = new ExcelJS.Workbook();
   const ws = workbook.addWorksheet('Deklarasi');

@@ -178,31 +178,24 @@ Menyimpan antrean dan riwayat eksekusi automasi Playwright ke Bitrix24.
 
 ## 4. Keamanan, Kriptografi & Autentikasi Multi-User
 
-### 4.1 Kriptografi (`backend/crypto-utils.js`)
-- **Secret Key Derivation:** `SHA-256` dari `process.env.APP_SECRET || 'bp-st-deklarasi-default-secret-2026'`.
-- **Enkripsi Password BP (`encryptSecret` / `decryptSecret`):**
-  - Algoritma: `AES-256-GCM` dengan 12-byte random IV.
-  - Format tersimpan: `enc:<ivHex>:<tagHex>:<encryptedHex>`.
-  - Backward compatibility: jika string tidak diawali `enc:`, `decryptSecret` mengembalikan plaintext apa adanya; jika gagal dekripsi, mengembalikan `null`.
-- **Token Sesi (`signToken` / `verifyToken`):**
-  - Token gaya JWT compact (`header.body.sig` base64url) menggunakan HMAC-SHA256 (`HS256`) tanpa library eksternal.
-  - Masa berlaku default: `7 * 24 * 3600` detik (7 hari).
-  - Verifikasi signature menggunakan `crypto.timingSafeEqual` dan validasi `payload.exp`.
+### 4.1 Kunci aplikasi dan sesi
 
-### 4.2 Middleware Autentikasi API (`backend/server.js`)
-- Berlaku untuk semua rute `/api/*` **kecuali** `/api/auth/login`.
-- Mengekstrak `Bearer <token>` dari header `Authorization`, memverifikasi token via `verifyToken(token)`.
-- Jika tidak valid atau tidak memiliki `payload.userId`: mengembalikan `401 Unauthorized` dengan pesan `"Sesi tidak valid atau telah berakhir. Silakan login ulang."`.
-- Jika valid: menyetel `req.authUserId = Number(payload.userId)` dan menimpa `req.headers['x-user-id'] = String(req.authUserId)`.
+- `APP_SECRET` atau `.app-secret` menyimpan kunci acak minimal 32 byte. Server membuat file dengan izin pemilik jika belum tersedia. Server berhenti jika kunci tidak dapat dibaca, dibuat, atau divalidasi.
+- Kata sandi BP dienkripsi dengan AES-256-GCM. Simpan cadangan kunci aplikasi bersama mekanisme pemulihan data yang aman. Jika instalasi lama pernah memakai kunci bawaan, gunakan kunci acak baru dan minta pengguna memasukkan ulang kredensial BP.
+- Server menyimpan hash cookie sesi di SQLite. Cookie berlaku tujuh hari dan menggunakan `HttpOnly`, `SameSite=Strict`, serta `Secure` pada HTTPS atau mode produksi. Produksi harus memakai HTTPS.
 
-### 4.3 Autentikasi Frontend (`public/app.js` - `initMultiUserAuth`)
-- Membungkus `window.fetch` global:
-  - Untuk setiap request ke `/api/*`, otomatis menyuntikkan header `x-user-id` (dari `localStorage.st_user`) dan `Authorization: Bearer <st_token>` (dari `localStorage.st_token`).
-  - Jika respons status `401` (selain `/api/auth/login`), menghapus `st_user` & `st_token` dari `localStorage` dan me-reload halaman jika sebelumnya ada sesi.
-- Jika saat `DOMContentLoaded` tidak ditemukan `st_user.id` atau `st_token`, merender overlay fullscreen login **"Masuk Apps Bina Pertiwi"** (`#st-auth-overlay`) dengan:
-  - Input NRP (`#st-auth-user`), input Password (`#st-auth-pass`) + tombol toggle lihat password (`#st-toggle-pass`), dukungan submit via tombol `Enter`.
-  - Validasi login langsung ke portal Bina Pertiwi melalui `POST /api/auth/login`.
-  - Saat berhasil, menyimpan `st_user` dan `st_token` ke `localStorage` dan me-reload aplikasi.
+### 4.2 Autentikasi API dan pemisahan akun
+
+- Rute API privat memerlukan cookie dan header `X-ST-Session` yang cocok dengan sesi tersebut. Header mengikat permintaan ke tab yang memulainya. Unduhan nota memeriksa cookie dan kepemilikan file. Pembaruan real-time memakai header yang sama dengan API lain.
+- Logout mencabut sesi di server dan menutup koneksi real-time sesi tersebut. Logout offline mengunci perangkat saat itu juga dan meneruskan pencabutan ketika koneksi tersedia.
+- Login mencocokkan NRP dengan identitas akun Bitrix yang dikembalikan portal. Sinkronisasi Surat Tugas, pengajuan, dan lembur mencocokkan NRP pemilik dokumen. Absensi dicocokkan dengan ID akun Bitrix.
+- Pengguna harus login ulang satu kali setelah migrasi. Surat Tugas dan lembur lama yang belum terverifikasi akan muncul ketika sinkronisasi mengonfirmasi pemiliknya. Baris WO dan pengeluaran yang pemiliknya ambigu tetap tersimpan untuk pemeriksaan administrator. Ambil cadangan SQLite sebelum menjalankan migrasi dan gunakan sumber transaksi untuk menetapkan pemilik.
+
+### 4.3 Penyimpanan browser
+
+- Permintaan, penulisan cache, dan unggahan antrean offline memakai sesi awal operasi. Cache dan antrean IndexedDB dienkripsi per akun pada browser yang mendukung Web Crypto. Kunci tersedia untuk tab yang aktif dan dibersihkan saat logout.
+- Nota dan pengeluaran tertunda dapat dipulihkan oleh akun asal setelah login ulang. Antrean lama dilindungi saat migrasi browser dapat menghubungi server. Cache hasil baca lama dibersihkan otomatis.
+- Pemrosesan AI eksternal memerlukan konfigurasi `ALLOW_EXTERNAL_AI=1` dan kunci penyedia, serta konfirmasi pengguna sebelum gambar nota atau transkrip dikirim. Pengisian manual dan pembacaan transkrip secara lokal tetap tersedia.
 
 ---
 
@@ -211,7 +204,8 @@ Menyimpan antrean dan riwayat eksekusi automasi Playwright ke Bitrix24.
 ### 5.1 Autentikasi & Akun BP
 | Method & Endpoint | Input | Perilaku & Output |
 | :--- | :--- | :--- |
-| `POST /api/auth/login` | JSON `{ username, password }` | Validasi wajib isi (`400`). Panggil `authenticateBP(cleanUser, password)` ke Bitrix (`401` jika gagal). Cari user berdasar `username` atau `bp_login`. Enkripsi password dengan `encryptSecret`. Insert atau update user beserta `bp_cookies`. Terbitkan token via `signToken({ userId, username })`. Balas `{ success: true, token, user }`. Memicu `syncBitrixData(..., { skipDetails: true })` di latar belakang (fire-and-forget). |
+| `POST /api/auth/login` | JSON `{ username, password }` | Verifikasi kredensial dan identitas Bitrix, kemudian buat cookie sesi dan balas `{ success, session, user, offlineKey }`. Identitas yang bertentangan dengan data lokal menghasilkan `409`. |
+| `POST /api/auth/logout` | Cookie sesi dan header `X-ST-Session` | Cabut sesi ini dan tutup koneksinya. Balas `204`. |
 | `GET /api/user/bp-account` | Query/Header user ID | Mengembalikan `{ id, username, fullname, bp_login }` milik user saat ini. |
 | `POST /api/user/bp-account` | JSON `{ bp_login, bp_password?, user_id? }` | Validasi `bp_login` wajib diisi (`400`). Memperbarui `bp_login` (dan `bp_password` jika dikirim) pada tabel `users`. |
 
@@ -474,7 +468,7 @@ Dirancang untuk mencatat 1 jenis pengeluaran atau 1 foto nota ke banyak tanggal 
 2. **Download Rangkuman ST (`.csv`):**
    - Menampilkan info ST yang sedang terbuka (`ST Terbuka: <nomor> (<status>)`) dan mengunduh `/api/st/:id/export-csv`.
 3. **Keluar / Ganti Akun (`#btn-logout-user`):**
-   - Ditampilkan saat user memiliki sesi login; konfirmasi lalu memanggil `window.logoutStUser()` (menghapus `st_user`, `st_token`, `st_last_sync` dan reload).
+   - Ditampilkan saat pengguna memiliki sesi login. Setelah konfirmasi, `window.logoutStUser()` mengunci data di browser dan mencabut sesi server saat koneksi tersedia.
 
 ---
 
@@ -499,7 +493,7 @@ Dirancang untuk mencatat 1 jenis pengeluaran atau 1 foto nota ke banyak tanggal 
    - Input `NRP / Akun Login BP` & `Password Portal BP` + toggle lihat/sembunyikan password (`👁️`/`🙈`).
    - Klik `🚀 Mulai Tarik Data`: jika password baru diisi, menyimpan dulu ke `POST /api/user/bp-account`, lalu mengeksekusi `POST /api/wo/sync`, me-refresh cache WO & ST, dan otomatis menutup modal setelah `1.5` detik.
 6. **Modal Upload Nota & AI Scanner (`#modal-camera`):**
-   - Mendukung foto langsung / galeri (image & PDF) + kompresi AI (`800px`, q=0.7) untuk analisis otomatis via Gemini API (`gemini-3.5-flash-lite:generateContent`) apabila `localStorage.st_gemini_api_key`, `aruskas_gemini_api_key`, atau `window.__APP_CONFIG__.GEMINI_API_KEY` tersedia dan perangkat online; mengekstrak JSON `{ merchant, receiptDate, total, category }` lalu mengisi form otomatis, atau fallback ke input manual jika tidak tersedia/gagal.
+   - Mendukung foto langsung / galeri (image & PDF) + kompresi AI (`800px`, q=0.7) untuk analisis via penyedia AI yang diatur di server dan konfirmasi pengguna saat perangkat online; mengekstrak JSON `{ merchant, receiptDate, total, category }` lalu mengisi form otomatis, atau fallback ke input manual jika tidak tersedia/gagal.
 7. **Modal Input Manual (`#modal-manual`) & Modal Voice (`#modal-voice`):**
    - `modal-manual` memiliki picker tanggal, 6 kategori, toggle tarif UPD khusus saat kategori UPD dipilih, input nominal shorthand, picker WO, keterangan (wajib jika tanpa WO), dan lampiran foto/galeri opsional.
    - `modal-voice` menggunakan Web Speech API (`SpeechRecognition` bahasa `id-ID`) untuk mendiktekan pengeluaran, nominal, dan nomor WO 8–12 digit.
@@ -517,17 +511,17 @@ Dirancang untuk mencatat 1 jenis pengeluaran atau 1 foto nota ke banyak tanggal 
 
 ---
 
-## 9. Daftar Kunci `localStorage` & Data Sesi Frontend
-| Key `localStorage` | Fungsi |
+## 9. Penyimpanan Sesi Frontend
+
+| Lokasi | Fungsi |
 | :--- | :--- |
-| `st_user` | JSON objek user login aktif (`{ id, username, fullname, bp_login }`) |
-| `st_token` | Token sesi HMAC-SHA256 (`Bearer`) |
-| `st_last_sync` | Timestamp (ms) auto-sync latar belakang terakhir (cooldown 15 menit) |
-| `st_selected_id` | ID Surat Tugas terakhir yang dipilih pengguna |
-| `st_active_page` | Nama halaman inline terakhir (`home`, `split`, `review`, `st`, `wo`, `settings`) |
-| `st_upd_daily` | Tarif UPD Tidak Menginap kustom (default `79500`) |
-| `st_upd_overnight` | Tarif UPD Menginap kustom (default `132500`) |
-| `st_gemini_api_key` | Opsional API key Gemini untuk AI OCR struk di `modal-camera` |
+| `localStorage.st_user` | Profil akun yang sedang aktif pada browser |
+| `localStorage.st_session` | Penanda sesi, ID akun, waktu kedaluwarsa, dan pengaturan pemrosesan AI |
+| `localStorage.st_pending_logout` | Penanda logout yang masih menunggu koneksi server |
+| `localStorage.st:<sesi>:<kunci>` | Pilihan halaman, Surat Tugas, draf pengajuan, dan preferensi UPD untuk sesi aktif |
+| `sessionStorage.st_offline_key` | Kunci yang membuka antrean dan cache offline untuk tab aktif |
+
+Uji regresi server dengan `node --test test/account-isolation.test.js`. Jalankan juga dengan `ST_TEST_BROWSER=1` jika Chromium Playwright terpasang.
 
 ---
 

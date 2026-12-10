@@ -5,27 +5,35 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SECRET_FILE_PATH = path.join(__dirname, '..', '.app-secret');
+const LEGACY_SECRET = 'bp-st-deklarasi-default-secret-2026';
 const LEGACY_SECRET_KEY = crypto
   .createHash('sha256')
-  .update('bp-st-deklarasi-default-secret-2026')
+  .update(LEGACY_SECRET)
   .digest();
 
 function resolveAppSecret() {
-  if (process.env.APP_SECRET && process.env.APP_SECRET.trim()) {
-    return process.env.APP_SECRET.trim();
-  }
-  try {
-    if (fs.existsSync(SECRET_FILE_PATH)) {
-      const existing = fs.readFileSync(SECRET_FILE_PATH, 'utf8').trim();
-      if (existing) return existing;
+  let secret = process.env.APP_SECRET?.trim();
+  if (process.env.APP_SECRET === undefined) {
+    try {
+      secret = fs.readFileSync(SECRET_FILE_PATH, 'utf8').trim();
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      const tempPath = `${SECRET_FILE_PATH}.${crypto.randomUUID()}.tmp`;
+      fs.writeFileSync(tempPath, `${crypto.randomBytes(32).toString('hex')}\n`, { mode: 0o600, flag: 'wx' });
+      try {
+        fs.linkSync(tempPath, SECRET_FILE_PATH);
+      } catch (linkErr) {
+        if (linkErr.code !== 'EEXIST') throw linkErr;
+      } finally {
+        fs.unlinkSync(tempPath);
+      }
+      secret = fs.readFileSync(SECRET_FILE_PATH, 'utf8').trim();
     }
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(SECRET_FILE_PATH, generated + '\n', { mode: 0o600 });
-    return generated;
-  } catch (err) {
-    console.warn('[Crypto] Gagal membaca/membuat .app-secret, memakai fallback:', err.message);
-    return 'bp-st-deklarasi-default-secret-2026';
   }
+  if (!secret || Buffer.byteLength(secret) < 32 || secret === LEGACY_SECRET) {
+    throw new Error('APP_SECRET atau .app-secret harus berisi kunci acak minimal 32 byte.');
+  }
+  return secret;
 }
 
 const SECRET_KEY = crypto
@@ -38,7 +46,6 @@ const SECRET_KEY = crypto
  */
 export function encryptSecret(plaintext) {
   if (!plaintext || typeof plaintext !== 'string') return plaintext;
-  if (plaintext.startsWith('enc:')) return plaintext;
 
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', SECRET_KEY, iv);
@@ -74,47 +81,5 @@ export function decryptSecret(stored) {
     } catch {
       return null;
     }
-  }
-}
-
-/**
- * Sign a compact HMAC-SHA256 token (JWT-like, zero external deps).
- */
-export function signToken(payload, expiresInSeconds = 7 * 24 * 3600) {
-  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const body = Buffer.from(
-    JSON.stringify({ ...payload, exp: Math.floor(Date.now() / 1000) + expiresInSeconds })
-  ).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', SECRET_KEY)
-    .update(`${header}.${body}`)
-    .digest('base64url');
-  return `${header}.${body}.${sig}`;
-}
-
-/**
- * Verify and decode an HMAC-SHA256 token. Returns payload or null.
- */
-export function verifyToken(token) {
-  if (!token || typeof token !== 'string') return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-
-  const [header, body, sig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', SECRET_KEY)
-    .update(`${header}.${body}`)
-    .digest('base64url');
-
-  if (sig.length !== expectedSig.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) return null;
-
-  try {
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return null;
-    if (payload.exp < Math.floor(Date.now() / 1000)) return null;
-    return payload;
-  } catch {
-    return null;
   }
 }

@@ -32,7 +32,7 @@ export function getOccupiedRanges(userId, excludeStId = null) {
       st.status,
       MIN(st.start_date, COALESCE((SELECT MIN(dp.date) FROM daily_plans dp WHERE dp.st_id = st.id), st.start_date)) AS effective_start,
       MAX(st.end_date, COALESCE((SELECT MAX(dp.date) FROM daily_plans dp WHERE dp.st_id = st.id), st.end_date)) AS effective_end
-    FROM surat_tugas st
+    FROM visible_surat_tugas st
     WHERE st.user_id = ?
       ${excludeClause}
       AND ${EXCLUDED_STATUS_SQL}
@@ -140,7 +140,7 @@ export function getDeclaredDatesMap(userId, excludeStId = null) {
 
   const sts = db.prepare(`
     SELECT st.id, st.st_number, st.title, st.status, st.raw_status, st.start_date, st.end_date
-    FROM surat_tugas st
+    FROM visible_surat_tugas st
     WHERE st.user_id = ?
       ${excludeClause}
       AND ${EXCLUDED_STATUS_SQL}
@@ -151,7 +151,7 @@ export function getDeclaredDatesMap(userId, excludeStId = null) {
   if (sts.length === 0) return dateMap;
 
   const getPlanDates = db.prepare('SELECT DISTINCT date FROM daily_plans WHERE st_id = ? AND date IS NOT NULL');
-  const getExpenseDates = db.prepare('SELECT DISTINCT date FROM expenses WHERE st_id = ? AND date IS NOT NULL');
+  const getExpenseDates = db.prepare('SELECT DISTINCT date FROM visible_expenses WHERE st_id = ? AND date IS NOT NULL');
 
   for (const st of sts) {
     const info = {

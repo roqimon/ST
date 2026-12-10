@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 import path from 'path';
 import fs from 'fs';
-import { authenticateBP } from './bp-sync.js';
+import { authenticateBP, extractAuthenticatedBitrixUserId } from './bp-sync.js';
 
 const BASE_URL = 'https://apps.binapertiwi.co.id';
 
@@ -272,7 +272,7 @@ export async function closeSharedBrowser() {
   }
 }
 
-export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, username = '', password = '', userDept = '', uploadsDir, onProgress, steppedScreenshots = false, autoSubmit = false }) {
+export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, username = '', password = '', accountId, userDept = '', uploadsDir, onProgress, steppedScreenshots = false, autoSubmit = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
   };
@@ -294,7 +294,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
   try {
     if (!activeCookies && username && password) {
       log('Login ke Bitrix24...');
-      activeCookies = await authenticateBP(username, password);
+      activeCookies = await authenticateBP(username, password, accountId);
       refreshedCookies = activeCookies;
     }
     context = await openTrackedContext(browser, activeCookies);
@@ -310,12 +310,12 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
     let html = await page.content();
-    if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD')) {
+    if (!accountId || extractAuthenticatedBitrixUserId(html) !== accountId) {
       if (!username || !password) {
         throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan Sync ulang terlebih dahulu.');
       }
       log('Sesi Bitrix24 kedaluwarsa, melakukan re-login otomatis...');
-      activeCookies = await authenticateBP(username, password);
+      activeCookies = await authenticateBP(username, password, accountId);
       refreshedCookies = activeCookies;
       await closeTrackedContext(context);
       context = await openTrackedContext(browser, activeCookies);
@@ -323,7 +323,7 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       page.on('dialog', (dialog) => dialog.accept().catch(() => {}));
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
       html = await page.content();
-      if (html.includes('USER_LOGIN') && html.includes('USER_PASSWORD')) {
+      if (!accountId || extractAuthenticatedBitrixUserId(html) !== accountId) {
         throw new Error('AUTH_EXPIRED: Sesi Bitrix24 sudah kedaluwarsa. Silakan Sync ulang terlebih dahulu.');
       }
     }
@@ -730,7 +730,7 @@ async function prepareFullPageScreenshotLayout(page) {
 /**
  * Menjalankan headless Playwright untuk mengisi form Pengajuan ST (/ess/form_pengajuandinas.php?id=0).
  */
-export async function runBitrixPengajuanAutofill({ pengajuan, cookies, username = '', password = '', uploadsDir, onProgress, autoSubmit = false }) {
+export async function runBitrixPengajuanAutofill({ pengajuan, cookies, username = '', password = '', accountId, uploadsDir, onProgress, autoSubmit = false }) {
   const log = (msg) => {
     if (onProgress) onProgress(msg);
   };
@@ -756,7 +756,7 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, username 
   try {
     if (!activeCookies && username && password) {
       log('Login ke Bitrix24...');
-      activeCookies = await authenticateBP(username, password);
+      activeCookies = await authenticateBP(username, password, accountId);
       refreshedCookies = activeCookies;
     }
     context = await openTrackedContext(browser, activeCookies);
@@ -772,13 +772,12 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, username 
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     });
 
-    let isLoginPage = await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count();
-    if (isLoginPage > 0) {
+    if (!accountId || extractAuthenticatedBitrixUserId(await page.content()) !== accountId) {
       if (!username || !password) {
         throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
       }
       log('Sesi Bitrix24 kedaluwarsa, melakukan re-login otomatis...');
-      activeCookies = await authenticateBP(username, password);
+      activeCookies = await authenticateBP(username, password, accountId);
       refreshedCookies = activeCookies;
       await closeTrackedContext(context);
       context = await openTrackedContext(browser, activeCookies);
@@ -789,8 +788,7 @@ export async function runBitrixPengajuanAutofill({ pengajuan, cookies, username 
       await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 45000 }).catch(async () => {
         await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
       });
-      isLoginPage = await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count();
-      if (isLoginPage > 0) {
+      if (!accountId || extractAuthenticatedBitrixUserId(await page.content()) !== accountId) {
         throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
       }
     }
@@ -1014,6 +1012,7 @@ export async function runBitrixLemburAutofill({
   cookies,
   username,
   password,
+  accountId,
   uploadsDir,
   onProgress,
   autoSubmit = false,
@@ -1058,12 +1057,12 @@ export async function runBitrixLemburAutofill({
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     });
 
-    if ((await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count()) > 0) {
+    if (!accountId || extractAuthenticatedBitrixUserId(await page.content()) !== accountId) {
       if (!username || !password) {
         throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan Sync ulang akun BP Anda.');
       }
       log('Sesi kedaluwarsa, login ulang ke BP NET...');
-      activeCookies = await authenticateBP(username, password);
+      activeCookies = await authenticateBP(username, password, accountId);
       refreshedCookies = activeCookies;
       await closeTrackedContext(context);
       session = await openSession(activeCookies);
@@ -1073,7 +1072,7 @@ export async function runBitrixLemburAutofill({
         await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
       });
 
-      if ((await page.locator('input[name="USER_LOGIN"], input[name="USER_PASSWORD"], form[name="form_auth"]').count()) > 0) {
+      if (!accountId || extractAuthenticatedBitrixUserId(await page.content()) !== accountId) {
         throw new Error('AUTH_EXPIRED: Sesi login Bitrix24 kedaluwarsa. Silakan periksa akun BP Anda.');
       }
     }

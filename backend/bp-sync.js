@@ -23,13 +23,27 @@ function isAuthFormHtml(html) {
 }
 
 function buildSessionCacheKey(username, password) {
-  const cleanUser = typeof username === 'string' ? username.trim().toLowerCase() : '';
+  const cleanUser = typeof username === 'string' ? username.trim() : '';
   if (!cleanUser) return '';
   const credHash = crypto.createHash('sha256').update(String(password || '')).digest('hex').slice(0, 16);
   return `${cleanUser}:${credHash}`;
 }
 
-function resolveSafeBpUrl(rawPath, defaultPrefix = '/') {
+export function isBpOwner(nrp, login) {
+  const expected = typeof login === 'string' ? login.trim().toLowerCase() : '';
+  return Boolean(expected && typeof nrp === 'string' && nrp.trim().toLowerCase() === expected);
+}
+
+function ownedRequests(rows, login) {
+  return rows.filter(row => isBpOwner(row.nrp, login));
+}
+
+function employeeProfileFromOwnedRequest(row) {
+  if (!row?.pemohon) return null;
+  return { pemohon: row.pemohon, nrp: row.nrp, dept: row.dept };
+}
+
+export function resolveSafeBpUrl(rawPath, defaultPrefix = '/') {
   if (!rawPath || typeof rawPath !== 'string') return '';
   const trimmed = rawPath.trim();
   const normalized = /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')
@@ -567,7 +581,7 @@ export function parsePengajuanFormSchemaHtml(html) {
 /**
  * Lakukan login ke portal Bitrix Bina Pertiwi dan kembalikan Cookie sesi yang valid
  */
-export async function authenticateBP(username, password) {
+export async function authenticateBPAccount(username, password) {
   const cleanUser = typeof username === 'string' ? username.trim() : '';
   if (!cleanUser || typeof password !== 'string' || !password) {
     throw new Error('Username atau Password akun Bina Pertiwi belum diisi.');
@@ -627,11 +641,20 @@ export async function authenticateBP(username, password) {
   }
 
   const verifyHtml = await fetchPageHtml(LIST_WO_URL, cookies, LIST_WO_URL, 15000);
-  if (!verifyHtml || isAuthFormHtml(verifyHtml)) {
+  const accountId = extractAuthenticatedBitrixUserId(verifyHtml);
+  if (!cookies || !accountId || isAuthFormHtml(verifyHtml)) {
     throw new Error('Username atau password Apps Bina Pertiwi salah.');
   }
 
-  return cookies;
+  return { cookies, accountId };
+}
+
+export async function authenticateBP(username, password, expectedAccountId) {
+  const account = await authenticateBPAccount(username, password);
+  if (expectedAccountId && account.accountId !== expectedAccountId) {
+    throw new Error('AUTH_FAILED: Identitas portal BP tidak sesuai dengan akun aktif.');
+  }
+  return account.cookies;
 }
 
 /**
@@ -732,6 +755,14 @@ export function extractBitrixUserId(html) {
   return m ? m[1] : null;
 }
 
+export function extractAuthenticatedBitrixUserId(html) {
+  const source = String(html || '');
+  const userBlock = source.match(/<[^>]+\bid=["']user-block["'][^>]*>/i)?.[0] || '';
+  return userBlock.match(/\bdata-user-id=["']([1-9]\d*)["']/i)?.[1]
+    || source.match(/['"]USER_ID['"]\s*:\s*['"]?([1-9]\d*)\b/)?.[1]
+    || '';
+}
+
 const SESSION_POOL_TTL_MS = 20 * 60 * 1000;
 const sessionPoolCache = new Map();
 
@@ -756,11 +787,13 @@ async function fetchPageHtml(url, cookie, referer = LIST_WO_URL, timeoutMs = 250
       'Referer': referer
     }
   });
+  if (res.status === 401) throw new Error('AUTH_EXPIRED');
+  if (!res.ok) throw new Error(`Portal BP mengembalikan HTTP ${res.status}.`);
   return res.text();
 }
 
-async function createSessionPool(username, password, primaryCookie, size = 8) {
-  const cacheKey = buildSessionCacheKey(username, password);
+async function createSessionPool(username, password, primaryCookie, size = 8, accountId) {
+  const cacheKey = `${accountId || ''}:${buildSessionCacheKey(username, password)}`;
   if (cacheKey) {
     const cached = sessionPoolCache.get(cacheKey);
     if (cached && (Date.now() - cached.createdAt) < SESSION_POOL_TTL_MS && cached.pool.length >= size) {
@@ -775,7 +808,7 @@ async function createSessionPool(username, password, primaryCookie, size = 8) {
   if (!username || !password || size <= pool.length) return pool;
   const needed = size - pool.length;
   const results = await Promise.allSettled(
-    Array.from({ length: needed }, () => authenticateBP(username, password))
+    Array.from({ length: needed }, () => authenticateBP(username, password, accountId))
   );
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value) pool.push(r.value);
@@ -789,7 +822,8 @@ async function createSessionPool(username, password, primaryCookie, size = 8) {
 export async function syncBitrixData(username, password, existingCookies = null, options = {}) {
   let cookies = existingCookies;
   let newCookiesGenerated = false;
-  const cacheKey = buildSessionCacheKey(username, password);
+  const accountId = options.accountId;
+  const cacheKey = `${accountId || ''}:${buildSessionCacheKey(username, password)}`;
 
   const tryFetchData = async (activeCookie) => {
     const poolSize = options.sessionPoolSize ?? (options.fastOnly ? 2 : 8);
@@ -798,7 +832,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
 
     // Fast mode: hanya tarik lists.php + list_deklarasidinas.php + list_pengajuandinas.php (+ enrich item baru/berubah)
     if (options.fastOnly) {
-      const sessionPool = await createSessionPool(username, password, activeCookie, poolSize);
+      const sessionPool = await createSessionPool(username, password, activeCookie, poolSize, accountId);
       const [listWoHtml, stHtml, pengajuanHtml, formPengajuanHtml] = await Promise.all([
         fetchPageHtml(LIST_WO_URL, sessionPool[0], LIST_WO_URL, 15000),
         options.skipSt
@@ -811,6 +845,9 @@ export async function syncBitrixData(username, password, existingCookies = null,
           ? fetchPageHtml(FORM_PENGAJUAN_URL, sessionPool[1 % sessionPool.length], LIST_PENGAJUAN_URL, 20000).catch(() => '')
           : Promise.resolve(''),
       ]);
+      if (options.accountId && extractAuthenticatedBitrixUserId(listWoHtml) !== options.accountId) {
+        throw new Error('AUTH_EXPIRED');
+      }
 
       const woDateMap = new Map();
       if (listWoHtml) extractWoDatesFromHtml(listWoHtml, woDateMap);
@@ -851,22 +888,20 @@ export async function syncBitrixData(username, password, existingCookies = null,
         return { workOrders, stList: [], pengajuanList: [], pengajuanFormSchema: null, employeeProfile: null, sessionPool };
       }
 
-      const { stList: deklarasiList, employeeProfile: deklarasiProfile } = parseSuratTugasHtml(stHtml);
-      const stList = deklarasiList.filter(st => Boolean(st.st_number));
+      const { stList: deklarasiList } = parseSuratTugasHtml(stHtml);
+      const stList = ownedRequests(deklarasiList, username);
       let pengajuanList = [];
-      let pengajuanProfile = null;
       if (pengajuanHtml) {
         try {
           const parsedPeng = parsePengajuanDinasHtml(pengajuanHtml);
-          pengajuanList = parsedPeng.pengajuanList || [];
-          pengajuanProfile = parsedPeng.employeeProfile || null;
+          pengajuanList = ownedRequests(parsedPeng.pengajuanList, username);
         } catch (err) {
           if (err.message === 'AUTH_EXPIRED') throw err;
         }
       }
-      const employeeProfile = deklarasiProfile || pengajuanProfile || null;
+      const employeeProfile = employeeProfileFromOwnedRequest(stList[0] || pengajuanList[0]);
       let pengajuanFormSchema = null;
-      if (formPengajuanHtml) {
+      if (formPengajuanHtml && (!options.accountId || extractAuthenticatedBitrixUserId(formPengajuanHtml) === options.accountId)) {
         try {
           pengajuanFormSchema = parsePengajuanFormSchemaHtml(formPengajuanHtml);
         } catch (err) {
@@ -914,7 +949,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
     const hasWarmPool = Boolean(cachedEntry && (Date.now() - cachedEntry.createdAt) < SESSION_POOL_TTL_MS && cachedEntry.pool.length >= poolSize);
 
     // 1. Jalankan page 1 dashboardwo + pembuatan sessionPool (+ lists.php, list_deklarasidinas.php, list_pengajuandinas.php jika pool hangat) secara paralel
-    const sessionPoolPromise = createSessionPool(username, password, activeCookie, poolSize);
+    const sessionPoolPromise = createSessionPool(username, password, activeCookie, poolSize, accountId);
     let page1Promise;
     let listWoPromise;
     let listStPromise;
@@ -950,6 +985,9 @@ export async function syncBitrixData(username, password, existingCookies = null,
       listPengajuanPromise,
       formPengajuanPromise
     ]);
+    if (options.accountId && extractAuthenticatedBitrixUserId(page1Html) !== options.accountId) {
+      throw new Error('AUTH_EXPIRED');
+    }
 
     const maxPages = options.maxWoPages ?? (options.skipDetails ? 5 : 50);
     const maxPageFound = Math.min(maxPages, extractMaxDashboardPage(page1Html));
@@ -1087,20 +1125,18 @@ export async function syncBitrixData(username, password, existingCookies = null,
     }
 
     // 2. Parse ST ESS (Deklarasi Dinas) & Pengajuan Dinas yang sudah ditarik paralel di atas
-    const { stList: deklarasiList, employeeProfile } = parseSuratTugasHtml(stHtml);
+    const { stList: deklarasiList } = parseSuratTugasHtml(stHtml);
     let pengajuanList = [];
-    let pengajuanProfile = null;
     if (pengajuanHtml) {
       try {
         const parsedPeng = parsePengajuanDinasHtml(pengajuanHtml);
-        pengajuanList = parsedPeng.pengajuanList || [];
-        pengajuanProfile = parsedPeng.employeeProfile || null;
+        pengajuanList = ownedRequests(parsedPeng.pengajuanList, username);
       } catch (err) {
         if (err.message === 'AUTH_EXPIRED') throw err;
       }
     }
     let pengajuanFormSchema = null;
-    if (formPengajuanHtml) {
+    if (formPengajuanHtml && (!options.accountId || extractAuthenticatedBitrixUserId(formPengajuanHtml) === options.accountId)) {
       try {
         pengajuanFormSchema = parsePengajuanFormSchemaHtml(formPengajuanHtml);
       } catch (err) {
@@ -1109,8 +1145,8 @@ export async function syncBitrixData(username, password, existingCookies = null,
     }
     console.log(`[BP Sync] deklarasi=${deklarasiList.length}, pengajuan=${pengajuanList.length}, schema_fields=${pengajuanFormSchema?.fields?.length || 0}`);
 
-    const stList = deklarasiList.filter(st => Boolean(st.st_number));
-    const finalEmployeeProfile = employeeProfile || pengajuanProfile || null;
+    const stList = ownedRequests(deklarasiList, username);
+    const finalEmployeeProfile = employeeProfileFromOwnedRequest(stList[0] || pengajuanList[0]);
 
     // 2b. Tarik rincian pengeluaran hanya untuk ST aktif/berubah/baru (skip ST DECLARED/CLOSED yang sudah tersimpan)
     if (!options.skipDetails) {
@@ -1167,7 +1203,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
   }
 
   // Jika belum ada cookie atau expired, login baru
-  cookies = await authenticateBP(username, password);
+  cookies = await authenticateBP(username, password, accountId);
   newCookiesGenerated = true;
 
   try {
@@ -1188,7 +1224,7 @@ export async function syncBitrixData(username, password, existingCookies = null,
 }
 
 // Backward compatibility helper
-async function withBitrixCookie(username, password, existingCookies, runner) {
+async function withBitrixCookie(username, password, existingCookies, accountId, runner) {
   if (existingCookies) {
     try {
       const data = await runner(existingCookies);
@@ -1197,7 +1233,7 @@ async function withBitrixCookie(username, password, existingCookies, runner) {
       if (err.message !== 'AUTH_EXPIRED') throw err;
     }
   }
-  const freshCookie = await authenticateBP(username, password);
+  const freshCookie = await authenticateBP(username, password, accountId);
   const data = await runner(freshCookie);
   return { ...data, cookies: freshCookie, refreshedCookies: freshCookie };
 }
@@ -1205,11 +1241,12 @@ async function withBitrixCookie(username, password, existingCookies, runner) {
 /**
  * Tarik cepat khusus daftar Deklarasi ST (+ opsional 1 detail ST target).
  */
-export async function fetchDeklarasiStFast(username, password, existingCookies = null, { targetStNumber = '' } = {}) {
-  return withBitrixCookie(username, password, existingCookies, async (cookie) => {
+export async function fetchDeklarasiStFast(username, password, existingCookies = null, { targetStNumber = '', accountId } = {}) {
+  return withBitrixCookie(username, password, existingCookies, accountId, async (cookie) => {
     const stHtml = await fetchPageHtml(LIST_ST_URL, cookie, LIST_WO_URL, 20000);
+    if (accountId && extractAuthenticatedBitrixUserId(stHtml) !== accountId) throw new Error('AUTH_EXPIRED');
     const parsed = parseSuratTugasHtml(stHtml);
-    const stList = parsed.stList || [];
+    const stList = ownedRequests(parsed.stList, username);
 
     if (targetStNumber) {
       const target = stList.find((s) => s.st_number === targetStNumber && s.detail_path);
@@ -1228,18 +1265,20 @@ export async function fetchDeklarasiStFast(username, password, existingCookies =
       }
     }
 
-    return { stList, employeeProfile: parsed.employeeProfile || null };
+    return { stList, employeeProfile: employeeProfileFromOwnedRequest(stList[0]) };
   });
 }
 
 /**
  * Tarik cepat khusus daftar Pengajuan ST.
  */
-export async function fetchPengajuanStFast(username, password, existingCookies = null) {
-  return withBitrixCookie(username, password, existingCookies, async (cookie) => {
+export async function fetchPengajuanStFast(username, password, existingCookies = null, accountId) {
+  return withBitrixCookie(username, password, existingCookies, accountId, async (cookie) => {
     const pengHtml = await fetchPageHtml(LIST_PENGAJUAN_URL, cookie, LIST_WO_URL, 20000);
+    if (accountId && extractAuthenticatedBitrixUserId(pengHtml) !== accountId) throw new Error('AUTH_EXPIRED');
     const parsed = parsePengajuanDinasHtml(pengHtml);
-    return { pengajuanList: parsed.pengajuanList || [], employeeProfile: parsed.employeeProfile || null };
+    const pengajuanList = ownedRequests(parsed.pengajuanList, username);
+    return { pengajuanList, employeeProfile: employeeProfileFromOwnedRequest(pengajuanList[0]) };
   });
 }
 
@@ -1337,13 +1376,19 @@ export function parsePengajuanDetailHtml(html) {
 /**
  * Tarik cepat detail Pengajuan ST (/ess/form_pengajuandinas.php?id=...)
  */
-export async function fetchPengajuanDetailFast(username, password, existingCookies = null, detailPath = '') {
+export async function fetchPengajuanDetailFast(username, password, existingCookies = null, detailPath = '', accountId = '') {
   if (!detailPath) throw new Error('Detail path pengajuan tidak tersedia.');
   const targetUrl = resolveSafeBpUrl(detailPath, '/ess/');
   if (!targetUrl) throw new Error('Path detail pengajuan tidak valid.');
-  return withBitrixCookie(username, password, existingCookies, async (cookie) => {
+  return withBitrixCookie(username, password, existingCookies, accountId, async (cookie) => {
     const html = await fetchPageHtml(targetUrl, cookie, LIST_PENGAJUAN_URL, 15000);
+    if (accountId && extractAuthenticatedBitrixUserId(html) !== accountId) throw new Error('AUTH_EXPIRED');
     const detail = parsePengajuanDetailHtml(html);
+    if (detail.info.nrp && !isBpOwner(detail.info.nrp, username)) {
+      const err = new Error('Pengajuan ST tidak ditemukan.');
+      err.statusCode = 404;
+      throw err;
+    }
     return { detail };
   });
 }
@@ -1402,11 +1447,11 @@ function mergeCookies(oldCookies, newCookies) {
  * Cek apakah user diizinkan membuat pengajuan ST baru di BP Net (/ess/form_pengajuandinas.php?id=0)
  * atau ditolak karena ada >= 2 ST belum clear by SAP.
  */
-export async function checkPengajuanStEligibility(username, password, cachedCookies = '') {
+export async function checkPengajuanStEligibility(username, password, cachedCookies = '', accountId) {
   let cookies = cachedCookies || '';
   if (!cookies && username && password) {
     try {
-      cookies = await authenticateBP(username, password);
+      cookies = await authenticateBP(username, password, accountId);
     } catch (err) {
       return { allowed: true, checked: false, reason: err?.message || 'Gagal login BP Net' };
     }
@@ -1415,15 +1460,16 @@ export async function checkPengajuanStEligibility(username, password, cachedCook
     return { allowed: true, checked: false, reason: 'Kredensial BP Net belum tersedia' };
   }
   let html = await fetchPageHtml(FORM_PENGAJUAN_URL, cookies, LIST_PENGAJUAN_URL, 15000).catch(() => '');
-  if ((!html || /login\.php/i.test(html) || isAuthFormHtml(html)) && username && password) {
+  const identityMatches = () => !accountId || extractAuthenticatedBitrixUserId(html) === accountId;
+  if ((!html || isAuthFormHtml(html) || !identityMatches()) && username && password) {
     try {
-      cookies = await authenticateBP(username, password);
+      cookies = await authenticateBP(username, password, accountId);
       html = await fetchPageHtml(FORM_PENGAJUAN_URL, cookies, LIST_PENGAJUAN_URL, 15000).catch(() => '');
     } catch {
       html = '';
     }
   }
-  if (!html) {
+  if (!html || !identityMatches() || isAuthFormHtml(html)) {
     return { allowed: true, checked: false, reason: 'Gagal memuat halaman form pengajuan BP Net' };
   }
   const isBlocked = /Akses Ditolak/i.test(html) || /Ada Deklarasi Surat Tugas yang belum anda selesaikan/i.test(html);
