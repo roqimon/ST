@@ -218,6 +218,35 @@ app.get('/api/events', (req, res) => {
 // Current session user helper (for demo, defaults to first user)
 const DEFAULT_USER_ID = 1;
 
+function getIdempotencyKey(req) {
+  const raw = req.get('x-idempotency-key');
+  if (!raw || typeof raw !== 'string') return '';
+  const key = raw.trim();
+  if (key.length < 8 || key.length > 128) return '';
+  return key;
+}
+
+function findIdempotentResponse(userId, idemKey, method, reqPath) {
+  if (!idemKey) return null;
+  const row = db.prepare(
+    'SELECT method, path, status_code, response_json FROM idempotency_keys WHERE user_id = ? AND idem_key = ?'
+  ).get(userId, idemKey);
+  if (!row || row.method !== method || row.path !== reqPath) return null;
+  try {
+    return { statusCode: row.status_code || 200, body: JSON.parse(row.response_json) };
+  } catch {
+    return { statusCode: row.status_code || 200, body: { success: true } };
+  }
+}
+
+function saveIdempotentResponse(userId, idemKey, method, reqPath, statusCode, body) {
+  if (!idemKey) return;
+  db.prepare(`
+    INSERT OR IGNORE INTO idempotency_keys (user_id, idem_key, method, path, status_code, response_json)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(userId, idemKey, method, reqPath, statusCode, JSON.stringify(body));
+}
+
 // ==================== SURAT TUGAS API ====================
 app.get('/api/st', (req, res) => {
   const rawLimit = req.query.limit !== undefined ? parseInt(String(req.query.limit), 10) : null;
@@ -2717,6 +2746,12 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
       try { fs.unlinkSync(req.file.path); } catch {}
     }
   };
+  const idemKey = getIdempotencyKey(req);
+  const cachedResp = findIdempotentResponse(userId, idemKey, 'POST', '/api/expenses');
+  if (cachedResp) {
+    cleanupTempUpload();
+    return res.status(cachedResp.statusCode).json({ ...cachedResp.body, idempotentReplay: true });
+  }
 
   const { st_id, daily_plan_id, date, category, amount, keterangan, wo_number, is_non_st } = req.body || {};
   if (req.file && !validateUploadedFileMagic(req.file)) {
@@ -2772,8 +2807,16 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   }
 
   let receipt_path = '';
+  let responseBody = { success: true };
+  let replayHit = null;
   db.exec('BEGIN IMMEDIATE;');
   try {
+    replayHit = findIdempotentResponse(userId, idemKey, 'POST', '/api/expenses');
+    if (replayHit) {
+      db.exec('ROLLBACK;');
+      cleanupTempUpload();
+      return res.status(replayHit.statusCode).json({ ...replayHit.body, idempotentReplay: true });
+    }
     if (parsedStId) {
       const requestedPlanId = daily_plan_id && daily_plan_id !== 'null' && daily_plan_id !== 'undefined'
         ? parseInt(daily_plan_id, 10)
@@ -2814,10 +2857,12 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
     }
 
     receipt_path = req.file ? renameReceiptFile(req.file, { userId, date: cleanDate, category: cleanCategory, amount: cleanAmount }) : '';
-    db.prepare(`
+    const insResult = db.prepare(`
       INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_manual_non_st)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(userId, parsedStId, parsedDailyPlanId, cleanDate, cleanCategory, cleanAmount, keterangan || '', wo_number || '', receipt_path, isManualNonSt);
+    responseBody = { success: true, id: Number(insResult.lastInsertRowid || 0) };
+    saveIdempotentResponse(userId, idemKey, 'POST', '/api/expenses', 200, responseBody);
     db.exec('COMMIT;');
   } catch (err) {
     try { db.exec('ROLLBACK;'); } catch {}
@@ -2826,7 +2871,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
     return res.status(500).json({ error: 'Gagal menyimpan pengeluaran.' });
   }
 
-  res.json({ success: true });
+  res.json(responseBody);
 });
 
 // Multi-Day / Multi-WO Split Expense Add
@@ -2839,6 +2884,12 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
   };
   try {
     const userId = req.authUserId;
+    const idemKey = getIdempotencyKey(req);
+    const cachedResp = findIdempotentResponse(userId, idemKey, 'POST', '/api/expenses/split');
+    if (cachedResp) {
+      cleanupTempUpload();
+      return res.status(cachedResp.statusCode).json({ ...cachedResp.body, idempotentReplay: true });
+    }
     if (req.file && !validateUploadedFileMagic(req.file)) {
       cleanupTempUpload();
       return res.status(400).json({ error: 'Isi file unggahan tidak sesuai dengan format gambar/PDF yang diizinkan.' });
@@ -2902,6 +2953,13 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
 
     db.exec('BEGIN IMMEDIATE;');
     try {
+      const replayHit = findIdempotentResponse(userId, idemKey, 'POST', '/api/expenses/split');
+      if (replayHit) {
+        db.exec('ROLLBACK;');
+        if (receipt_path) deleteReceiptFile(receipt_path);
+        else cleanupTempUpload();
+        return res.status(replayHit.statusCode).json({ ...replayHit.body, idempotentReplay: true });
+      }
       if (isUpdCategory(cleanCategory)) {
         const seenDates = new Set();
         const checkUpdStmt = db.prepare(`
@@ -2973,6 +3031,8 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
           itemManualNonSt
         );
       }
+      const responseBody = { success: true, count: splits.length };
+      saveIdempotentResponse(userId, idemKey, 'POST', '/api/expenses/split', 200, responseBody);
       db.exec('COMMIT;');
     } catch (txErr) {
       try { db.exec('ROLLBACK;'); } catch {}

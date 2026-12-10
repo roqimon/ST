@@ -1,9 +1,10 @@
-const CACHE_NAME = 'st-bp-v64-lembur-numeric-labels';
+const CACHE_NAME = 'st-bp-v65-offline-expenses';
 const APP_SHELL = [
   './',
   './index.html',
   './style.css',
   './surat-tugas.css',
+  './offline-expenses.js',
   './voice-parser.js',
   './app.js',
   './manifest.json',
@@ -45,5 +46,16 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(event.request, { ignoreSearch: true }))
+  );
+});
+
+self.addEventListener('sync', (event) => {
+  if (event.tag !== 'st-expense-outbox') return;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      clients.forEach((client) => {
+        client.postMessage({ type: 'FLUSH_EXPENSE_OUTBOX' });
+      });
+    })
   );
 });

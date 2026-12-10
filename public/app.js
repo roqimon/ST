@@ -53,6 +53,7 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
     img.src = url;
   });
 }
+window.compressReceiptImage = compressReceiptImage;
 
 // Multi-User Session Interceptor
 (function initMultiUserAuth() {
@@ -236,9 +237,13 @@ window.getDeclaredDateInfo = function(isoDate) {
 
 async function refreshDeclaredDatesCache() {
   try {
-    const res = await fetch('/api/st/declared-dates');
-    if (!res.ok) return declaredDatesMap;
-    const data = await res.json();
+    const data = window.stOffline
+      ? (await window.stOffline.fetchJsonWithCache('/api/st/declared-dates', 'declared_dates')).data
+      : await (async () => {
+          const res = await fetch('/api/st/declared-dates');
+          return res.ok ? res.json() : null;
+        })();
+    if (!data) return declaredDatesMap;
     const list = Array.isArray(data?.declaredDates) ? data.declaredDates : [];
     const nextMap = new Map();
     list.forEach((item) => {
@@ -247,6 +252,264 @@ async function refreshDeclaredDatesCache() {
     declaredDatesMap = nextMap;
   } catch {}
   return declaredDatesMap;
+}
+
+// ==================== OFFLINE CACHE & ANTREAN PENGELUARAN ====================
+async function getPendingVirtualExpensesForSt(stId) {
+  if (!window.stOffline || !stId) return [];
+  const items = await window.stOffline.getOutboxItems();
+  const numericStId = Number(stId);
+  const rows = [];
+  items.forEach((item) => {
+    window.stOffline.toVirtualExpenses(item).forEach((v) => {
+      if (!v.is_manual_non_st && Number(v.st_id) === numericStId) {
+        rows.push(v);
+      }
+    });
+  });
+  return rows;
+}
+
+async function getPendingVirtualExpensesForNonSt() {
+  if (!window.stOffline) return [];
+  const items = await window.stOffline.getOutboxItems();
+  const rows = [];
+  items.forEach((item) => {
+    window.stOffline.toVirtualExpenses(item).forEach((v) => {
+      if (!v.st_id || v.is_manual_non_st) {
+        rows.push(v);
+      }
+    });
+  });
+  return rows;
+}
+
+function getOfflineStatusBadgeHtml(exp) {
+  if (!exp || !exp._offlineQueueId) return '';
+  if (exp._offlineStatus === 'syncing') {
+    return '<span class="tx-offline-pill is-syncing">⏳ Mengunggah</span>';
+  }
+  if (exp._offlineStatus === 'failed') {
+    return '<span class="tx-offline-pill is-failed">⚠️ Gagal Upload</span>';
+  }
+  return '<span class="tx-offline-pill">⏳ Menunggu Sinyal</span>';
+}
+
+async function renderOfflineSyncBanner() {
+  const banner = document.getElementById('offline-sync-banner');
+  if (!banner) return;
+  const items = window.stOffline ? await window.stOffline.getOutboxItems() : [];
+  const isOffline = navigator.onLine === false;
+
+  if (!isOffline && items.length === 0) {
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    return;
+  }
+
+  const syncingCount = items.filter((i) => i.status === 'syncing').length;
+  const failedCount = items.filter((i) => i.status === 'failed').length;
+  const pendingCount = items.length - failedCount;
+
+  banner.className = 'st-offline-banner';
+  let title = '';
+  let sub = '';
+  let actionsHtml = '';
+
+  if (failedCount > 0 && pendingCount === 0) {
+    banner.classList.add('is-error');
+    title = `⚠️ ${failedCount} pengeluaran gagal diunggah`;
+    sub = 'Periksa alasan penolakan server sebelum deklarasi.';
+    actionsHtml = `<button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Periksa</button>`;
+  } else if (syncingCount > 0) {
+    banner.classList.add('is-syncing');
+    title = `⏳ Mengunggah ${items.length} pengeluaran ke server...`;
+    sub = 'Jangan tutup aplikasi sampai selesai.';
+    actionsHtml = `<button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Lihat</button>`;
+  } else if (isOffline && items.length > 0) {
+    title = `📡 Mode Offline · ${items.length} pengeluaran disimpan di HP`;
+    sub = 'Akan otomatis diunggah ke server saat sinyal tersedia.';
+    actionsHtml = `<button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Antrean (${items.length})</button>`;
+  } else if (isOffline) {
+    title = '📡 Tidak ada sinyal (Mode Offline)';
+    sub = 'Anda tetap bisa mencatat pengeluaran & foto nota, otomatis terkirim saat online.';
+  } else {
+    title = `⏳ ${items.length} pengeluaran menunggu unggah ke server`;
+    sub = failedCount > 0 ? `${failedCount} gagal, ${pendingCount} siap kirim.` : 'Siap diunggah otomatis.';
+    actionsHtml = `
+      <button type="button" class="st-offline-btn" onclick="window.stOffline?.flushOutbox({ manual: true })">Unggah</button>
+      <button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Lihat</button>
+    `;
+  }
+
+  banner.innerHTML = `
+    <div class="st-offline-banner-text">
+      ${escapeHtml(title)}
+      ${sub ? `<span class="st-offline-banner-sub">${escapeHtml(sub)}</span>` : ''}
+    </div>
+    ${actionsHtml ? `<div class="st-offline-banner-actions">${actionsHtml}</div>` : ''}
+  `;
+  banner.style.display = 'flex';
+}
+
+async function openOfflineOutboxModal(focusQueueId = null) {
+  const existing = document.getElementById('modal-offline-outbox');
+  if (existing) existing.remove();
+  if (!window.stOffline) return;
+
+  const items = await window.stOffline.getOutboxItems();
+  const objectUrls = [];
+
+  const modal = document.createElement('div');
+  modal.id = 'modal-offline-outbox';
+  modal.className = 'modal-overlay active';
+  modal.style.cssText = 'z-index:9999; display:flex; opacity:1; pointer-events:auto; align-items:flex-end; justify-content:center;';
+
+  const closeOutboxModal = () => {
+    objectUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch {} });
+    modal.remove();
+  };
+
+  const rowsHtml = items.length === 0
+    ? '<div style="padding:24px 12px; text-align:center; color:#64748b; font-size:13px;">Semua pengeluaran sudah tersimpan di server.</div>'
+    : items.map((item) => {
+        const meta = item.meta || {};
+        const isSplit = item.endpoint === '/api/expenses/split';
+        const isFocused = focusQueueId && item.id === focusQueueId;
+        let thumbHtml = '';
+        if (item.receiptBlob) {
+          try {
+            const url = URL.createObjectURL(item.receiptBlob);
+            objectUrls.push(url);
+            thumbHtml = `<img src="${url}" alt="Nota lokal" style="width:48px; height:48px; object-fit:cover; border-radius:8px; border:1px solid #cbd5e1; flex-shrink:0;" />`;
+          } catch {}
+        }
+        const statusText = item.status === 'failed'
+          ? '⚠️ Gagal Upload'
+          : (item.status === 'syncing' ? '⏳ Sedang Mengunggah' : '⏳ Menunggu Sinyal');
+        const statusColor = item.status === 'failed' ? '#b91c1c' : '#92400e';
+        const displayAmount = isSplit
+          ? (() => {
+              try {
+                const sp = JSON.parse(item.fields?.splits_json || '[]');
+                return sp.reduce((s, x) => s + Number(x.amount || 0), 0);
+              } catch { return Number(meta.amount || 0); }
+            })()
+          : Number(meta.amount || item.fields?.amount || 0);
+
+        return `
+          <div style="border:1px solid ${isFocused ? '#f59e0b' : '#e2e8f0'}; background:${isFocused ? '#fffbeb' : '#f8fafc'}; border-radius:12px; padding:10px 12px; display:flex; gap:10px; align-items:flex-start;">
+            ${thumbHtml}
+            <div style="flex:1; min-width:0;">
+              <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+                <strong style="font-size:13px; color:#0f172a;">${escapeHtml(meta.category || 'Pengeluaran')}${isSplit ? ' (Split)' : ''}</strong>
+                <strong style="font-size:13px; color:#0f172a;">${fmtRp(displayAmount)}</strong>
+              </div>
+              <div style="font-size:11.5px; color:#475569; margin-top:2px;">
+                ${escapeHtml(meta.date || '-')}${meta.wo_number ? ' · WO ' + escapeHtml(meta.wo_number) : ''}${meta.st_number ? ' · ' + escapeHtml(meta.st_number) : (meta.is_non_st ? ' · Non-ST' : '')}
+              </div>
+              ${meta.keterangan ? `<div style="font-size:11.5px; color:#64748b; margin-top:2px;">${escapeHtml(meta.keterangan)}</div>` : ''}
+              <div style="font-size:11px; font-weight:700; color:${statusColor}; margin-top:4px;">${statusText}${item.error ? ' — ' + escapeHtml(item.error) : ''}</div>
+              <div style="display:flex; gap:6px; margin-top:8px;">
+                <button type="button" data-retry-id="${escapeHtml(item.id)}" style="padding:5px 10px; border-radius:8px; border:1px solid #cbd5e1; background:#fff; color:#0f172a; font-size:11.5px; font-weight:700; cursor:pointer;">Kirim Ulang</button>
+                <button type="button" data-del-id="${escapeHtml(item.id)}" style="padding:5px 10px; border-radius:8px; border:1px solid #fecaca; background:#fef2f2; color:#b91c1c; font-size:11.5px; font-weight:700; cursor:pointer;">Hapus</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+  modal.innerHTML = `
+    <div class="modal-sheet" style="max-height:82vh; width:100%; max-width:480px; display:flex; flex-direction:column; padding:16px 18px 22px; background:#fff; border-radius:20px 20px 0 0;">
+      <div class="modal-handle"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">Antrean Pengeluaran di HP</h3>
+          <div style="font-size:11.5px; color:#64748b;">Otomatis diunggah ke server saat sinyal tersedia</div>
+        </div>
+        <button type="button" id="btn-close-offline-outbox" style="width:32px; height:32px; border-radius:50%; border:none; background:#f1f5f9; color:#475569; font-size:17px; font-weight:700; cursor:pointer;">&times;</button>
+      </div>
+      <div style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+        ${rowsHtml}
+      </div>
+      ${items.length > 0 ? `<button type="button" id="btn-flush-all-outbox" style="width:100%; padding:11px; border:none; border-radius:12px; background:#0f172a; color:#fff; font-size:13px; font-weight:700; cursor:pointer;">Unggah Semua Sekarang</button>` : ''}
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeOutboxModal();
+  });
+  modal.querySelector('#btn-close-offline-outbox')?.addEventListener('click', closeOutboxModal);
+  modal.querySelector('#btn-flush-all-outbox')?.addEventListener('click', async () => {
+    await window.stOffline.flushOutbox({ manual: true });
+    closeOutboxModal();
+    await refreshActiveViewAfterExpenseChange();
+  });
+  modal.querySelectorAll('[data-retry-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.textContent = 'Mengirim...';
+      await window.stOffline.retryOutboxItem(btn.dataset.retryId);
+      closeOutboxModal();
+      await refreshActiveViewAfterExpenseChange();
+    });
+  });
+  modal.querySelectorAll('[data-del-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Hapus pengeluaran tertunda ini dari HP?')) return;
+      await window.stOffline.removeOutboxItem(btn.dataset.delId);
+      closeOutboxModal();
+      await refreshActiveViewAfterExpenseChange();
+    });
+  });
+}
+window.openOfflineOutboxModal = openOfflineOutboxModal;
+
+async function refreshActiveViewAfterExpenseChange() {
+  if (window.isViewingNonSt) {
+    await loadNonStDetail();
+  } else if (currentSt) {
+    await loadStDetail(currentSt.id);
+    await checkUnassignedExpenses();
+  } else {
+    await checkUnassignedExpenses();
+  }
+  await renderOfflineSyncBanner();
+}
+
+async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
+  if (window.stOffline) {
+    const result = await window.stOffline.submitExpense({ endpoint, fields, receiptFile, meta });
+    if (result.queued) {
+      showRealtimeToast('📡 Disimpan di HP (menunggu sinyal). Otomatis diunggah saat online.', 'info');
+    }
+    return result;
+  }
+
+  const fd = new FormData();
+  Object.keys(fields || {}).forEach((k) => {
+    if (fields[k] !== undefined && fields[k] !== null) fd.append(k, String(fields[k]));
+  });
+  if (receiptFile) {
+    fd.append('receipt', await compressReceiptImage(receiptFile));
+  }
+  const res = await fetch(endpoint, { method: 'POST', body: fd });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || 'Gagal menyimpan pengeluaran.');
+  }
+  return { queued: false, data: await res.json().catch(() => ({ success: true })) };
+}
+
+if (window.stOffline) {
+  window.stOffline.subscribe((event) => {
+    renderOfflineSyncBanner();
+    if (event?.type === 'sync-end' && event.synced > 0) {
+      showRealtimeToast(`✅ ${event.synced} pengeluaran tertunda berhasil diunggah ke server.`, 'success');
+      refreshActiveViewAfterExpenseChange().catch(() => {});
+    }
+  });
 }
 
 function formatDeclaredNoticeText(declaredInfo) {
@@ -521,7 +784,10 @@ async function refreshLocalCacheFromServer() {
       fetch('/api/st'),
       fetch('/api/pengajuan-st')
     ]);
-    if (woRes.ok) allMasterWos = await woRes.json();
+    if (woRes.ok) {
+      allMasterWos = await woRes.json();
+      window.stOffline?.cacheSet('wo_list', allMasterWos);
+    }
     if (pengRes.ok) {
       const pengData = await pengRes.json();
       cachedPengajuanList = Array.isArray(pengData.items) ? pengData.items : [];
@@ -534,6 +800,7 @@ async function refreshLocalCacheFromServer() {
     }
     if (stRes.ok) {
       const newList = await stRes.json();
+      window.stOffline?.cacheSet('st_list', newList);
       const prevSnapshot = JSON.stringify(cachedStPickerList || []);
       const nextSnapshot = JSON.stringify(newList || []);
       cachedStPickerList = newList;
@@ -642,15 +909,18 @@ async function triggerBackgroundAutoSync() {
 }
 
 async function loadInitialData() {
+  renderOfflineSyncBanner();
   try {
-    // Load Master WO, Pengajuan ST, & Tanggal Terdeklarasi cache
+    // Load Master WO, Pengajuan ST, & Tanggal Terdeklarasi cache (fallback ke cache lokal saat offline)
     try {
-      const [woRes, pengRes] = await Promise.all([
-        fetch('/api/wo?include_closed=true'),
-        fetch('/api/pengajuan-st').catch(() => null),
+      const [woData, pengRes] = await Promise.all([
+        window.stOffline
+          ? window.stOffline.fetchJsonWithCache('/api/wo?include_closed=true', 'wo_list').then(r => r.data).catch(() => null)
+          : fetch('/api/wo?include_closed=true').then(r => r.ok ? r.json() : null).catch(() => null),
+        (navigator.onLine !== false ? fetch('/api/pengajuan-st').catch(() => null) : Promise.resolve(null)),
         refreshDeclaredDatesCache()
       ]);
-      if (woRes.ok) allMasterWos = await woRes.json();
+      if (Array.isArray(woData)) allMasterWos = woData;
       if (pengRes && pengRes.ok) {
         const pengData = await pengRes.json();
         cachedPengajuanList = Array.isArray(pengData.items) ? pengData.items : [];
@@ -659,10 +929,15 @@ async function loadInitialData() {
       }
     } catch(e) {}
 
-    // Ambil daftar ST untuk cache selector & default ST terbaru
-    const res = await fetch('/api/st');
-    if (!res.ok) return;
-    const rawList = await res.json();
+    // Ambil daftar ST untuk cache selector & default ST terbaru (fallback ke cache lokal saat offline)
+    const rawList = window.stOffline
+      ? (await window.stOffline.fetchJsonWithCache('/api/st', 'st_list')).data
+      : await (async () => {
+          const res = await fetch('/api/st');
+          if (!res.ok) return null;
+          return res.json();
+        })();
+    if (!rawList) return;
     const list = Array.isArray(rawList) ? rawList : [];
     cachedStPickerList = list;
     const savedSelection = localStorage.getItem('st_selected_id');
@@ -850,15 +1125,20 @@ function renderHomeExpenseList() {
     return;
   }
   const itemsHtml = allExpenses.map(exp => {
+    const isOfflineItem = Boolean(exp._offlineQueueId);
     const declaredInfo = window.getDeclaredDateInfo?.(exp.date);
     const lockedBadge = declaredInfo
       ? `<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:750; background:#fcf0dc; color:#96580a; border:1px solid #f5d08a; padding:1px 6px; border-radius:6px;">🔒 Tidak bisa dideklarasikan</span>`
       : '';
+    const offlineBadge = isOfflineItem ? getOfflineStatusBadgeHtml(exp) : '';
+    const clickHandler = isOfflineItem
+      ? `openOfflineOutboxModal('${escapeHtml(exp._offlineQueueId)}')`
+      : `openEditExpenseModal(${exp.id})`;
     return `
-    <div onclick="openEditExpenseModal(${exp.id})" style="background:#ffffff; border:1px solid var(--line); border-radius:14px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
+    <div onclick="${clickHandler}" style="background:${isOfflineItem ? '#fffdf5' : '#ffffff'}; border:1px ${isOfflineItem ? 'dashed #f59e0b' : 'solid var(--line)'}; border-radius:14px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
       <div style="min-width:0; flex:1;">
-        <div style="font-size:13px; font-weight:750; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${exp.description || exp.category || 'Pengeluaran'}${lockedBadge}</div>
-        <div style="font-size:11px; color:var(--muted); margin-top:2px;">📅 ${exp.date || '-'} • ${exp.category || 'Lainnya'}${exp.wo_number ? ' • WO ' + exp.wo_number : ''}</div>
+        <div style="font-size:13px; font-weight:750; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(exp.description || exp.category || 'Pengeluaran')}${offlineBadge}${lockedBadge}</div>
+        <div style="font-size:11px; color:var(--muted); margin-top:2px;">📅 ${escapeHtml(exp.date || '-')} • ${escapeHtml(exp.category || 'Lainnya')}${exp.wo_number ? ' • WO ' + escapeHtml(exp.wo_number) : ''}</div>
       </div>
       <div style="font-size:13px; font-weight:800; color:var(--bp-orange-dark); white-space:nowrap;">${fmtRp(exp.amount || 0)}</div>
     </div>
@@ -899,18 +1179,23 @@ async function loadStDetail(stId) {
     btnDeklarasiReset.onclick = null;
   }
   try {
-    const res = await fetch(`/api/st/${stId}`);
-    const data = await res.json();
+    const data = window.stOffline
+      ? (await window.stOffline.fetchJsonWithCache(`/api/st/${stId}`, `st_detail_${stId}`)).data
+      : await (await fetch(`/api/st/${stId}`)).json();
     currentSt = data.st;
     currentDays = data.days;
     localStorage.setItem('st_selected_id', String(currentSt.id));
 
-    // Load all expenses for this ST + refresh declared dates
-    const [expRes] = await Promise.all([
-      fetch(`/api/expenses?st_id=${stId}`),
+    // Load all expenses for this ST + refresh declared dates (fallback cache lokal saat offline)
+    const [serverExpenses] = await Promise.all([
+      window.stOffline
+        ? window.stOffline.fetchJsonWithCache(`/api/expenses?st_id=${stId}`, `st_expenses_${stId}`).then(r => r.data)
+        : fetch(`/api/expenses?st_id=${stId}`).then(r => r.json()),
       refreshDeclaredDatesCache()
     ]);
-    allExpenses = await expRes.json();
+    const pendingVirtual = await getPendingVirtualExpensesForSt(stId);
+    allExpenses = [...pendingVirtual, ...(Array.isArray(serverExpenses) ? serverExpenses : [])];
+    renderOfflineSyncBanner();
 
     // Top Balance Banner
     document.getElementById('st-number-badge').textContent = `ST # ${currentSt.st_number}`;
@@ -2235,17 +2520,26 @@ function renderStHierarchy() {
 
       // Item-Item Pengeluaran Riil (WO melekat langsung pada masing-masing item pengeluaran)
       dayExps.forEach(exp => {
-        const isSelected = selectedExpenseIds.has(exp.id);
+        const isOfflineItem = Boolean(exp._offlineQueueId);
+        const isSelected = !isOfflineItem && selectedExpenseIds.has(exp.id);
         const row = document.createElement('div');
-        row.className = 'tx-item';
+        row.className = `tx-item${isOfflineItem ? ' is-offline-queued' : ''}`;
         if (isBulkSelectMode && isSelected) {
           row.style.background = '#eff6ff';
           row.style.borderColor = '#93c5fd';
         }
-        row.title = isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau menghapus pengeluaran ini';
-        attachLongPressBulkSelect(row, exp.id);
+        row.title = isOfflineItem
+          ? 'Klik untuk melihat/mengelola pengeluaran tertunda di HP'
+          : (isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau menghapus pengeluaran ini');
+        if (!isOfflineItem) {
+          attachLongPressBulkSelect(row, exp.id);
+        }
         row.onclick = (e) => {
           e.stopPropagation();
+          if (isOfflineItem) {
+            openOfflineOutboxModal(exp._offlineQueueId);
+            return;
+          }
           if (row._longPressTriggered) {
             row._longPressTriggered = false;
             return;
@@ -2263,12 +2557,15 @@ function renderStHierarchy() {
         const icon = catIcons[exp.category] || '🧾';
         const receiptHtml = exp.receipt_path
           ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
-          : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
+          : (exp._hasLocalReceipt
+              ? '<span class="tag-nota" title="Foto nota tersimpan aman di HP">📷 Di HP</span>'
+              : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>');
 
         const itemTitle = `${displayCategory(exp.category)} · ${exp.wo_number ? String(exp.wo_number) : 'Tanpa WO'}`;
         const itemMeta = getExpenseDetailText(exp);
+        const offlineBadge = isOfflineItem ? getOfflineStatusBadgeHtml(exp) : '';
 
-        const checkboxHtml = isBulkSelectMode
+        const checkboxHtml = (isBulkSelectMode && !isOfflineItem)
           ? `<input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation();" onchange="if(this.checked) selectedExpenseIds.add(${exp.id}); else selectedExpenseIds.delete(${exp.id}); updateBulkActionBar(); renderStHierarchy();" style="width:18px; height:18px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
           : '';
 
@@ -2277,7 +2574,7 @@ function renderStHierarchy() {
             ${checkboxHtml}
             <div class="tx-icon-box" aria-hidden="true">${stExpenseIcon(exp.category)}</div>
             <div class="tx-copy">
-              <div class="tx-name">${escapeHtml(itemTitle)}</div>
+              <div class="tx-name">${escapeHtml(itemTitle)}${offlineBadge}</div>
               <div class="tx-desc">${escapeHtml(itemMeta)}</div>
             </div>
           </div>
@@ -2384,23 +2681,31 @@ function renderNonStHierarchy(list) {
     txList.className = "tx-list";
 
     items.forEach(exp => {
+      const isOfflineItem = Boolean(exp._offlineQueueId);
       const row = document.createElement("div");
-      row.className = "tx-item";
+      row.className = `tx-item${isOfflineItem ? ' is-offline-queued' : ''}`;
       row.onclick = () => {
+        if (isOfflineItem) {
+          openOfflineOutboxModal(exp._offlineQueueId);
+          return;
+        }
         if (typeof openEditExpenseModal === "function") openEditExpenseModal(exp);
       };
       const icon = (typeof catIcons !== "undefined" && catIcons[exp.category]) ? catIcons[exp.category] : "🧾";
       const receiptHtml = exp.receipt_path
         ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
-        : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
+        : (exp._hasLocalReceipt
+            ? '<span class="tag-nota" title="Foto nota tersimpan aman di HP">📷 Di HP</span>'
+            : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>');
       const itemTitle = `${typeof displayCategory === "function" ? displayCategory(exp.category) : (exp.category || "Lainnya")} · ${exp.wo_number ? String(exp.wo_number) : 'Tanpa WO'}`;
       const itemMeta = getExpenseDetailText(exp);
+      const offlineBadge = isOfflineItem ? getOfflineStatusBadgeHtml(exp) : '';
 
       row.innerHTML = `
         <div class="tx-left">
           <div class="tx-icon-box" aria-hidden="true">${stExpenseIcon(exp.category)}</div>
           <div class="tx-copy">
-            <div class="tx-name">${escapeHtml(itemTitle)}</div>
+            <div class="tx-name">${escapeHtml(itemTitle)}${offlineBadge}</div>
             <div class="tx-desc">${escapeHtml(itemMeta)}</div>
           </div>
         </div>
@@ -3491,7 +3796,10 @@ async function parseVoiceInput(text, alternatives = []) {
     const availableDays = Array.isArray(currentDays)
       ? currentDays.map(d => ({ date: d.date, wo_number: d.wo_number || '' }))
       : [];
-    const res = await fetch('/api/voice/parse', {
+    const voiceFetch = window.stOffline
+      ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 8000)
+      : fetch;
+    const res = await voiceFetch('/api/voice/parse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -4137,15 +4445,18 @@ function setupEventListeners() {
         await loadStDetail(currentSt.id);
       } else {
         // Tanggal belum ada di ST aktif -> simpan murni sebagai expense non-ST kategori UPD di Staging
-        const formData = new FormData();
-        formData.append('is_non_st', '1');
-        formData.append('date', dateVal);
-        formData.append('category', 'Upah Perjalanan Dinas');
-        formData.append('amount', amount);
-        formData.append('keterangan', label || 'UPD Non-ST');
-        formData.append('wo_number', woVal || '');
-
-        await fetch('/api/expenses', { method: 'POST', body: formData });
+        await saveExpenseWithOfflineFallback({
+          endpoint: '/api/expenses',
+          fields: {
+            is_non_st: '1',
+            date: dateVal,
+            category: 'Upah Perjalanan Dinas',
+            amount,
+            keterangan: label || 'UPD Non-ST',
+            wo_number: woVal || '',
+          },
+          meta: { date: dateVal, category: 'Upah Perjalanan Dinas', amount, keterangan: label || 'UPD Non-ST', wo_number: woVal || '', is_non_st: true }
+        });
         await checkUnassignedExpenses();
       }
       resetQuickDateToToday();
@@ -4202,15 +4513,18 @@ function setupEventListeners() {
           await loadStDetail(currentSt.id);
         } else {
           // Tanggal di luar ST aktif -> simpan murni sebagai expense non-ST (kategori UPD) di Staging
-          const formData = new FormData();
-          formData.append('is_non_st', '1');
-          formData.append('date', dateVal);
-          formData.append('category', 'Upah Perjalanan Dinas');
-          formData.append('amount', parsed.updAmount);
-          formData.append('keterangan', parsed.keterangan || 'UPD Non-ST');
-          formData.append('wo_number', assignedWo);
-
-          await fetch('/api/expenses', { method: 'POST', body: formData });
+          await saveExpenseWithOfflineFallback({
+            endpoint: '/api/expenses',
+            fields: {
+              is_non_st: '1',
+              date: dateVal,
+              category: 'Upah Perjalanan Dinas',
+              amount: parsed.updAmount,
+              keterangan: parsed.keterangan || 'UPD Non-ST',
+              wo_number: assignedWo,
+            },
+            meta: { date: dateVal, category: 'Upah Perjalanan Dinas', amount: parsed.updAmount, keterangan: parsed.keterangan || 'UPD Non-ST', wo_number: assignedWo, is_non_st: true }
+          });
           await checkUnassignedExpenses();
         }
         quickInput.value = '';
@@ -4240,28 +4554,39 @@ function setupEventListeners() {
       }
     }
 
-    const formData = new FormData();
     const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
     const isUnassigned = !currentSt || !day || Boolean(declaredInfo);
+    const quickFields = {
+      date: dateVal,
+      category: selectedQuickCategory,
+      amount: quickAmount,
+      keterangan: parsed.keterangan || selectedQuickCategory,
+      wo_number: assignedWo,
+    };
     if (!isUnassigned) {
-      formData.append('st_id', currentSt.id);
-      formData.append('daily_plan_id', day.id);
+      quickFields.st_id = currentSt.id;
+      quickFields.daily_plan_id = day.id;
     } else {
-      formData.append('is_non_st', '1');
+      quickFields.is_non_st = '1';
     }
-    formData.append('date', dateVal);
-    formData.append('category', selectedQuickCategory);
-    formData.append('amount', quickAmount);
-    if (quickSelectedFile) {
-      formData.append('receipt', await compressReceiptImage(quickSelectedFile));
-    }
-    formData.append('keterangan', parsed.keterangan || selectedQuickCategory);
-    formData.append('wo_number', assignedWo);
 
-    const res = await fetch('/api/expenses', { method: 'POST', body: formData });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      alert(errData.error || 'Gagal menyimpan pengeluaran.');
+    try {
+      await saveExpenseWithOfflineFallback({
+        endpoint: '/api/expenses',
+        fields: quickFields,
+        receiptFile: quickSelectedFile,
+        meta: {
+          date: dateVal,
+          category: selectedQuickCategory,
+          amount: quickAmount,
+          keterangan: parsed.keterangan || selectedQuickCategory,
+          wo_number: assignedWo,
+          st_number: !isUnassigned ? currentSt?.st_number : '',
+          is_non_st: isUnassigned,
+        }
+      });
+    } catch (err) {
+      alert(err?.message || 'Gagal menyimpan pengeluaran.');
       return;
     }
     quickInput.value = '';
@@ -4269,10 +4594,7 @@ function setupEventListeners() {
     updateQuickReceiptBtnState(null);
     quickPreviewBox.style.display = 'none';
     resetQuickDateToToday();
-    if (currentSt) {
-      await loadStDetail(currentSt.id);
-    }
-    await checkUnassignedExpenses();
+    await refreshActiveViewAfterExpenseChange();
   });
 
   // Voice Modal
@@ -4296,45 +4618,42 @@ function setupEventListeners() {
 
     const day = currentDays.find(d => d.date === targetDate);
     const declaredInfo = window.getDeclaredDateInfo?.(targetDate);
-    const bodyData = {
+    const isStBound = Boolean(currentSt && !window.isViewingNonSt && day && !declaredInfo);
+    const voiceFields = {
       date: targetDate,
       category,
       amount,
       keterangan,
       wo_number
     };
-    if (currentSt && !window.isViewingNonSt && day && !declaredInfo) {
-      bodyData.st_id = currentSt.id;
-      bodyData.daily_plan_id = day.id;
+    if (isStBound) {
+      voiceFields.st_id = currentSt.id;
+      voiceFields.daily_plan_id = day.id;
     } else {
-      bodyData.is_non_st = true;
+      voiceFields.is_non_st = '1';
     }
     const prevText = confirmBtn ? confirmBtn.textContent : '';
     if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Menyimpan...'; }
     try {
-      const res = await fetch('/api/expenses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyData)
+      await saveExpenseWithOfflineFallback({
+        endpoint: '/api/expenses',
+        fields: voiceFields,
+        meta: {
+          date: targetDate,
+          category,
+          amount,
+          keterangan,
+          wo_number,
+          st_number: isStBound ? currentSt?.st_number : '',
+          is_non_st: !isStBound,
+        }
       });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        alert('Gagal menyimpan: ' + (errData.error || res.statusText));
-        return;
-      }
       voiceOpenSeq++;
       stopVoiceListening('manual');
       closeModal('modal-voice');
-      if (window.isViewingNonSt) {
-        await loadNonStDetail();
-      } else if (currentSt) {
-        await loadStDetail(currentSt.id);
-        await checkUnassignedExpenses();
-      } else {
-        await checkUnassignedExpenses();
-      }
+      await refreshActiveViewAfterExpenseChange();
     } catch (err) {
-      alert('Terjadi kesalahan koneksi saat menyimpan pengeluaran.');
+      alert('Gagal menyimpan: ' + (err?.message || 'Terjadi kesalahan.'));
     } finally {
       if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = prevText; }
     }
@@ -4451,7 +4770,10 @@ function setupEventListeners() {
 
     try {
       const base64Data = await compressImageForAI(file, 900, 0.72);
-      const res = await fetch('/api/receipts/scan', {
+      const scanFetch = window.stOffline
+        ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 10000)
+        : fetch;
+      const res = await scanFetch('/api/receipts/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageBase64: base64Data, mimeType: 'image/jpeg' })
@@ -4658,18 +4980,21 @@ function setupEventListeners() {
     const notesVal = document.getElementById('camera-notes-input').value.trim();
 
     const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
-    const formData = new FormData();
-    if (day && currentSt && !declaredInfo) {
-      formData.append('st_id', currentSt.id);
-      formData.append('daily_plan_id', day.id);
+    const isStBound = Boolean(day && currentSt && !declaredInfo);
+    const woNumberVal = document.getElementById('camera-wo-input').value.trim() || (day ? day.wo_number : '');
+    const cameraFields = {
+      date: dateVal,
+      category: categoryVal,
+      amount,
+      keterangan: notesVal,
+      wo_number: woNumberVal,
+    };
+    if (isStBound) {
+      cameraFields.st_id = currentSt.id;
+      cameraFields.daily_plan_id = day.id;
     } else {
-      formData.append('is_non_st', '1');
+      cameraFields.is_non_st = '1';
     }
-    formData.append('date', dateVal);
-    formData.append('category', categoryVal);
-    formData.append('amount', amount);
-    formData.append('keterangan', notesVal);
-    formData.append('wo_number', document.getElementById('camera-wo-input').value.trim() || (day ? day.wo_number : ''));
 
     if (saveBtn) {
       saveBtn.disabled = true;
@@ -4677,25 +5002,23 @@ function setupEventListeners() {
     }
 
     try {
-      if (selectedCameraFile) {
-        formData.append('receipt', await compressReceiptImage(selectedCameraFile));
-      }
-
-      const res = await fetch('/api/expenses', { method: 'POST', body: formData });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Gagal menyimpan pengeluaran.');
-      }
+      await saveExpenseWithOfflineFallback({
+        endpoint: '/api/expenses',
+        fields: cameraFields,
+        receiptFile: selectedCameraFile,
+        meta: {
+          date: dateVal,
+          category: categoryVal,
+          amount,
+          keterangan: notesVal,
+          wo_number: woNumberVal,
+          st_number: isStBound ? currentSt?.st_number : '',
+          is_non_st: !isStBound,
+        }
+      });
 
       closeModal('modal-camera');
-      if (window.isViewingNonSt) {
-        await loadNonStDetail();
-      } else if (currentSt) {
-        await loadStDetail(currentSt.id);
-        await checkUnassignedExpenses();
-      } else {
-        await checkUnassignedExpenses();
-      }
+      await refreshActiveViewAfterExpenseChange();
     } catch (err) {
       alert(err?.message || 'Gagal menyimpan pengeluaran.');
     } finally {
@@ -4807,42 +5130,43 @@ function setupEventListeners() {
 
     const day = currentDays.find(d => d.date === dateVal);
     const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
-    const formData = new FormData();
-    if (day && currentSt && !declaredInfo) {
-      formData.append('st_id', currentSt.id);
-      formData.append('daily_plan_id', day.id);
+    const isStBound = Boolean(day && currentSt && !declaredInfo);
+    const manualFields = {
+      date: dateVal,
+      category: selectedManualCategory,
+      amount,
+      wo_number: woVal,
+      keterangan: notesVal,
+    };
+    if (isStBound) {
+      manualFields.st_id = currentSt.id;
+      manualFields.daily_plan_id = day.id;
     } else {
-      formData.append('is_non_st', '1');
-    }
-    formData.append('date', dateVal);
-    formData.append('category', selectedManualCategory);
-    formData.append('amount', amount);
-    formData.append('wo_number', woVal);
-    formData.append('keterangan', notesVal);
-
-    if (manualSelectedFile) {
-      formData.append('receipt', await compressReceiptImage(manualSelectedFile));
+      manualFields.is_non_st = '1';
     }
 
     const saveBtn = document.getElementById('btn-save-manual');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Menyimpan...'; }
 
     try {
-      const res = await fetch('/api/expenses', { method: 'POST', body: formData });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        alert('Gagal menyimpan: ' + (errData.error || res.statusText));
-        return;
-      }
+      await saveExpenseWithOfflineFallback({
+        endpoint: '/api/expenses',
+        fields: manualFields,
+        receiptFile: manualSelectedFile,
+        meta: {
+          date: dateVal,
+          category: selectedManualCategory,
+          amount,
+          keterangan: notesVal,
+          wo_number: woVal,
+          st_number: isStBound ? currentSt?.st_number : '',
+          is_non_st: !isStBound,
+        }
+      });
       closeModal('modal-manual');
-      if (window.isViewingNonSt) {
-        await loadNonStDetail();
-      } else if (currentSt) {
-        await loadStDetail(currentSt.id);
-        await checkUnassignedExpenses();
-      } else {
-        await checkUnassignedExpenses();
-      }
+      await refreshActiveViewAfterExpenseChange();
+    } catch (err) {
+      alert('Gagal menyimpan: ' + (err?.message || 'Terjadi kesalahan.'));
     } finally {
       if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Simpan'; }
     }
@@ -5459,36 +5783,34 @@ function setupEventListeners() {
       });
     });
 
-    const formData = new FormData();
-    formData.append('st_id', currentSt?.id || '');
-    formData.append('category', cat);
-    formData.append('splits_json', JSON.stringify(splits));
-    formData.append('keterangan', cat === 'Upah Perjalanan Dinas' ? 'UPD' : cat);
-
-    if (splitSelectedFile && cat !== 'Upah Perjalanan Dinas') {
-      formData.append('receipt', await compressReceiptImage(splitSelectedFile));
-    }
+    const splitFields = {
+      st_id: currentSt?.id || '',
+      category: cat,
+      splits_json: JSON.stringify(splits),
+      keterangan: cat === 'Upah Perjalanan Dinas' ? 'UPD' : cat,
+    };
+    const splitReceipt = (splitSelectedFile && cat !== 'Upah Perjalanan Dinas') ? splitSelectedFile : null;
 
     const saveBtn = document.getElementById('btn-save-split');
     if (saveBtn) saveBtn.disabled = true;
     try {
-      const res = await fetch('/api/expenses/split', { method: 'POST', body: formData });
-      const resData = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        alert(resData.error || 'Gagal menyimpan pengeluaran.');
-        return;
-      }
+      await saveExpenseWithOfflineFallback({
+        endpoint: '/api/expenses/split',
+        fields: splitFields,
+        receiptFile: splitReceipt,
+        meta: {
+          date: splits[0]?.date || '',
+          category: cat,
+          amount: splits.reduce((sum, s) => sum + Number(s.amount || 0), 0),
+          keterangan: splitFields.keterangan,
+          st_number: currentSt?.st_number || '',
+          is_non_st: !currentSt?.id,
+        }
+      });
       closeModal('modal-camera');
-      if (window.isViewingNonSt) {
-        await loadNonStDetail();
-      } else if (currentSt) {
-        await loadStDetail(currentSt.id);
-        await checkUnassignedExpenses();
-      } else {
-        await checkUnassignedExpenses();
-      }
+      await refreshActiveViewAfterExpenseChange();
     } catch (err) {
-      alert('Gagal menghubungi server: ' + (err.message || err));
+      alert(err?.message || 'Gagal menyimpan pengeluaran.');
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }
@@ -6329,8 +6651,30 @@ function setupEventListeners() {
     return { missingWo, missingReceipt };
   }
 
+  async function ensureStOutboxClearedBeforeDeclare(stId) {
+    if (navigator.onLine === false) {
+      alert('Deklarasi ST membutuhkan koneksi internet. Pengeluaran yang sudah dicatat tetap aman tersimpan di HP dan akan otomatis diunggah saat sinyal kembali.');
+      return false;
+    }
+    if (!window.stOffline || !stId) return true;
+    const pendingBefore = await window.stOffline.getPendingForSt(stId);
+    if (pendingBefore.length === 0) return true;
+
+    showRealtimeToast(`⏳ Mengunggah ${pendingBefore.length} pengeluaran tertunda sebelum deklarasi...`, 'info');
+    await window.stOffline.flushOutbox({ manual: true });
+    await refreshActiveViewAfterExpenseChange();
+    const pendingAfter = await window.stOffline.getPendingForSt(stId);
+    if (pendingAfter.length > 0) {
+      alert(`Masih ada ${pendingAfter.length} pengeluaran ST ini yang belum terunggah ke server. Periksa antrean terlebih dahulu sebelum deklarasi.`);
+      openOfflineOutboxModal();
+      return false;
+    }
+    return true;
+  }
+
   async function runDeklarasiWithChecklist() {
     if (!currentSt || !currentSt.id) return;
+    if (!(await ensureStOutboxClearedBeforeDeclare(currentSt.id))) return;
     let missingWo = [];
     let missingReceipt = [];
     try {
@@ -6365,10 +6709,11 @@ function setupEventListeners() {
   window.__runDeklarasiChecklist = runDeklarasiWithChecklist;
 
   // Deklarasi Button (event delegation agar selalu aktif)
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const btn = e.target.closest('#btn-deklarasi-action');
     if (!btn) return;
     if (!currentSt || window.isViewingNonSt || isStFinished(currentSt)) return;
+    if (!(await ensureStOutboxClearedBeforeDeclare(currentSt.id))) return;
     showDeklarasiConfirmModal(() => runDeklarasiWithChecklist());
   });
 
@@ -6425,6 +6770,7 @@ function setupEventListeners() {
 
   async function startDeklarasiAutofill(autoSubmit = false) {
     if (!currentSt || !currentSt.id) return;
+    if (!(await ensureStOutboxClearedBeforeDeclare(currentSt.id))) return;
 
     const existing = document.getElementById('modal-deklarasi-progress');
     if (existing) {
@@ -9823,8 +10169,11 @@ async function checkUnassignedExpenses() {
   if (!banner) return;
 
   try {
-    const res = await fetch('/api/expenses?unassigned=true');
-    unassignedExpensesList = await res.json();
+    const serverUnassigned = window.stOffline
+      ? (await window.stOffline.fetchJsonWithCache('/api/expenses?unassigned=true', 'unassigned_expenses')).data
+      : await (await fetch('/api/expenses?unassigned=true')).json();
+    const pendingNonSt = await getPendingVirtualExpensesForNonSt();
+    unassignedExpensesList = [...pendingNonSt, ...(Array.isArray(serverUnassigned) ? serverUnassigned : [])];
 
     if (!unassignedExpensesList || unassignedExpensesList.length === 0) {
       banner.style.display = 'none';

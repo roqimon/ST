@@ -487,5 +487,22 @@ export function initDatabase() {
     `).run('mekanik', 'Mekanik Lapangan', '', '');
   }
 
+  // Idempotency keys untuk mencegah data ganda saat retry / sinyal putus-nyambung
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS idempotency_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      idem_key TEXT NOT NULL,
+      method TEXT NOT NULL,
+      path TEXT NOT NULL,
+      status_code INTEGER NOT NULL DEFAULT 200,
+      response_json TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(user_id, idem_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at);
+    DELETE FROM idempotency_keys WHERE created_at < datetime('now', '-30 days');
+  `);
+
   console.log('[Database] Native SQLite initialized.');
 }
