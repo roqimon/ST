@@ -75,3 +75,123 @@ export function formatDateDMY(isoDate) {
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
+
+/**
+ * Returns true if an ST is in a declared, in-verification, or closed state
+ * (excluding cancelled/rejected/void statuses).
+ */
+export function isDeclaredOrClosedSt(st) {
+  if (!st) return false;
+  const combined = `${String(st.status || '')} ${String(st.raw_status || '')}`.trim().toUpperCase();
+  if (!combined) return false;
+  if (
+    combined.includes('CANCEL') ||
+    combined.includes('REJECT') ||
+    combined.includes('TOLAK') ||
+    combined.includes('VOID')
+  ) {
+    return false;
+  }
+  return (
+    combined.includes('ON_PROGRESS') ||
+    combined.includes('DECLARED') ||
+    combined === 'CLOSED' ||
+    /\bCLOSED\b/.test(combined) ||
+    combined.includes('APPROVED') ||
+    combined.includes('CONFIRMED') ||
+    combined.includes('COMPLETED') ||
+    combined.includes('SELESAI') ||
+    combined.includes('DONE') ||
+    combined.includes('VERIFIED') ||
+    combined.includes('FINISH')
+  );
+}
+
+function expandIsoRange(startIso, endIso, maxDays = 366) {
+  if (!startIso || !endIso || startIso > endIso) return [];
+  const [sy, sm, sd] = startIso.split('-').map(Number);
+  const [ey, em, ed] = endIso.split('-').map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return [];
+  const out = [];
+  let curMs = Date.UTC(sy, sm - 1, sd);
+  const endMs = Date.UTC(ey, em - 1, ed);
+  for (let i = 0; i < maxDays && curMs <= endMs; i++) {
+    const dt = new Date(curMs);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(dt.getUTCDate()).padStart(2, '0');
+    out.push(`${y}-${m}-${d}`);
+    curMs += 86400000;
+  }
+  return out;
+}
+
+/**
+ * Builds a Map<isoDate, { date, st_id, st_number, title, status }> of all dates
+ * that belong to STs already in ON_PROGRESS / DECLARED / CLOSED state for a user.
+ */
+export function getDeclaredDatesMap(userId, excludeStId = null) {
+  const params = [userId];
+  let excludeClause = '';
+  if (excludeStId !== null && excludeStId !== undefined && excludeStId !== '') {
+    excludeClause = 'AND st.id != ?';
+    params.push(Number(excludeStId));
+  }
+
+  const sts = db.prepare(`
+    SELECT st.id, st.st_number, st.title, st.status, st.raw_status, st.start_date, st.end_date
+    FROM surat_tugas st
+    WHERE st.user_id = ?
+      ${excludeClause}
+      AND ${EXCLUDED_STATUS_SQL}
+    ORDER BY st.start_date ASC, st.id ASC
+  `).all(...params).filter(isDeclaredOrClosedSt);
+
+  const dateMap = new Map();
+  if (sts.length === 0) return dateMap;
+
+  const getPlanDates = db.prepare('SELECT DISTINCT date FROM daily_plans WHERE st_id = ? AND date IS NOT NULL');
+  const getExpenseDates = db.prepare('SELECT DISTINCT date FROM expenses WHERE st_id = ? AND date IS NOT NULL');
+
+  for (const st of sts) {
+    const info = {
+      st_id: st.id,
+      st_number: st.st_number || `ST-${st.id}`,
+      title: st.title || '',
+      status: st.status || st.raw_status || 'DECLARED',
+    };
+    const recordDate = (iso) => {
+      if (!iso || typeof iso !== 'string') return;
+      if (!dateMap.has(iso)) {
+        dateMap.set(iso, { date: iso, ...info });
+      }
+    };
+
+    for (const iso of expandIsoRange(st.start_date, st.end_date)) {
+      recordDate(iso);
+    }
+    for (const row of getPlanDates.all(st.id)) {
+      recordDate(row.date);
+    }
+    for (const row of getExpenseDates.all(st.id)) {
+      recordDate(row.date);
+    }
+  }
+
+  return dateMap;
+}
+
+export function getDeclaredDatesList(userId, excludeStId = null) {
+  return Array.from(getDeclaredDatesMap(userId, excludeStId).values()).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function findDeclaredDateConflict(userId, dates, excludeStId = null) {
+  if (!Array.isArray(dates) || dates.length === 0) return null;
+  const dateMap = getDeclaredDatesMap(userId, excludeStId);
+  for (const iso of dates) {
+    if (iso && dateMap.has(iso)) {
+      return dateMap.get(iso);
+    }
+  }
+  return null;
+}

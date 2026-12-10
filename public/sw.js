@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v62-unified-catat-sheet';
+const CACHE_NAME = 'st-bp-v64-lembur-numeric-labels';
 const APP_SHELL = [
   './',
   './index.html',

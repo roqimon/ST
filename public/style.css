@@ -3277,6 +3277,7 @@ body {
   color: #64748b;
   text-transform: uppercase;
   letter-spacing: 0.35px;
+  font-variant-numeric: tabular-nums;
   display: block;
   margin-bottom: 3px;
   white-space: nowrap;
@@ -4914,11 +4915,40 @@ button { -webkit-tap-highlight-color:transparent; }
   color: #1d4ed8;
   border-color: #bfdbfe;
 }
+.bulk-cal-day.is-declared {
+  background: #fcf0dc;
+  color: #96580a;
+  border-color: #f5d08a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.bulk-cal-day.is-declared .bulk-cal-lock {
+  font-size: 9px;
+  line-height: 1;
+}
 .bulk-cal-day.is-selected {
   background: var(--bp-orange);
   color: #ffffff;
   border-color: var(--bp-orange);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+.bulk-cal-day.is-declared.is-selected {
+  background: #96580a;
+  color: #ffffff;
+  border-color: #783f04;
+}
+.declared-date-notice {
+  margin: 0 0 10px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  background: #fcf0dc;
+  border: 1px solid #f5d08a;
+  color: #96580a;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
 }
 .bulk-calc-summary {
   margin-top: 8px;

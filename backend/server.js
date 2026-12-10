@@ -25,7 +25,13 @@ import {
   formatPeriodeFromIso,
   timeToMinutes,
 } from './lembur-rules.js';
-import { getOccupiedRanges, checkDateOverlap, formatDateDMY } from './date-lock.js';
+import {
+  getOccupiedRanges,
+  checkDateOverlap,
+  formatDateDMY,
+  getDeclaredDatesList,
+  findDeclaredDateConflict,
+} from './date-lock.js';
 import { closeSharedBrowser } from './bitrix-autofill.js';
 import { startMaintenanceScheduler } from './maintenance.js';
 import { httpCompression } from './http-compression.js';
@@ -238,6 +244,13 @@ app.get('/api/st/occupied-dates', (req, res) => {
   const excludeStId = req.query.exclude_st_id || null;
   const ranges = getOccupiedRanges(userId, excludeStId);
   res.json({ occupied: ranges });
+});
+
+app.get('/api/st/declared-dates', (req, res) => {
+  const userId = req.authUserId;
+  const excludeStId = req.query.exclude_st_id || null;
+  const declaredDates = getDeclaredDatesList(userId, excludeStId);
+  res.json({ declaredDates });
 });
 
 app.post('/api/st', (req, res) => {
@@ -2747,6 +2760,14 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
       cleanupTempUpload();
       return res.status(400).json({ error: 'Surat Tugas sudah selesai dan tidak dapat ditambah pengeluaran.' });
     }
+    const declaredConflict = findDeclaredDateConflict(userId, [cleanDate]);
+    if (declaredConflict) {
+      cleanupTempUpload();
+      return res.status(400).json({
+        error: `Tanggal ${formatDateDMY(cleanDate)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}). Pengeluaran pada tanggal ini hanya dapat dicatat sebagai Non-ST dan tidak dapat dideklarasikan.`,
+        declaredConflict,
+      });
+    }
     parsedStId = ownedSt.id;
   }
 
@@ -2888,11 +2909,35 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
           WHERE user_id = ? AND date = ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
           LIMIT 1
         `);
-        for (const item of splits) {
+        const stBoundDates = splits
+        .filter((item) => !(item.st_id === null || item.is_non_st === true || item.is_non_st === '1' || item.is_non_st === 1))
+        .map((item) => item.date);
+      if (stBoundDates.length > 0 && parsedStId) {
+        const declaredConflict = findDeclaredDateConflict(userId, stBoundDates);
+        if (declaredConflict) {
+          throw new Error(
+            `Tanggal ${formatDateDMY(declaredConflict.date)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}). Catat tanggal tersebut sebagai Non-ST.`
+          );
+        }
+      }
+
+      for (const item of splits) {
           if (seenDates.has(item.date) || checkUpdStmt.get(userId, item.date)) {
             throw new Error(`UPD untuk tanggal ${item.date} sudah ada. Maksimal hanya boleh 1 UPD per hari.`);
           }
           seenDates.add(item.date);
+        }
+      }
+
+      const stBoundDates = splits
+        .filter((item) => !(item.st_id === null || item.is_non_st === true || item.is_non_st === '1' || item.is_non_st === 1))
+        .map((item) => item.date);
+      if (stBoundDates.length > 0 && parsedStId) {
+        const declaredConflict = findDeclaredDateConflict(userId, stBoundDates);
+        if (declaredConflict) {
+          throw new Error(
+            `Tanggal ${formatDateDMY(declaredConflict.date)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}). Catat tanggal tersebut sebagai Non-ST.`
+          );
         }
       }
 
@@ -2974,6 +3019,15 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
       for (const expId of expense_ids) {
         const exp = getExp.get(expId, userId);
         if (!exp) continue;
+
+        const declaredConflict = findDeclaredDateConflict(userId, [exp.date]);
+        if (declaredConflict) {
+          db.exec('ROLLBACK;');
+          return res.status(400).json({
+            error: `Pengeluaran tanggal ${formatDateDMY(exp.date)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}) dan tidak dapat ditautkan atau dideklarasikan ke ST.`,
+            declaredConflict,
+          });
+        }
 
         const planId = planMap.get(exp.date);
         if (!planId) {
@@ -3145,6 +3199,14 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     if (isStFinishedBackend(targetSt)) {
       cleanupTempUpload();
       return res.status(400).json({ error: 'Surat Tugas tujuan sudah selesai dan tidak dapat diubah.' });
+    }
+    const declaredConflict = findDeclaredDateConflict(userId, [newDate]);
+    if (declaredConflict) {
+      cleanupTempUpload();
+      return res.status(400).json({
+        error: `Tanggal ${formatDateDMY(newDate)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}). Ubah ke Non-ST jika tetap ingin mencatat pengeluaran ini.`,
+        declaredConflict,
+      });
     }
   }
 
@@ -3375,6 +3437,16 @@ app.post('/api/st/:id/declare', (req, res) => {
   if (missingKet.length > 0) {
     return res.status(400).json({
       error: `Deklarasi ditolak: ${missingKet.length} pengeluaran belum memiliki keterangan maupun data WO untuk fallback.`,
+    });
+  }
+
+  const stExpDates = exps.map((e) => e.date).filter(Boolean);
+  const stPlanDates = db.prepare('SELECT DISTINCT date FROM daily_plans WHERE st_id = ? AND date IS NOT NULL').all(stId).map((r) => r.date);
+  const declaredConflict = findDeclaredDateConflict(userId, Array.from(new Set([...stExpDates, ...stPlanDates])), stId);
+  if (declaredConflict) {
+    return res.status(400).json({
+      error: `Deklarasi ditolak: tanggal ${formatDateDMY(declaredConflict.date)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}). Lepas atau ubah item tanggal tersebut ke Non-ST terlebih dahulu.`,
+      declaredConflict,
     });
   }
 

@@ -226,6 +226,58 @@ let quickUpdAmount = 132500;
 let isListeningVoice = false;
 let speechRecognizer = null;
 let activeEditingDayId = null;
+let declaredDatesMap = new Map();
+
+window.getDeclaredDateInfo = function(isoDate) {
+  if (!isoDate) return null;
+  const key = String(isoDate).trim().slice(0, 10);
+  return declaredDatesMap.get(key) || null;
+};
+
+async function refreshDeclaredDatesCache() {
+  try {
+    const res = await fetch('/api/st/declared-dates');
+    if (!res.ok) return declaredDatesMap;
+    const data = await res.json();
+    const list = Array.isArray(data?.declaredDates) ? data.declaredDates : [];
+    const nextMap = new Map();
+    list.forEach((item) => {
+      if (item?.date) nextMap.set(String(item.date).slice(0, 10), item);
+    });
+    declaredDatesMap = nextMap;
+  } catch {}
+  return declaredDatesMap;
+}
+
+function formatDeclaredNoticeText(declaredInfo) {
+  if (!declaredInfo) return '';
+  const stLabel = declaredInfo.st_number || 'ST sebelumnya';
+  return `🔒 Tanggal ini sudah dideklarasikan (${stLabel}) — hanya bisa dicatat sebagai Non-ST dan tidak dapat dideklarasikan.`;
+}
+
+function renderDeclaredDateBanner(el, declaredInfo) {
+  if (!el) return;
+  if (declaredInfo) {
+    el.textContent = formatDeclaredNoticeText(declaredInfo);
+    el.style.display = 'block';
+  } else {
+    el.style.display = 'none';
+    el.textContent = '';
+  }
+}
+
+function syncEditExpDeclaredLock(dateStr) {
+  const stSelect = document.getElementById('edit-exp-st-select');
+  const noticeEl = document.getElementById('edit-exp-declared-notice');
+  const declaredInfo = window.getDeclaredDateInfo?.(dateStr);
+  if (stSelect) {
+    Array.from(stSelect.options).forEach((opt) => {
+      if (opt.value !== '') opt.disabled = Boolean(declaredInfo);
+    });
+    if (declaredInfo) stSelect.value = '';
+  }
+  renderDeclaredDateBanner(noticeEl, declaredInfo);
+}
 
 // Helpers & Formatters
 const fmtRp = (num) => 'Rp ' + (Number(num) || 0).toLocaleString('id-ID');
@@ -591,11 +643,12 @@ async function triggerBackgroundAutoSync() {
 
 async function loadInitialData() {
   try {
-    // Load Master WO & Pengajuan ST cache
+    // Load Master WO, Pengajuan ST, & Tanggal Terdeklarasi cache
     try {
       const [woRes, pengRes] = await Promise.all([
         fetch('/api/wo?include_closed=true'),
-        fetch('/api/pengajuan-st').catch(() => null)
+        fetch('/api/pengajuan-st').catch(() => null),
+        refreshDeclaredDatesCache()
       ]);
       if (woRes.ok) allMasterWos = await woRes.json();
       if (pengRes && pengRes.ok) {
@@ -796,15 +849,21 @@ function renderHomeExpenseList() {
     `;
     return;
   }
-  const itemsHtml = allExpenses.map(exp => `
+  const itemsHtml = allExpenses.map(exp => {
+    const declaredInfo = window.getDeclaredDateInfo?.(exp.date);
+    const lockedBadge = declaredInfo
+      ? `<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:750; background:#fcf0dc; color:#96580a; border:1px solid #f5d08a; padding:1px 6px; border-radius:6px;">🔒 Tidak bisa dideklarasikan</span>`
+      : '';
+    return `
     <div onclick="openEditExpenseModal(${exp.id})" style="background:#ffffff; border:1px solid var(--line); border-radius:14px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
       <div style="min-width:0; flex:1;">
-        <div style="font-size:13px; font-weight:750; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${exp.description || exp.category || 'Pengeluaran'}</div>
+        <div style="font-size:13px; font-weight:750; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${exp.description || exp.category || 'Pengeluaran'}${lockedBadge}</div>
         <div style="font-size:11px; color:var(--muted); margin-top:2px;">📅 ${exp.date || '-'} • ${exp.category || 'Lainnya'}${exp.wo_number ? ' • WO ' + exp.wo_number : ''}</div>
       </div>
       <div style="font-size:13px; font-weight:800; color:var(--bp-orange-dark); white-space:nowrap;">${fmtRp(exp.amount || 0)}</div>
     </div>
-  `).join('');
+  `;
+  }).join('');
   container.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <span style="font-size:12px; font-weight:800; color:var(--ink); text-transform:uppercase; letter-spacing:0.3px;">📋 Daftar Pengeluaran (${allExpenses.length})</span>
@@ -846,8 +905,11 @@ async function loadStDetail(stId) {
     currentDays = data.days;
     localStorage.setItem('st_selected_id', String(currentSt.id));
 
-    // Load all expenses for this ST
-    const expRes = await fetch(`/api/expenses?st_id=${stId}`);
+    // Load all expenses for this ST + refresh declared dates
+    const [expRes] = await Promise.all([
+      fetch(`/api/expenses?st_id=${stId}`),
+      refreshDeclaredDatesCache()
+    ]);
     allExpenses = await expRes.json();
 
     // Top Balance Banner
@@ -1332,9 +1394,17 @@ function renderInteractiveDatePicker() {
 
   // Tampilkan ringkasan tanggal aktif
   const currentSelectedDay = currentDays.find(d => d.date === activeDate);
+  const activeDeclaredInfo = window.getDeclaredDateInfo?.(activeDate);
   if (summaryDate && summaryTotal) {
     const selD = new Date(activeDate);
-    if (currentSelectedDay) {
+    if (activeDeclaredInfo) {
+      const dayExps = (unassignedExpensesList || []).filter(e => e.date === activeDate);
+      let totalExpense = 0;
+      dayExps.forEach(e => totalExpense += (e.amount || 0));
+
+      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> <span style="font-size:10px; background:#fcf0dc; color:#96580a; border:1px solid #f5d08a; padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">🔒 Non-ST (${escapeHtml(activeDeclaredInfo.st_number || '')})</span>`;
+      summaryTotal.textContent = fmtRp(totalExpense);
+    } else if (currentSelectedDay) {
       const dayExps = allExpenses.filter(e => e.date === currentSelectedDay.date);
       let totalExpense = currentSelectedDay.upd_amount || 0;
       dayExps.forEach(e => totalExpense += e.amount);
@@ -1373,13 +1443,53 @@ function renderInteractiveDatePicker() {
   for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
     const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
     const stDay = stDateMap.get(dStr);
-    const isPartOfSt = Boolean(stDay);
+    const declaredInfo = window.getDeclaredDateInfo?.(dStr);
+    const isPartOfSt = Boolean(stDay) && !declaredInfo;
     const isSelected = dStr === activeDate;
 
     const cell = document.createElement('button');
     cell.type = 'button';
 
-    if (isPartOfSt) {
+    if (declaredInfo) {
+      cell.disabled = false;
+      cell.title = `Sudah dideklarasikan di ${declaredInfo.st_number} — hanya bisa dicatat sebagai Non-ST`;
+      cell.style.cssText = `
+        height: 56px;
+        border-radius: 14px;
+        border: ${isSelected ? '2.5px solid #96580a' : '1px solid #f5d08a'};
+        background: ${isSelected ? '#fde68a' : '#fcf0dc'};
+        color: #96580a;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        padding: 4px 2px;
+        box-shadow: ${isSelected ? '0 0 0 2px rgba(150, 88, 10, 0.25)' : 'none'};
+      `;
+      cell.innerHTML = `
+        <span style="font-size: 14px; font-weight: ${isSelected ? '850' : '750'}; line-height: 1; color: #96580a;">${dayNum}</span>
+        <span style="font-size: 7.5px; font-weight: 800; color: #96580a; background: rgba(255,255,255,0.65); padding: 1px 4px; border-radius: 4px; white-space: nowrap;">🔒 Non-ST</span>
+      `;
+      cell.onclick = () => {
+        if (datePickerTarget === 'edit-expense') {
+          updateEditExpDateLabel(dStr);
+          document.getElementById('edit-exp-date')?.dispatchEvent(new Event('change'));
+        } else if (datePickerTarget === 'manual') {
+          updateManualDateLabel(dStr);
+          syncManualWoForDate(dStr);
+        } else if (datePickerTarget === 'camera') {
+          if (typeof markCameraFieldTouched === 'function') markCameraFieldTouched('date');
+          updateCameraDateLabel(dStr);
+          syncCameraWoForDate(dStr);
+        } else {
+          selectQuickDate(dStr);
+        }
+        closeModal('modal-date-picker');
+      };
+    } else if (isPartOfSt) {
       const dayExps = allExpenses.filter(e => e.date === dStr);
       let dayTotal = (stDay.upd_amount || 0);
       dayExps.forEach(e => dayTotal += e.amount);
@@ -2323,12 +2433,20 @@ function updateCameraDateLabel(dateStr) {
     label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
   }
 
+  const declaredInfo = window.getDeclaredDateInfo?.(target);
+  renderDeclaredDateBanner(document.getElementById('camera-date-declared-notice'), declaredInfo);
+
   if (badge) {
-    const isStDay = currentDays.some(d => d.date === target);
-    const matchedOtherSt = !isStDay && Array.isArray(cachedStPickerList)
+    const isStDay = !declaredInfo && currentDays.some(d => d.date === target);
+    const matchedOtherSt = !declaredInfo && !isStDay && Array.isArray(cachedStPickerList)
       ? cachedStPickerList.find(st => st.start_date && st.end_date && target >= st.start_date && target <= st.end_date)
       : null;
-    if (isStDay) {
+    if (declaredInfo) {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#fcf0dc';
+      badge.style.color = '#96580a';
+      badge.textContent = '🔒 Non-ST';
+    } else if (isStDay) {
       badge.style.display = 'inline-block';
       badge.style.background = '#dbeafe';
       badge.style.color = '#1d4ed8';
@@ -2420,10 +2538,29 @@ function updateManualDateLabel(dateStr) {
     label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
   }
 
+  const declaredInfo = window.getDeclaredDateInfo?.(target);
+  const warningEl = document.getElementById('manual-date-warning');
+  const isStDay = !declaredInfo && currentDays.some(d => d.date === target);
+  if (warningEl) {
+    if (declaredInfo) {
+      warningEl.textContent = formatDeclaredNoticeText(declaredInfo);
+      warningEl.style.display = 'block';
+    } else if (!isStDay) {
+      warningEl.textContent = '⚠️ Tanggal ini di luar periode ST (dicatat sebagai Non-ST)';
+      warningEl.style.display = 'block';
+    } else {
+      warningEl.style.display = 'none';
+    }
+  }
+
   if (badge) {
-    const isStDay = currentDays.some(d => d.date === target);
     const todayStr = getTodayDateStr();
-    if (isStDay) {
+    if (declaredInfo) {
+      badge.style.display = 'inline-block';
+      badge.style.background = '#fcf0dc';
+      badge.style.color = '#96580a';
+      badge.textContent = '🔒 Non-ST';
+    } else if (isStDay) {
       badge.style.display = 'inline-block';
       badge.style.background = '#dbeafe';
       badge.style.color = '#1d4ed8';
@@ -2629,6 +2766,7 @@ function openEditExpenseModal(expOrId) {
     }
     stSelect.value = exp.st_id ? String(exp.st_id) : '';
   }
+  syncEditExpDeclaredLock(exp.date);
 
   // Inisialisasi WO
   const initialWo = exp.wo_number || '';
@@ -3983,7 +4121,8 @@ function setupEventListeners() {
     }
 
     try {
-      if (day) {
+      const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
+      if (day && !declaredInfo) {
         // Tanggal sudah ada di dalam ST aktif
         await fetch(`/api/daily-plan/${day.id}`, {
           method: 'PUT',
@@ -4047,7 +4186,8 @@ function setupEventListeners() {
         return;
       }
       try {
-        if (day) {
+        const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
+        if (day && !declaredInfo) {
           // Tanggal sudah ada dalam ST
           await fetch(`/api/daily-plan/${day.id}`, {
             method: 'PUT',
@@ -4101,7 +4241,8 @@ function setupEventListeners() {
     }
 
     const formData = new FormData();
-    const isUnassigned = !currentSt || !day;
+    const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
+    const isUnassigned = !currentSt || !day || Boolean(declaredInfo);
     if (!isUnassigned) {
       formData.append('st_id', currentSt.id);
       formData.append('daily_plan_id', day.id);
@@ -4154,6 +4295,7 @@ function setupEventListeners() {
     }
 
     const day = currentDays.find(d => d.date === targetDate);
+    const declaredInfo = window.getDeclaredDateInfo?.(targetDate);
     const bodyData = {
       date: targetDate,
       category,
@@ -4161,7 +4303,7 @@ function setupEventListeners() {
       keterangan,
       wo_number
     };
-    if (currentSt && !window.isViewingNonSt && day) {
+    if (currentSt && !window.isViewingNonSt && day && !declaredInfo) {
       bodyData.st_id = currentSt.id;
       bodyData.daily_plan_id = day.id;
     } else {
@@ -4515,8 +4657,9 @@ function setupEventListeners() {
     const categoryVal = document.getElementById('camera-cat-select').value || 'Fuel';
     const notesVal = document.getElementById('camera-notes-input').value.trim();
 
+    const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
     const formData = new FormData();
-    if (day && currentSt) {
+    if (day && currentSt && !declaredInfo) {
       formData.append('st_id', currentSt.id);
       formData.append('daily_plan_id', day.id);
     } else {
@@ -4663,8 +4806,9 @@ function setupEventListeners() {
     }
 
     const day = currentDays.find(d => d.date === dateVal);
+    const declaredInfo = window.getDeclaredDateInfo?.(dateVal);
     const formData = new FormData();
-    if (day && currentSt) {
+    if (day && currentSt && !declaredInfo) {
       formData.append('st_id', currentSt.id);
       formData.append('daily_plan_id', day.id);
     } else {
@@ -5388,10 +5532,13 @@ function setupEventListeners() {
       : '';
 
     const isNonSt = !!(exp._isNonSt || !exp.st_id);
-    const rowBg = isNonSt ? '#fff7ed' : '#f8fafc';
-    const rowBorder = isNonSt ? '#fdba74' : '#e2e8f0';
+    const declaredInfo = isNonSt ? window.getDeclaredDateInfo?.(exp.date) : null;
+    const rowBg = declaredInfo ? '#fcf0dc' : (isNonSt ? '#fff7ed' : '#f8fafc');
+    const rowBorder = declaredInfo ? '#f5d08a' : (isNonSt ? '#fdba74' : '#e2e8f0');
     const nonStBadgeHtml = isNonSt
-      ? ' <span style="font-size:9px; font-weight:800; background:#ffedd5; color:#c2410c; padding:1px 5px; border-radius:4px; margin-left:4px; vertical-align:middle;">Non-ST</span>'
+      ? (declaredInfo
+          ? ` <span title="Sudah dideklarasikan di ${escapeHtml(declaredInfo.st_number || '')}" style="font-size:9px; font-weight:800; background:#fde68a; color:#96580a; padding:1px 5px; border-radius:4px; margin-left:4px; vertical-align:middle;">🔒 Tidak bisa dideklarasikan</span>`
+          : ' <span style="font-size:9px; font-weight:800; background:#ffedd5; color:#c2410c; padding:1px 5px; border-radius:4px; margin-left:4px; vertical-align:middle;">Non-ST</span>')
       : '';
 
     return `
@@ -6051,10 +6198,11 @@ function setupEventListeners() {
     openWoPickerFor('edit-expense', 'modal-edit-expense');
   });
 
-  // Saat tanggal di Edit Expense diganti, pertahankan WO yang sudah dipilih
+  // Saat tanggal di Edit Expense diganti, pertahankan WO yang sudah dipilih & cek kunci tanggal deklarasi
   document.getElementById('edit-exp-date')?.addEventListener('change', (e) => {
     const curVal = document.getElementById('edit-exp-wo')?.value;
     updateEditExpWoCard(curVal, true);
+    syncEditExpDeclaredLock(e.target.value);
   });
 
   // Edit Expense Save & Delete
@@ -9119,7 +9267,8 @@ function renderSplitDaysList() {
     }
     sortedIsos.forEach(iso => {
       const day = dayByIso.get(iso);
-      const isNonSt = !day;
+      const declaredInfo = window.getDeclaredDateInfo?.(iso);
+      const isNonSt = !day || Boolean(declaredInfo);
       const dayId = isNonSt ? `nonst-${iso}` : day.id;
       const d = new Date(iso);
       const dayName = dayNamesShort[d.getDay()];
@@ -9136,15 +9285,19 @@ function renderSplitDaysList() {
         gap: 8px;
         padding: 8px 10px;
         border-radius: 12px;
-        border: 1px solid ${isNonSt ? '#e2e8f0' : 'var(--line)'};
-        background: ${isNonSt ? '#f8fafc' : '#ffffff'};
+        border: 1px solid ${declaredInfo ? '#f5d08a' : (isNonSt ? '#e2e8f0' : 'var(--line)')};
+        background: ${declaredInfo ? '#fcf0dc' : (isNonSt ? '#f8fafc' : '#ffffff')};
       `;
+
+      const nonStChipHtml = declaredInfo
+        ? `<span title="Sudah dideklarasikan (${escapeHtml(declaredInfo.st_number || '')})" style="font-size:10px; font-weight:800; background:#fde68a; color:#96580a; padding:1px 6px; border-radius:6px; flex-shrink:0;">🔒 Non-ST</span>`
+        : (isNonSt ? '<span style="font-size:10px; font-weight:800; background:#e2e8f0; color:#475569; padding:1px 6px; border-radius:6px; flex-shrink:0;">Non-ST</span>' : '');
 
       card.innerHTML = `
         <input type="checkbox" class="split-day-box" data-day-id="${dayId}" data-date="${iso}" data-non-st="${isNonSt ? '1' : '0'}" checked style="display:none;" />
         <div style="display:flex; align-items:center; gap:6px; min-width:0; flex:1;">
           <span style="font-size:12px; font-weight:850; color:#1e293b; white-space:nowrap;">${dayName}, ${dateNum} ${monthName}</span>
-          ${isNonSt ? '<span style="font-size:10px; font-weight:800; background:#e2e8f0; color:#475569; padding:1px 6px; border-radius:6px; flex-shrink:0;">Non-ST</span>' : ''}
+          ${nonStChipHtml}
           <span style="color:var(--muted); font-size:11px;">•</span>
           <span data-split-wo-label-for="${dayId}" style="font-size:11.5px; font-weight:800; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
             ${defaultWo ? `<span style="color:var(--bp-orange-dark);">${defaultWo}</span>` : '<span style="color:var(--muted); font-style:italic;">Tanpa WO</span>'}
@@ -9164,6 +9317,18 @@ function renderSplitDaysList() {
 
       container.appendChild(card);
     });
+    const declaredSelected = sortedIsos.map((iso) => window.getDeclaredDateInfo?.(iso)).filter(Boolean);
+    const splitNoticeEl = document.getElementById('split-declared-notice');
+    if (splitNoticeEl) {
+      if (declaredSelected.length > 0) {
+        const stNums = Array.from(new Set(declaredSelected.map((d) => d.st_number).filter(Boolean))).join(', ');
+        splitNoticeEl.textContent = `🔒 ${declaredSelected.length} tanggal sudah pernah dideklarasikan (${stNums || 'ST lama'}) — otomatis dicatat sebagai Non-ST dan tidak bisa dideklarasikan.`;
+        splitNoticeEl.style.display = 'block';
+      } else {
+        splitNoticeEl.style.display = 'none';
+        splitNoticeEl.textContent = '';
+      }
+    }
     updateSplitCalc();
   };
 
@@ -9171,15 +9336,22 @@ function renderSplitDaysList() {
     grid.querySelectorAll('button[data-iso]').forEach(cell => {
       const iso = cell.dataset.iso;
       const d = cell.dataset.dayNum;
-      const isStDay = dayByIso.has(iso);
+      const declaredInfo = window.getDeclaredDateInfo?.(iso);
+      const isStDay = dayByIso.has(iso) && !declaredInfo;
       const isSelected = selectedIsos.has(iso);
       const isPendingStart = (iso === pendingRangeStartIso) || (iso === rangeStart && !rangeEnd);
 
       cell.className = 'bulk-cal-day'
-        + (isStDay ? ' is-st-day' : '')
+        + (declaredInfo ? ' is-declared' : (isStDay ? ' is-st-day' : ''))
         + ((isSelected || isPendingStart) ? ' is-selected' : '');
       cell.style.cssText = '';
-      cell.textContent = String(d);
+      if (declaredInfo) {
+        cell.title = `Sudah dideklarasikan di ${declaredInfo.st_number} (hanya Non-ST)`;
+        cell.innerHTML = `<span>${String(d)}</span><span class="bulk-cal-lock" aria-hidden="true">🔒</span>`;
+      } else {
+        cell.title = '';
+        cell.textContent = String(d);
+      }
     });
   };
 
@@ -9312,7 +9484,10 @@ function renderSplitDaysList() {
   document.getElementById('btn-split-select-all').onclick = () => {
     rangeStart = null;
     rangeEnd = null;
-    currentDays.forEach(d => selectedIsos.add(d.date));
+    selectedIsos.clear();
+    currentDays.forEach(d => {
+      if (!window.getDeclaredDateInfo?.(d.date)) selectedIsos.add(d.date);
+    });
     renderSplitCalendar();
     renderWoCards();
   };
@@ -9742,7 +9917,8 @@ function renderStagingItems() {
 
   unassignedExpensesList.forEach(item => {
     const isChecked = stagingSelectedIds.has(item.id);
-    const isMatchDate = stDates.has(item.date);
+    const declaredInfo = window.getDeclaredDateInfo?.(item.date);
+    const isMatchDate = stDates.has(item.date) && !declaredInfo;
     const d = new Date(item.date);
 
     const row = document.createElement('div');
@@ -9768,12 +9944,22 @@ function renderStagingItems() {
     };
 
     if (!isMatchDate) {
-      row.style.opacity = '0.6';
+      row.style.opacity = '0.68';
       row.style.cursor = 'not-allowed';
       row.onclick = () => {
-        alert('Tanggal nota di luar periode ST aktif. Silakan Extend Tanggal ST terlebih dahulu.');
+        if (declaredInfo) {
+          alert(`Pengeluaran tanggal ${formatFullDate(item.date)} sudah dideklarasikan di ${declaredInfo.st_number} dan tidak dapat ditautkan atau dideklarasikan.`);
+        } else {
+          alert('Tanggal nota di luar periode ST aktif. Silakan Extend Tanggal ST terlebih dahulu.');
+        }
       };
     }
+
+    const stagingBadgeHtml = declaredInfo
+      ? `<span style="color:#96580a; font-weight:750; background:#fcf0dc; border:1px solid #f5d08a; padding:1px 6px; border-radius:6px;">🔒 Sudah Dideklarasikan (${escapeHtml(declaredInfo.st_number || '')})</span>`
+      : (isMatchDate
+          ? '<span style="color:#15803d; font-weight:800; background:#dcfce7; padding:1px 6px; border-radius:6px;">✓ Cocok Periode</span>'
+          : '<span style="color:#b45309; font-weight:700; background:#fef3c7; padding:1px 6px; border-radius:6px;">Luar Periode (Extend ST dulu)</span>');
 
     row.innerHTML = `
       <input type="checkbox" ${isChecked ? 'checked' : ''} ${!isMatchDate ? 'disabled' : ''} style="width:18px; height:18px; accent-color:#f59e0b; cursor:${isMatchDate ? 'pointer' : 'not-allowed'};" />
@@ -9787,11 +9973,9 @@ function renderStagingItems() {
           </span>
           <span style="font-size:13px; font-weight:850; color:#b45309;">${fmtRp(item.amount)}</span>
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px; font-size:11px; color:#64748b;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px; font-size:11px; color:#64748b; gap:6px;">
           <span>📅 ${escapeHtml(formatFullDate(item.date))}</span>
-          ${isMatchDate 
-            ? '<span style="color:#15803d; font-weight:800; background:#dcfce7; padding:1px 6px; border-radius:6px;">✓ Cocok Periode</span>' 
-            : '<span style="color:#b45309; font-weight:700; background:#fef3c7; padding:1px 6px; border-radius:6px;">Luar Periode (Extend ST dulu)</span>'}
+          ${stagingBadgeHtml}
         </div>
       </div>
     `;
@@ -10396,11 +10580,11 @@ function renderLemburReadyCards() {
               <input type="date" class="lembur-row-date" data-idx="${idx}" value="${escapeHtml(row.work_date || '')}" />
             </div>` : ''}
           <div class="lembur-time-box">
-            <label>Jam Mulai (24j)${earlyMinStart ? ` &middot; <span class="lembur-early-min-hint">${escapeHtml(earlyMinStart)}</span>` : ''}</label>
+            <label>Jam Mulai${row.source_clock_in ? ` (${escapeHtml(row.source_clock_in)})` : ''}${earlyMinStart ? ` <span class="lembur-early-min-hint">${escapeHtml(earlyMinStart)}</span>` : ''}</label>
             <input type="text" inputmode="numeric" maxlength="5" placeholder="17:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" class="lembur-row-start" data-idx="${idx}" value="${escapeHtml(row.start_time || '')}" />
           </div>
           <div class="lembur-time-box">
-            <label>Jam Selesai (24j)${row.source_clock_out ? ` &middot; ${escapeHtml(row.source_clock_out)}` : ''}</label>
+            <label>Jam Selesai${row.source_clock_out ? ` (${escapeHtml(row.source_clock_out)})` : ''}</label>
             <input type="text" inputmode="numeric" maxlength="5" placeholder="21:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" class="lembur-row-end" data-idx="${idx}" value="${escapeHtml(row.end_time || '')}" />
           </div>
         </div>
