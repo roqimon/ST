@@ -615,9 +615,7 @@ async function loadInitialData() {
     const savedSelection = localStorage.getItem('st_selected_id');
     if (savedSelection === 'non-st') {
       await loadNonStDetail();
-      return;
-    }
-    if (list.length > 0) {
+    } else if (list.length > 0) {
       const savedStId = Number(savedSelection || 0);
       const savedSt = savedStId ? list.find(s => Number(s.id) === savedStId) : null;
       const activeSt = list.find(s => typeof isStFinished === 'function' ? !isStFinished(s) : true);
@@ -640,6 +638,9 @@ async function loadInitialData() {
       if (btnDeklarasi) btnDeklarasi.style.display = 'none';
       await checkUnassignedExpenses();
       renderStHierarchy();
+    }
+    if (window.getCurrentInlinePage?.() === 'review') {
+      window.syncReviewDefaultTab?.();
     }
   } catch (err) {
     console.error('Error load initial ST:', err);
@@ -5288,18 +5289,19 @@ function setupEventListeners() {
 
   const renderReviewModal = async () => {
     const container = document.getElementById('review-daily-list');
-    if (!currentSt) {
+    const isNonStTab = reviewTab === 'nonst';
+    if (!currentSt && !isNonStTab) {
       container.innerHTML = '<div style="padding:16px; color:var(--muted); text-align:center;">Pilih Surat Tugas terlebih dahulu.</div>';
       return;
     }
     const [stRes, expRes, unassignedRes] = await Promise.all([
-      fetch(`/api/st/${currentSt.id}`),
-      fetch(`/api/expenses?st_id=${currentSt.id}`),
+      currentSt ? fetch(`/api/st/${currentSt.id}`) : Promise.resolve(null),
+      currentSt ? fetch(`/api/expenses?st_id=${currentSt.id}`) : Promise.resolve(null),
       fetch('/api/expenses?unassigned=true')
     ]);
-    const stData = stRes.ok ? await stRes.json() : {};
+    const stData = stRes && stRes.ok ? await stRes.json() : {};
     const plans = stData.days || [];
-    const stExpenses = expRes.ok ? await expRes.json() : [];
+    const stExpenses = expRes && expRes.ok ? await expRes.json() : [];
     const unassignedExpenses = unassignedRes.ok ? await unassignedRes.json() : [];
     const expenses = [
       ...stExpenses,
@@ -5308,7 +5310,11 @@ function setupEventListeners() {
     currentExpenses = expenses;
     container.innerHTML = '';
 
-    const stNeedsWo = stData?.wo_required !== 0 && stData?.wo_required !== false && currentSt?.wo_required !== 0 && currentSt?.wo_required !== false;
+    const stNeedsWo = isNonStTab
+      ? true
+      : (currentSt
+          ? (stData?.wo_required !== 0 && stData?.wo_required !== false && currentSt?.wo_required !== 0 && currentSt?.wo_required !== false)
+          : true);
     const planByDate = new Map(plans.map(p => [p.date, p]));
     const updExpenseDates = new Set(stExpenses.filter(e => e.category === 'Upah Perjalanan Dinas').map(e => e.date));
     let totalItems = expenses.length;
@@ -5345,7 +5351,6 @@ function setupEventListeners() {
     }
 
     let renderedGroups = 0;
-    const isNonStTab = reviewTab === 'nonst';
     const tabExpenses = isNonStTab
       ? unassignedExpenses.map(e => ({ ...e, _isNonSt: true }))
       : stExpenses;
@@ -5629,8 +5634,12 @@ function setupEventListeners() {
           reviewSelectedIds.clear();
           updateReviewBulkUI();
           await renderReviewModal();
-          if (currentSt) await loadStDetail(currentSt.id);
-          await checkUnassignedExpenses();
+          if (window.isViewingNonSt) {
+            await loadNonStDetail();
+          } else {
+            if (currentSt) await loadStDetail(currentSt.id);
+            await checkUnassignedExpenses();
+          }
         } catch (err) {
           alert('Gagal menghapus beberapa item.');
         } finally {
@@ -5761,7 +5770,19 @@ function setupEventListeners() {
       nonStBtn.style.boxShadow = reviewTab === 'nonst' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
     }
   };
+  const getDefaultReviewTab = () => (
+    (window.isViewingNonSt || (!currentSt && localStorage.getItem('st_selected_id') === 'non-st'))
+      ? 'nonst'
+      : 'st'
+  );
+  window.syncReviewDefaultTab = () => {
+    reviewTab = getDefaultReviewTab();
+    updateReviewViewUI();
+    updateReviewFilterUI();
+    renderReviewModal();
+  };
   if (navReviewBtn) navReviewBtn.onclick = () => {
+    reviewTab = getDefaultReviewTab();
     showInlinePage('review');
     updateReviewViewUI();
     updateReviewFilterUI();

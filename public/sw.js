@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v60-security-fixes';
+const CACHE_NAME = 'st-bp-v61-review-nonst-default';
 const APP_SHELL = [
   './',
   './index.html',
