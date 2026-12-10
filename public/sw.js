@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v69-idb-timeout-fix';
+const CACHE_NAME = 'st-bp-v70-settings-refresh';
 const APP_SHELL = [
   './',
   './index.html',
