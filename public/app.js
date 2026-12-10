@@ -245,11 +245,11 @@ window.compressReceiptImage = compressReceiptImage;
           </div>
 
           <label for="st-auth-user" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:6px;">NRP</label>
-          <input id="st-auth-user" autocomplete="username" placeholder="Masukkan NRP" style="width:100%;box-sizing:border-box;padding:11px 14px;margin-bottom:14px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;color:#0f172a;background:#f8fafc;outline:none;transition:border-color .15s,background .15s;" onfocus="this.style.borderColor='#0f172a';this.style.background='#fff';" onblur="this.style.borderColor='#cbd5e1';this.style.background='#f8fafc';">
+          <input id="st-auth-user" autocomplete="username" placeholder="Masukkan NRP" style="width:100%;box-sizing:border-box;padding:11px 14px;margin-bottom:14px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;color:#0f172a;background:#f8fafc;outline:none;transition:border-color .15s,background .15s;">
 
           <label for="st-auth-pass" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:6px;">Password</label>
           <div style="position:relative;margin-bottom:14px;">
-            <input id="st-auth-pass" type="password" autocomplete="current-password" placeholder="Masukkan password" style="width:100%;box-sizing:border-box;padding:11px 42px 11px 14px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;color:#0f172a;background:#f8fafc;outline:none;transition:border-color .15s,background .15s;" onfocus="this.style.borderColor='#0f172a';this.style.background='#fff';" onblur="this.style.borderColor='#cbd5e1';this.style.background='#f8fafc';">
+            <input id="st-auth-pass" type="password" autocomplete="current-password" placeholder="Masukkan password" style="width:100%;box-sizing:border-box;padding:11px 42px 11px 14px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;color:#0f172a;background:#f8fafc;outline:none;transition:border-color .15s,background .15s;">
             <button type="button" id="st-toggle-pass" aria-label="Lihat password" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#64748b;padding:4px;display:flex;align-items:center;">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
@@ -261,6 +261,12 @@ window.compressReceiptImage = compressReceiptImage;
         </div>
         <div style="margin-top:18px;font-size:11.5px;color:#94a3b8;letter-spacing:0.2px;">ST Deklarasi &bull; Bina Pertiwi</div>`;
       document.body.appendChild(overlay);
+      ['st-auth-user', 'st-auth-pass'].forEach((inpId) => {
+        const inp = document.getElementById(inpId);
+        if (!inp) return;
+        inp.addEventListener('focus', () => { inp.style.borderColor = '#0f172a'; inp.style.background = '#fff'; });
+        inp.addEventListener('blur', () => { inp.style.borderColor = '#cbd5e1'; inp.style.background = '#f8fafc'; });
+      });
       document.getElementById('st-toggle-pass').onclick = () => {
         const p = document.getElementById('st-auth-pass');
         p.type = p.type === 'password' ? 'text' : 'password';
@@ -437,16 +443,16 @@ async function renderOfflineSyncBanner() {
     banner.classList.add('is-error');
     title = `⚠️ ${failedCount} pengeluaran gagal diunggah`;
     sub = 'Periksa alasan penolakan server sebelum deklarasi.';
-    actionsHtml = `<button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Periksa</button>`;
+    actionsHtml = `<button type="button" class="st-offline-btn" data-action="open-outbox">Periksa</button>`;
   } else if (syncingCount > 0) {
     banner.classList.add('is-syncing');
     title = `⏳ Mengunggah ${items.length} pengeluaran ke server...`;
     sub = 'Jangan tutup aplikasi sampai selesai.';
-    actionsHtml = `<button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Lihat</button>`;
+    actionsHtml = `<button type="button" class="st-offline-btn" data-action="open-outbox">Lihat</button>`;
   } else if (isOffline && items.length > 0) {
     title = `📡 Mode Offline · ${items.length} pengeluaran disimpan di HP`;
     sub = 'Akan otomatis diunggah ke server saat sinyal tersedia.';
-    actionsHtml = `<button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Antrean (${items.length})</button>`;
+    actionsHtml = `<button type="button" class="st-offline-btn" data-action="open-outbox">Antrean (${items.length})</button>`;
   } else if (isOffline) {
     title = '📡 Tidak ada sinyal (Mode Offline)';
     sub = 'Anda tetap bisa mencatat pengeluaran & foto nota, otomatis terkirim saat online.';
@@ -454,8 +460,8 @@ async function renderOfflineSyncBanner() {
     title = `⏳ ${items.length} pengeluaran menunggu unggah ke server`;
     sub = failedCount > 0 ? `${failedCount} gagal, ${pendingCount} siap kirim.` : 'Siap diunggah otomatis.';
     actionsHtml = `
-      <button type="button" class="st-offline-btn" onclick="window.stOffline?.flushOutbox({ manual: true })">Unggah</button>
-      <button type="button" class="st-offline-btn" onclick="openOfflineOutboxModal()">Lihat</button>
+      <button type="button" class="st-offline-btn" data-action="flush-outbox">Unggah</button>
+      <button type="button" class="st-offline-btn" data-action="open-outbox">Lihat</button>
     `;
   }
 
@@ -1276,11 +1282,11 @@ function renderHomeExpenseList() {
       ? `<span style="display:inline-block; margin-left:6px; font-size:10px; font-weight:750; background:#fcf0dc; color:#96580a; border:1px solid #f5d08a; padding:1px 6px; border-radius:6px;">🔒 Tidak bisa dideklarasikan</span>`
       : '';
     const offlineBadge = isOfflineItem ? getOfflineStatusBadgeHtml(exp) : '';
-    const clickHandler = isOfflineItem
-      ? `openOfflineOutboxModal('${escapeHtml(exp._offlineQueueId)}')`
-      : `openEditExpenseModal(${exp.id})`;
+    const actionAttr = isOfflineItem
+      ? `data-action="open-outbox" data-arg="${escapeHtml(exp._offlineQueueId)}"`
+      : `data-action="open-edit-exp" data-arg="${Number(exp.id)}"`;
     return `
-    <div onclick="${clickHandler}" style="background:${isOfflineItem ? '#fffdf5' : '#ffffff'}; border:1px ${isOfflineItem ? 'dashed #f59e0b' : 'solid var(--line)'}; border-radius:14px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
+    <div ${actionAttr} style="background:${isOfflineItem ? '#fffdf5' : '#ffffff'}; border:1px ${isOfflineItem ? 'dashed #f59e0b' : 'solid var(--line)'}; border-radius:14px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
       <div style="min-width:0; flex:1;">
         <div style="font-size:13px; font-weight:750; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(exp.description || exp.category || 'Pengeluaran')}${offlineBadge}${lockedBadge}</div>
         <div style="font-size:11px; color:var(--muted); margin-top:2px;">📅 ${escapeHtml(exp.date || '-')} • ${escapeHtml(exp.category || 'Lainnya')}${exp.wo_number ? ' • WO ' + escapeHtml(exp.wo_number) : ''}</div>
@@ -2568,7 +2574,7 @@ function renderStHierarchy() {
 
   const headTitle = 'Pengeluaran';
   const unlockBtnHtml = onProgress
-    ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:8px; padding:4px 8px; font-size:10.5px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
+    ? `<button type="button" data-action="toggle-unlock-st" data-arg="${Number(currentSt.id)}" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:8px; padding:6px 10px; min-height:36px; font-size:10.5px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
         ${locked ? '🔓 Unlock' : '🔒 Kunci'}
       </button>`
     : '';
@@ -2577,7 +2583,7 @@ function renderStHierarchy() {
   unifiedList.className = 'st-days-unified';
   const allExpanded = visibleDays.length > 0 && visibleDays.every(d => expandedDayIds.has(d.id));
   const toggleAllBtnHtml = visibleDays.length > 0
-    ? `<button type="button" class="st-days-unified-action" onclick="toggleAllDayAccordions(${!allExpanded})">
+    ? `<button type="button" class="st-days-unified-action" data-action="toggle-all-accordions" data-arg="${!allExpanded}">
         ${allExpanded ? 'Ringkas' : 'Lihat semua'}
       </button>`
     : '';
@@ -2601,7 +2607,7 @@ function renderStHierarchy() {
     emptyBox.innerHTML = `
       <div style="font-weight:700; color:#475569; margin-bottom:4px;">Belum ada pengeluaran tercatat</div>
       <div style="font-size:11px; margin-bottom:${!locked && firstDay ? '10px' : '0'};">Tanggal tanpa pengeluaran disembunyikan agar rincian ST tetap rapi.</div>
-      ${!locked && firstDay ? `<button type="button" onclick="openQuickAddExpense('${firstDay.date}', ${firstDay.id})" style="border:1px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-size:11.5px; font-weight:800; padding:7px 12px; border-radius:10px; cursor:pointer;">+ Tambah Pengeluaran</button>` : ''}
+      ${!locked && firstDay ? `<button type="button" data-action="quick-add-exp" data-date="${escapeHtml(firstDay.date)}" data-plan-id="${Number(firstDay.id)}" style="border:1px solid var(--bp-orange-border); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-size:11.5px; font-weight:800; padding:8px 14px; min-height:40px; border-radius:10px; cursor:pointer;">+ Tambah Pengeluaran</button>` : ''}
     `;
     unifiedList.appendChild(emptyBox);
   }
@@ -2633,11 +2639,14 @@ function renderStHierarchy() {
     const header = document.createElement('div');
     header.className = 'date-group-header';
     if (hasContent) {
-      header.onclick = () => toggleDayAccordion(day.id);
+      header.onclick = (e) => {
+        if (e.target.closest('[data-stop-prop="1"]')) return;
+        toggleDayAccordion(day.id);
+      };
     }
 
     const addIconBtnHtml = !locked
-      ? `<button type="button" title="Tambah Nota / Pengeluaran" onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.isExtraDate ? 'null' : day.id})" style="width:24px; height:24px; border-radius:7px; border:1px solid #cbd5e1; background:#f8fafc; color:var(--bp-orange); font-size:14px; font-weight:750; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-left:8px;">+</button>`
+      ? `<button type="button" title="Tambah Nota / Pengeluaran" aria-label="Tambah Nota" data-action="quick-add-exp" data-stop-prop="1" data-date="${escapeHtml(day.date)}" data-plan-id="${day.isExtraDate ? '' : Number(day.id)}" style="min-width:36px; min-height:36px; border-radius:9px; border:1px solid #cbd5e1; background:#f8fafc; color:var(--bp-orange); font-size:16px; font-weight:750; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-left:8px;">+</button>`
       : '';
 
     const chevronHtml = hasContent
@@ -2709,6 +2718,7 @@ function renderStHierarchy() {
         }
         row.onclick = (e) => {
           e.stopPropagation();
+          if (e.target.closest('[data-stop-prop="1"], a')) return;
           if (isOfflineItem) {
             openOfflineOutboxModal(exp._offlineQueueId);
             return;
@@ -2729,7 +2739,7 @@ function renderStHierarchy() {
 
         const icon = catIcons[exp.category] || '🧾';
         const receiptHtml = exp.receipt_path
-          ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
+          ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
           : (exp._hasLocalReceipt
               ? '<span class="tag-nota" title="Foto nota tersimpan aman di HP">📷 Di HP</span>'
               : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>');
@@ -2739,7 +2749,7 @@ function renderStHierarchy() {
         const offlineBadge = isOfflineItem ? getOfflineStatusBadgeHtml(exp) : '';
 
         const checkboxHtml = (isBulkSelectMode && !isOfflineItem)
-          ? `<input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation();" onchange="if(this.checked) selectedExpenseIds.add(${exp.id}); else selectedExpenseIds.delete(${exp.id}); updateBulkActionBar(); renderStHierarchy();" style="width:18px; height:18px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
+          ? `<input type="checkbox" ${isSelected ? 'checked' : ''} data-stop-prop="1" data-action="bulk-toggle-exp" data-arg="${Number(exp.id)}" style="width:20px; height:20px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
           : '';
 
         row.innerHTML = `
@@ -2813,7 +2823,7 @@ function renderNonStHierarchy(list) {
       <span class="st-days-unified-title">Pengeluaran</span>
       <span class="st-days-unified-count">${sortedDates.length} Hari</span>
     </div>
-    <button type="button" class="st-days-unified-action" onclick="toggleAllDayAccordions(${!allExpanded})">
+    <button type="button" class="st-days-unified-action" data-action="toggle-all-accordions" data-arg="${!allExpanded}">
       ${allExpanded ? 'Ringkas' : 'Lihat semua'}
     </button>
   `;
@@ -2857,7 +2867,8 @@ function renderNonStHierarchy(list) {
       const isOfflineItem = Boolean(exp._offlineQueueId);
       const row = document.createElement("div");
       row.className = `tx-item${isOfflineItem ? ' is-offline-queued' : ''}`;
-      row.onclick = () => {
+      row.onclick = (e) => {
+        if (e.target.closest('[data-stop-prop="1"], a')) return;
         if (isOfflineItem) {
           openOfflineOutboxModal(exp._offlineQueueId);
           return;
@@ -2866,7 +2877,7 @@ function renderNonStHierarchy(list) {
       };
       const icon = (typeof catIcons !== "undefined" && catIcons[exp.category]) ? catIcons[exp.category] : "🧾";
       const receiptHtml = exp.receipt_path
-        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
+        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
         : (exp._hasLocalReceipt
             ? '<span class="tag-nota" title="Foto nota tersimpan aman di HP">📷 Di HP</span>'
             : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>');
@@ -3256,7 +3267,7 @@ function openEditExpenseModal(expOrId) {
   if (exp.receipt_path) {
     const authedNotaUrl = authUploadUrl(exp.receipt_path);
     const isPdf = /\.pdf($|\?)/i.test(exp.receipt_path);
-    notaText.innerHTML = `Nota tersimpan: <a href="${authedNotaUrl}" target="_blank" style="color:var(--bp-orange); font-weight:800; text-decoration:underline;">${isPdf ? 'Lihat PDF 📄' : 'Lihat Nota 📷'}</a>`;
+    notaText.innerHTML = `Nota tersimpan: <a href="${authedNotaUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--bp-orange); font-weight:800; text-decoration:underline;">${isPdf ? 'Lihat PDF 📄' : 'Lihat Nota 📷'}</a>`;
     if (isPdf) {
       notaImg.style.display = 'none';
       notaImg.src = '';
@@ -6052,7 +6063,7 @@ function setupEventListeners() {
     if (status.woText) subParts.push(`WO: ${status.woText}`);
     const subText = subParts.join(' • ');
     const receiptLinkHtml = status.receiptSrc
-      ? ` <a href="${authUploadUrl(status.receiptSrc)}" target="_blank" onclick="event.stopPropagation();" title="Lihat Nota" style="text-decoration:none; margin-left:4px;">📷</a>`
+      ? ` <a href="${authUploadUrl(status.receiptSrc)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1" title="Lihat Nota" style="text-decoration:none; margin-left:4px;">📷</a>`
       : '';
 
     const isNonSt = !!(exp._isNonSt || !exp.st_id);
@@ -6322,7 +6333,8 @@ function setupEventListeners() {
           onTrigger: () => enterReviewBulkMode(expId)
         });
       }
-      row.onclick = () => {
+      row.onclick = (e) => {
+        if (e.target.closest('[data-stop-prop="1"], a')) return;
         if (row._longPressTriggered) {
           row._longPressTriggered = false;
           return;
@@ -6359,7 +6371,8 @@ function setupEventListeners() {
           onTrigger: () => enterReviewBulkMode(updKey)
         });
       }
-      row.onclick = () => {
+      row.onclick = (e) => {
+        if (e.target.closest('[data-stop-prop="1"], a')) return;
         if (row._longPressTriggered) { row._longPressTriggered = false; return; }
         if (reviewBulkMode) {
           if (reviewSelectedIds.has(updKey)) reviewSelectedIds.delete(updKey);
@@ -7066,9 +7079,9 @@ function setupEventListeners() {
         screenshotEl.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span style="font-size:12px; font-weight:700; color:${titleColor};">${title}</span>
-            <a href="${shotUrl}" target="_blank" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+            <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
           </div>
-          <a href="${shotUrl}" target="_blank" style="display:block;">
+          <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="display:block;">
             <img src="${shotUrl}" alt="Preview Deklarasi" style="width:100%; height:auto; border-radius:8px; border:1px solid ${borderColor};" />
           </a>`;
       };
@@ -7548,7 +7561,7 @@ function renderStPickerList(sts) {
     const nonStBorder = isNonStActive ? '1.5px solid #ea580c' : '1px solid #fed7aa';
     const nonStBg = isNonStActive ? '#fff7ed' : '#fffaf5';
     nonStCardHtml = `
-      <div onclick="selectNonSt()"
+      <div data-action="select-non-st"
            style="position:relative; border:${nonStBorder};
                   background:${nonStBg};
                   border-radius:16px; padding:13px 14px; cursor:pointer; display:flex; flex-direction:column; gap:7px;
@@ -7586,7 +7599,7 @@ function renderStPickerList(sts) {
     }
     if (currentStFilter === 'declared') emptyMsg = 'Belum ada ST yang selesai deklarasi.';
     const switchCloseBtn = (currentStFilter === 'active' && declaredCount > 0)
-      ? `<button type="button" onclick="setDeklarasiSubFilter('declared')" style="margin-top:10px; border:0; background:var(--bp-orange); color:#fff; font-size:12px; font-weight:800; padding:8px 14px; border-radius:10px; cursor:pointer;">Lihat ${declaredCount} ST di Close</button>`
+      ? `<button type="button" data-action="deklarasi-subfilter" data-arg="declared" style="margin-top:10px; border:0; background:var(--bp-orange); color:#fff; font-size:12px; font-weight:800; padding:8px 14px; border-radius:10px; cursor:pointer;">Lihat ${declaredCount} ST di Close</button>`
       : '';
     container.innerHTML = `
       <div style="padding:24px 16px; text-align:center; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:14px; margin:8px 0;">
@@ -7629,7 +7642,7 @@ function renderStPickerList(sts) {
       : '';
 
     return `
-      <div onclick="selectActiveSt(${st.id})" 
+      <div data-action="select-active-st" data-arg="${Number(st.id)}" 
            style="position:relative; border:${cardBorder}; 
                   background:${cardBg}; 
                   border-radius:16px; padding:13px 14px; cursor:pointer; display:flex; flex-direction:column; gap:7px; 
@@ -7808,7 +7821,7 @@ function renderPengajuanPickerList(container, countLabel, query) {
   const syncHintHtml = !hasEssData
     ? `<div style="padding:10px 12px; border-radius:12px; background:#eff6ff; border:1px solid #bfdbfe; font-size:11.5px; color:#1e40af; display:flex; align-items:center; justify-content:space-between; gap:8px;">
          <span>Data pengajuan ESS belum ditarik. Tekan <strong>Sync</strong> untuk mengambil daftar dari <code>list_pengajuandinas.php</code>.</span>
-         <button type="button" onclick="document.getElementById('btn-sync-bp')?.click()" style="border:0; background:#2563eb; color:#fff; font-size:11px; font-weight:800; padding:5px 9px; border-radius:8px; cursor:pointer; flex-shrink:0;">🔄 Sync</button>
+         <button type="button" data-action="click-el" data-target="btn-sync-bp" style="border:0; background:#2563eb; color:#fff; font-size:11px; font-weight:800; padding:6px 10px; min-height:36px; border-radius:8px; cursor:pointer; flex-shrink:0;">🔄 Sync</button>
        </div>`
     : '';
 
@@ -7819,7 +7832,7 @@ function renderPengajuanPickerList(container, countLabel, query) {
         <div style="font-size:28px; margin-bottom:8px;">📝</div>
         <div style="font-weight:800; font-size:13.5px; color:#334155; margin-bottom:4px;">Belum ada pengajuan ST di filter ini</div>
         <div style="color:var(--muted); font-size:11.5px; line-height:1.45; margin-bottom:12px;">Buat draft pengajuan baru dengan kalender anti-bentrok atau jalankan Sync untuk menarik pengajuan dari ESS.</div>
-        <button type="button" onclick="openPengajuanForm(null)" style="border:0; background:var(--bp-orange); color:#fff; font-size:12px; font-weight:800; padding:8px 14px; border-radius:10px; cursor:pointer;">+ Buat Pengajuan ST</button>
+        <button type="button" data-action="open-pengajuan-form" style="border:0; background:var(--bp-orange); color:#fff; font-size:12px; font-weight:800; padding:8px 14px; min-height:40px; border-radius:10px; cursor:pointer;">+ Buat Pengajuan ST</button>
       </div>
     `;
     return;
@@ -7835,10 +7848,10 @@ function renderPengajuanPickerList(container, countLabel, query) {
 
     const locText = [item.customer, item.lokasi].filter(Boolean).join(' • ');
     const actionRow = meta.isDraft
-      ? `<div style="display:flex; gap:6px; margin-top:4px;" onclick="event.stopPropagation()">
-           <button type="button" onclick="event.stopPropagation(); editPengajuanDraft(${item.id})" style="flex:1; min-height:36px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:11.5px; font-weight:750; padding:6px 8px; border-radius:10px; cursor:pointer;">✏️ Edit</button>
-           <button type="button" onclick="event.stopPropagation(); submitPengajuanDraft(${item.id})" style="flex:1.4; min-height:36px; border:0; background:#1b2552; color:#fff; font-size:11.5px; font-weight:800; padding:6px 8px; border-radius:10px; cursor:pointer;">🚀 Submit Bitrix</button>
-           <button type="button" onclick="event.stopPropagation(); deletePengajuanDraft(${item.id})" style="min-height:36px; border:1px solid #fecaca; background:#fef2f2; color:#dc2626; font-size:11.5px; font-weight:800; padding:6px 10px; border-radius:10px; cursor:pointer;" aria-label="Hapus draft">🗑️</button>
+      ? `<div style="display:flex; gap:6px; margin-top:4px;" data-stop-prop="1">
+           <button type="button" data-action="edit-pengajuan-draft" data-arg="${Number(item.id)}" data-stop-prop="1" style="flex:1; min-height:40px; border:1px solid #cbd5e1; background:#f8fafc; color:#0f172a; font-size:11.5px; font-weight:750; padding:6px 8px; border-radius:10px; cursor:pointer;">✏️ Edit</button>
+           <button type="button" data-action="submit-pengajuan-draft" data-arg="${Number(item.id)}" data-stop-prop="1" style="flex:1.4; min-height:40px; border:0; background:#1b2552; color:#fff; font-size:11.5px; font-weight:800; padding:6px 8px; border-radius:10px; cursor:pointer;">🚀 Submit Bitrix</button>
+           <button type="button" data-action="delete-pengajuan-draft" data-arg="${Number(item.id)}" data-stop-prop="1" style="min-width:40px; min-height:40px; border:1px solid #fecaca; background:#fef2f2; color:#dc2626; font-size:11.5px; font-weight:800; padding:6px 10px; border-radius:10px; cursor:pointer;" aria-label="Hapus draft">🗑️</button>
          </div>`
       : `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px;">
            <div style="flex:1; min-width:0;">${renderApprovalProgressBar(item.raw_status, item.status)}</div>
@@ -7847,8 +7860,7 @@ function renderPengajuanPickerList(container, countLabel, query) {
 
     return `
       <div class="pengajuan-card ${meta.cardClass}" role="button" tabindex="0"
-           onclick="openPengajuanDetailSheet(${item.id})"
-           onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPengajuanDetailSheet(${item.id});}">
+           data-action="open-pengajuan-detail" data-arg="${Number(item.id)}">
         <div class="pengajuan-card__top">
           <span class="pengajuan-card__number">${escapeHtml(item.st_number || 'Draft Pengajuan Baru')}</span>
           <span class="pengajuan-badge ${meta.badgeClass}">${meta.label}</span>
@@ -7944,18 +7956,18 @@ window.openPengajuanDetailSheet = function(pengajuanId) {
   let actionsHtml = '';
   if (meta.isDraft) {
     actionsHtml = `
-      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--secondary" onclick="closeModal('modal-pengajuan-detail'); editPengajuanDraft(${item.id});">✏️ Edit Draft</button>
-      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--primary" onclick="closeModal('modal-pengajuan-detail'); submitPengajuanDraft(${item.id});">🚀 Submit Bitrix</button>
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--secondary" data-action="detail-edit-pengajuan" data-arg="${Number(item.id)}">✏️ Edit Draft</button>
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--primary" data-action="detail-submit-pengajuan" data-arg="${Number(item.id)}">🚀 Submit Bitrix</button>
     `;
   } else if (matchingDeclaredSt) {
     actionsHtml = `
-      <a href="${escapeHtml(essLink)}" target="_blank" rel="noopener" class="pengajuan-detail-btn pengajuan-detail-btn--secondary">ESS ↗</a>
-      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--primary" onclick="openDeclaredStFromPengajuan(${matchingDeclaredSt.id})">Buka Deklarasi ST →</button>
+      <a href="${escapeHtml(essLink)}" target="_blank" rel="noopener noreferrer" class="pengajuan-detail-btn pengajuan-detail-btn--secondary">ESS ↗</a>
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--primary" data-action="open-declared-st" data-arg="${Number(matchingDeclaredSt.id)}">Buka Deklarasi ST →</button>
     `;
   } else {
     actionsHtml = `
-      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--secondary" onclick="closeModal('modal-pengajuan-detail')">Tutup</button>
-      <a href="${escapeHtml(essLink)}" target="_blank" rel="noopener" class="pengajuan-detail-btn pengajuan-detail-btn--primary">Buka di ESS ↗</a>
+      <button type="button" class="pengajuan-detail-btn pengajuan-detail-btn--secondary" data-action="close-modal" data-arg="modal-pengajuan-detail">Tutup</button>
+      <a href="${escapeHtml(essLink)}" target="_blank" rel="noopener noreferrer" class="pengajuan-detail-btn pengajuan-detail-btn--primary">Buka di ESS ↗</a>
     `;
   }
 
@@ -7968,7 +7980,7 @@ window.openPengajuanDetailSheet = function(pengajuanId) {
         </div>
         <h3 id="pengajuan-detail-title" class="pengajuan-detail-title">${escapeHtml(item.keperluan || 'Detail Pengajuan ST')}</h3>
       </div>
-      <button type="button" class="pengajuan-detail-close" onclick="closeModal('modal-pengajuan-detail')" aria-label="Tutup detail">✕</button>
+      <button type="button" class="pengajuan-detail-close" data-action="close-modal" data-arg="modal-pengajuan-detail" aria-label="Tutup detail">✕</button>
     </div>
 
     <div class="pengajuan-detail-summary">
@@ -8092,7 +8104,7 @@ window.loadPengajuanEssDetail = async function(pengajuanId, forceRefresh = false
       ? `<div id="pengajuan-rincian-zero-wrap" data-count="${zeroOnly.length}" style="display:none;">
            ${zeroOnly.map((it) => renderRow(it, true)).join('')}
          </div>
-         <button type="button" class="pengajuan-rincian-toggle" onclick="togglePengajuanZeroItems(this)">
+         <button type="button" class="pengajuan-rincian-toggle" data-action="toggle-pengajuan-zero">
            Lihat ${zeroOnly.length} item Rp 0 lainnya
          </button>`
       : '';
@@ -8101,7 +8113,7 @@ window.loadPengajuanEssDetail = async function(pengajuanId, forceRefresh = false
       <div class="pengajuan-rincian-card">
         <div class="pengajuan-rincian-header">
           <span class="pengajuan-rincian-title">Rincian Biaya Pengajuan</span>
-          <button type="button" class="pengajuan-rincian-refresh" onclick="loadPengajuanEssDetail(${pengajuanId}, true)">↻ Refresh</button>
+          <button type="button" class="pengajuan-rincian-refresh" data-action="refresh-pengajuan-detail" data-arg="${Number(pengajuanId)}">↻ Refresh</button>
         </div>
         ${activeHtml}
         ${zeroHtml}
@@ -8115,7 +8127,7 @@ window.loadPengajuanEssDetail = async function(pengajuanId, forceRefresh = false
     rincianEl.innerHTML = `
       <div class="pengajuan-rincian-card" style="padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
         <span style="font-size:12px; color:#bb3434; font-weight:600;">Gagal memuat rincian: ${escapeHtml(err.message)}</span>
-        <button type="button" class="pengajuan-rincian-refresh" onclick="loadPengajuanEssDetail(${pengajuanId}, true)">Coba Lagi</button>
+        <button type="button" class="pengajuan-rincian-refresh" data-action="refresh-pengajuan-detail" data-arg="${Number(pengajuanId)}">Coba Lagi</button>
       </div>
     `;
   }
@@ -9669,9 +9681,9 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
             screenshotEl.innerHTML = `
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                 <span style="font-size:12px; font-weight:700; color:#475569;">📸 Preview Form Pengajuan Bitrix24</span>
-                <a href="${shotUrl}" target="_blank" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+                <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
               </div>
-              <a href="${shotUrl}" target="_blank" style="display:block;">
+              <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="display:block;">
                 <img src="${shotUrl}" alt="Preview Pengajuan ST" style="width:100%; height:auto; border-radius:8px; border:1px solid #cbd5e1;" />
               </a>`;
           }
@@ -10514,7 +10526,8 @@ function renderStagingItems() {
     if (!isMatchDate) {
       row.style.opacity = '0.68';
       row.style.cursor = 'not-allowed';
-      row.onclick = () => {
+      row.onclick = (e) => {
+        if (e.target.closest('[data-stop-prop="1"], a')) return;
         if (declaredInfo) {
           alert(`Pengeluaran tanggal ${formatFullDate(item.date)} sudah dideklarasikan di ${declaredInfo.st_number} dan tidak dapat ditautkan atau dideklarasikan.`);
         } else {
@@ -11652,9 +11665,9 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
             screenshotEl.innerHTML = `
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                 <span style="font-size:12px; font-weight:700; color:#475569;">📸 Preview Form Lembur BP NET</span>
-                <a href="${shotUrl}" target="_blank" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+                <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
               </div>
-              <a href="${shotUrl}" target="_blank" style="display:block;">
+              <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="display:block;">
                 <img src="${shotUrl}" alt="Preview Form Lembur" style="width:100%; height:auto; border-radius:8px; border:1px solid #cbd5e1;" />
               </a>`;
           }
@@ -11835,12 +11848,166 @@ document.getElementById('btn-lembur-submit-bitrix')?.addEventListener('click', a
   }
 });
 
+function initGlobalEventDelegation() {
+  document.addEventListener('click', (event) => {
+    const actionEl = event.target.closest('[data-action]');
+    const stopEl = event.target.closest('[data-stop-prop="1"]');
+    if (stopEl && (!actionEl || (actionEl !== stopEl && !stopEl.contains(actionEl)))) {
+      return;
+    }
+    if (!actionEl) return;
+
+    const action = actionEl.dataset.action;
+    const arg = actionEl.dataset.arg;
+    switch (action) {
+      case 'click-el':
+        if (actionEl.dataset.target) document.getElementById(actionEl.dataset.target)?.click();
+        break;
+      case 'trigger-date-badge':
+        if (event.target.id !== 'st-date-badge') document.getElementById('st-date-badge')?.click();
+        break;
+      case 'close-modal':
+        if (arg) window.closeModal?.(arg);
+        break;
+      case 'bulk-select-all':
+        window.toggleSelectAllVisibleExpenses?.();
+        break;
+      case 'bulk-delete':
+        window.executeBulkDelete?.();
+        break;
+      case 'bulk-cancel':
+        window.toggleBulkSelectMode?.(false);
+        break;
+      case 'filter-st-picker':
+        if (arg) window.filterStPicker?.(arg);
+        break;
+      case 'deklarasi-subfilter':
+        if (arg) window.setDeklarasiSubFilter?.(arg);
+        break;
+      case 'pengajuan-subfilter':
+        if (arg) window.setPengajuanSubFilter?.(arg);
+        break;
+      case 'lembur-tab':
+        if (arg) window.setLemburSubTab?.(arg);
+        break;
+      case 'open-outbox':
+        window.openOfflineOutboxModal?.(arg || undefined);
+        break;
+      case 'flush-outbox':
+        window.stOffline?.flushOutbox({ manual: true });
+        break;
+      case 'open-edit-exp':
+        if (arg) window.openEditExpenseModal?.(Number(arg));
+        break;
+      case 'toggle-unlock-st':
+        if (arg) window.toggleUnlockSt?.(Number(arg));
+        break;
+      case 'toggle-all-accordions':
+        window.toggleAllDayAccordions?.(arg === 'true');
+        break;
+      case 'quick-add-exp':
+        window.openQuickAddExpense?.(
+          actionEl.dataset.date || '',
+          actionEl.dataset.planId ? Number(actionEl.dataset.planId) : null
+        );
+        break;
+      case 'select-non-st':
+        window.selectNonSt?.();
+        break;
+      case 'select-active-st':
+        if (arg) window.selectActiveSt?.(Number(arg));
+        break;
+      case 'open-pengajuan-form':
+        window.openPengajuanForm?.(null);
+        break;
+      case 'edit-pengajuan-draft':
+        if (arg) window.editPengajuanDraft?.(Number(arg));
+        break;
+      case 'submit-pengajuan-draft':
+        if (arg) window.submitPengajuanDraft?.(Number(arg));
+        break;
+      case 'delete-pengajuan-draft':
+        if (arg) window.deletePengajuanDraft?.(Number(arg));
+        break;
+      case 'open-pengajuan-detail':
+        if (arg) window.openPengajuanDetailSheet?.(Number(arg));
+        break;
+      case 'detail-edit-pengajuan':
+        window.closeModal?.('modal-pengajuan-detail');
+        if (arg) window.editPengajuanDraft?.(Number(arg));
+        break;
+      case 'detail-submit-pengajuan':
+        window.closeModal?.('modal-pengajuan-detail');
+        if (arg) window.submitPengajuanDraft?.(Number(arg));
+        break;
+      case 'open-declared-st':
+        if (arg) window.openDeclaredStFromPengajuan?.(Number(arg));
+        break;
+      case 'toggle-pengajuan-zero':
+        window.togglePengajuanZeroItems?.(actionEl);
+        break;
+      case 'refresh-pengajuan-detail':
+        if (arg) window.loadPengajuanEssDetail?.(Number(arg), true);
+        break;
+    }
+  });
+
+  document.addEventListener('change', (event) => {
+    const actionEl = event.target.closest('[data-action="bulk-toggle-exp"]');
+    if (!actionEl) return;
+    const expId = Number(actionEl.dataset.arg);
+    if (!Number.isFinite(expId)) return;
+    if (actionEl.checked) selectedExpenseIds.add(expId);
+    else selectedExpenseIds.delete(expId);
+    updateBulkActionBar();
+    renderStHierarchy();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const card = event.target.closest('[data-action="open-pengajuan-detail"]');
+    if (!card) return;
+    event.preventDefault();
+    const id = Number(card.dataset.arg);
+    if (Number.isFinite(id)) window.openPengajuanDetailSheet?.(id);
+  });
+}
+
+function initClientErrorTelemetry() {
+  const sent = new Set();
+  const report = (kind, message, source = '', line = 0, col = 0) => {
+    if (!window.getStSession?.() || navigator.onLine === false) return;
+    const msg = String(message || '').slice(0, 300);
+    if (!msg) return;
+    const sig = `${kind}:${msg}:${line}`;
+    if (sent.has(sig) || sent.size >= 10) return;
+    sent.add(sig);
+    fetch('/api/client-errors', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, message: msg, source: String(source || '').slice(0, 200), line, col }),
+    }).catch(() => {});
+  };
+  window.addEventListener('error', (event) => {
+    report('error', event.message || 'Script error', event.filename, event.lineno, event.colno);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason;
+    if (reason?.name === 'AbortError') return;
+    report('unhandledrejection', reason?.message || String(reason || 'Unhandled rejection'));
+  });
+}
+
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
+    initGlobalEventDelegation();
+    initClientErrorTelemetry();
     initGlobalModalSwipeGestures();
     restoreLastActivePage();
   });
 } else {
+  initGlobalEventDelegation();
+  initClientErrorTelemetry();
   initGlobalModalSwipeGestures();
   restoreLastActivePage();
 }

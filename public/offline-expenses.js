@@ -500,6 +500,7 @@
 
       item.status = 'pending';
       item.retryCount = (item.retryCount || 0) + 1;
+      item.nextRetryAt = Date.now() + Math.min(300000, 5000 * (2 ** Math.min(6, item.retryCount - 1)));
       item.updatedAt = Date.now();
       await putOutboxRecord(item, session);
       registerAndroidBgSync();
@@ -513,6 +514,7 @@
 
       item.status = 'pending';
       item.retryCount = (item.retryCount || 0) + 1;
+      item.nextRetryAt = Date.now() + Math.min(300000, 5000 * (2 ** Math.min(6, item.retryCount - 1)));
       item.updatedAt = Date.now();
       await putOutboxRecord(item, session);
       registerAndroidBgSync();
@@ -530,8 +532,14 @@
         return { synced: 0, remaining: items.length };
       }
 
+      const now = Date.now();
       const items = await getOutboxItems(session);
-      const targets = items.filter((it) => it.status === 'pending' || it.status === 'syncing' || (manual && it.status === 'failed'));
+      const targets = items.filter((it) => {
+        if (manual && it.status === 'failed') return true;
+        if (it.status !== 'pending' && it.status !== 'syncing') return false;
+        if (!manual && it.nextRetryAt && it.nextRetryAt > now) return false;
+        return true;
+      });
       if (targets.length === 0) {
         return { synced: 0, remaining: items.length };
       }
@@ -574,6 +582,7 @@
           }
           item.status = 'pending';
           item.retryCount = (item.retryCount || 0) + 1;
+          item.nextRetryAt = Date.now() + Math.min(300000, 5000 * (2 ** Math.min(6, item.retryCount - 1)));
           item.updatedAt = Date.now();
           await putOutboxRecord(item, session);
           stoppedByNetwork = true;
@@ -582,6 +591,7 @@
           if (!sameSession(session)) break;
           item.status = 'pending';
           item.retryCount = (item.retryCount || 0) + 1;
+          item.nextRetryAt = Date.now() + Math.min(300000, 5000 * (2 ** Math.min(6, item.retryCount - 1)));
           item.updatedAt = Date.now();
           await putOutboxRecord(item, session);
           stoppedByNetwork = true;
@@ -615,6 +625,7 @@
     if (!target) return { synced: 0, remaining: items.length };
     target.status = 'pending';
     target.error = '';
+    target.nextRetryAt = 0;
     target.updatedAt = Date.now();
     await putOutboxRecord(target, session);
     notifyListeners({ type: 'outbox-updated' });

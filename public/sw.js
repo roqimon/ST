@@ -1,7 +1,8 @@
-const CACHE_NAME = 'st-bp-v72-extend-swipe2';
+const CACHE_NAME = 'st-bp-v73-sec-audit';
 const APP_SHELL = [
   './',
   './index.html',
+  './theme-init.js',
   './style.css',
   './surat-tugas.css',
   './offline-expenses.js',
@@ -12,7 +13,9 @@ const APP_SHELL = [
   './favicon.png',
   './apple-touch-icon.png',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './icon-192-maskable.png',
+  './icon-512-maskable.png'
 ];
 
 self.addEventListener('install', (event) => {

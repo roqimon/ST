@@ -150,8 +150,20 @@ export function getDeclaredDatesMap(userId, excludeStId = null) {
   const dateMap = new Map();
   if (sts.length === 0) return dateMap;
 
-  const getPlanDates = db.prepare('SELECT DISTINCT date FROM daily_plans WHERE st_id = ? AND date IS NOT NULL');
-  const getExpenseDates = db.prepare('SELECT DISTINCT date FROM visible_expenses WHERE st_id = ? AND date IS NOT NULL');
+  const stIds = sts.map((s) => s.id);
+  const placeholders = stIds.map(() => '?').join(',');
+  const planRows = db.prepare(
+    `SELECT DISTINCT st_id, date FROM daily_plans WHERE st_id IN (${placeholders}) AND date IS NOT NULL`
+  ).all(...stIds);
+  const expenseRows = db.prepare(
+    `SELECT DISTINCT st_id, date FROM visible_expenses WHERE st_id IN (${placeholders}) AND user_id = ? AND date IS NOT NULL`
+  ).all(...stIds, userId);
+
+  const extraDatesBySt = new Map();
+  for (const row of [...planRows, ...expenseRows]) {
+    if (!extraDatesBySt.has(row.st_id)) extraDatesBySt.set(row.st_id, []);
+    extraDatesBySt.get(row.st_id).push(row.date);
+  }
 
   for (const st of sts) {
     const info = {
@@ -170,11 +182,8 @@ export function getDeclaredDatesMap(userId, excludeStId = null) {
     for (const iso of expandIsoRange(st.start_date, st.end_date)) {
       recordDate(iso);
     }
-    for (const row of getPlanDates.all(st.id)) {
-      recordDate(row.date);
-    }
-    for (const row of getExpenseDates.all(st.id)) {
-      recordDate(row.date);
+    for (const d of extraDatesBySt.get(st.id) || []) {
+      recordDate(d);
     }
   }
 

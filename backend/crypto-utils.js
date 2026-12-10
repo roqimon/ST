@@ -5,11 +5,10 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SECRET_FILE_PATH = path.join(__dirname, '..', '.app-secret');
-const LEGACY_SECRET = 'bp-st-deklarasi-default-secret-2026';
-const LEGACY_SECRET_KEY = crypto
+const LEGACY_SECRET_SHA256 = crypto
   .createHash('sha256')
-  .update(LEGACY_SECRET)
-  .digest();
+  .update('bp-st-deklarasi-default-secret-2026')
+  .digest('hex');
 
 function resolveAppSecret() {
   let secret = process.env.APP_SECRET?.trim();
@@ -30,7 +29,8 @@ function resolveAppSecret() {
       secret = fs.readFileSync(SECRET_FILE_PATH, 'utf8').trim();
     }
   }
-  if (!secret || Buffer.byteLength(secret) < 32 || secret === LEGACY_SECRET) {
+  const secretHash = secret ? crypto.createHash('sha256').update(secret).digest('hex') : '';
+  if (!secret || Buffer.byteLength(secret) < 32 || secretHash === LEGACY_SECRET_SHA256) {
     throw new Error('APP_SECRET atau .app-secret harus berisi kunci acak minimal 32 byte.');
   }
   return secret;
@@ -75,11 +75,6 @@ export function decryptSecret(stored) {
   try {
     return tryDecryptWithKey(stored, SECRET_KEY);
   } catch {
-    try {
-      // Fallback kompatibilitas untuk data terenkripsi sebelum .app-secret digenerate
-      return tryDecryptWithKey(stored, LEGACY_SECRET_KEY);
-    } catch {
-      return null;
-    }
+    return null;
   }
 }

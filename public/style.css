@@ -246,7 +246,7 @@ body {
   font-weight: 700;
   font-size: 12px;
   padding: 0 10px;
-  min-height: 36px;
+  min-height: 40px;
   border-radius: 10px;
   border: 1px solid var(--line);
   cursor: pointer;
@@ -2325,7 +2325,17 @@ body {
   outline: none;
   border-color: #0f172a;
   background-color: #ffffff;
-  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.18);
+}
+
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .pengajuan-lux-trigger {

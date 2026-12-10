@@ -1,7 +1,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
-import { decryptSecret } from './crypto-utils.js';
+import { encryptSecret, decryptSecret } from './crypto-utils.js';
 import { runBitrixAutofill, runBitrixPengajuanAutofill, runBitrixLemburAutofill } from './bitrix-autofill.js';
 import { broadcastUserEvent } from './realtime-sync.js';
 import { fetchDeklarasiStFast, fetchPengajuanStFast } from './bp-sync.js';
@@ -19,10 +19,11 @@ function getUserBpAuth(userId) {
     return null;
   }
   if (!bpPassword) return null;
+  const bpCookies = user.bp_cookies ? decryptSecret(user.bp_cookies) : null;
   return {
     bpLogin: user.bp_login,
     bpPassword,
-    bpCookies: user.bp_cookies || null,
+    bpCookies: bpCookies || null,
     accountId: user.bp_account_id,
     dept: user.dept || '',
   };
@@ -34,7 +35,7 @@ function saveRefreshedCookies(userId, refreshedCookies) {
     UPDATE users
     SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(refreshedCookies, userId);
+  `).run(encryptSecret(refreshedCookies), userId);
 }
 
 function schedulePostSubmitVerify(scope, userId, taskFn) {
@@ -712,11 +713,7 @@ async function runSingleLemburJob(job, uploadsDir) {
     });
 
     if (result.refreshedCookies) {
-      db.prepare(`
-        UPDATE users
-        SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(result.refreshedCookies, job.user_id);
+      saveRefreshedCookies(job.user_id, result.refreshedCookies);
     }
 
     if (autoSubmit) {

@@ -91,6 +91,10 @@ const upload = multer({
 });
 
 initDatabase();
+// Enkripsi ulang bp_cookies plaintext yang mungkin tersisa dari versi sebelumnya
+for (const row of db.prepare("SELECT id, bp_cookies FROM users WHERE bp_cookies IS NOT NULL AND bp_cookies != '' AND bp_cookies NOT LIKE 'enc:%'").all()) {
+  db.prepare('UPDATE users SET bp_cookies = ? WHERE id = ?').run(encryptSecret(row.bp_cookies), row.id);
+}
 recoverStaleJobs();
 const stopMaintenance = process.env.DISABLE_SCHEDULERS === '1' ? () => {} : startMaintenanceScheduler(UPLOAD_DIR);
 
@@ -102,6 +106,12 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+  if (!req.path.startsWith('/uploads') && !req.path.startsWith('/api')) {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    );
+  }
   next();
 });
 const PORT = Number(process.env.PORT || 3005);
@@ -216,7 +226,60 @@ app.get('/api/auth/session', (req, res) => {
   res.json({ offlineKey: getOfflineKey(req.authUserId) });
 });
 
-app.post('/api/auth/legacy-outbox-key', (req, res) => {
+function createRateLimiter({ windowMs, max, keyFn, message }) {
+  const store = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    if (store.size > 1000) {
+      for (const [k, v] of store.entries()) {
+        if (now > v.resetAt) store.delete(k);
+      }
+    }
+    const keys = [].concat(keyFn(req)).filter(Boolean);
+    for (const key of keys) {
+      const entry = store.get(key);
+      if (!entry || now > entry.resetAt) {
+        store.set(key, { count: 1, resetAt: now + windowMs });
+      } else {
+        entry.count += 1;
+        if (entry.count > max) {
+          return res.status(429).json({ error: message || 'Terlalu banyak permintaan. Coba lagi nanti.' });
+        }
+      }
+    }
+    return next();
+  };
+}
+
+const legacyOutboxLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyFn: (req) => `legacy:${req.authUserId}:${req.ip || 'unknown'}`,
+  message: 'Terlalu banyak permintaan pemulihan outbox.',
+});
+
+const aiEndpointLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyFn: (req) => `ai:${req.authUserId}`,
+  message: 'Batas pemindaian AI tercapai sementara. Coba lagi dalam beberapa menit.',
+});
+
+const jobSubmitLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyFn: (req) => `job:${req.authUserId}`,
+  message: 'Terlalu banyak antrean submit otomatis dalam waktu singkat.',
+});
+
+const clientErrorLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 25,
+  keyFn: (req) => `cerr:${req.authUserId}:${req.ip || 'unknown'}`,
+  message: 'Terlalu banyak laporan error.',
+});
+
+app.post('/api/auth/legacy-outbox-key', legacyOutboxLimiter, (req, res) => {
   const { userId, itemId, key } = req.body || {};
   if (!Number.isSafeInteger(userId) || userId <= 0 || typeof itemId !== 'string' || !/^[A-Za-z0-9-]{8,128}$/.test(itemId)
     || typeof key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(key)) {
@@ -265,10 +328,31 @@ function saveIdempotentResponse(userId, idemKey, method, reqPath, statusCode, bo
   `).run(userId, idemKey, method, reqPath, statusCode, JSON.stringify(body));
 }
 
+app.post('/api/client-errors', clientErrorLimiter, (req, res) => {
+  const { message, source, line, col, kind } = req.body || {};
+  const cleanMsg = String(message || '').slice(0, 300);
+  const cleanSrc = String(source || '').slice(0, 200);
+  if (cleanMsg) {
+    console.warn(JSON.stringify({
+      type: 'client_error',
+      userId: req.authUserId,
+      kind: String(kind || 'error').slice(0, 40),
+      message: cleanMsg,
+      source: cleanSrc,
+      line: Number.isFinite(Number(line)) ? Number(line) : undefined,
+      col: Number.isFinite(Number(col)) ? Number(col) : undefined,
+      ts: new Date().toISOString(),
+    }));
+  }
+  res.sendStatus(204);
+});
+
 // ==================== SURAT TUGAS API ====================
 app.get('/api/st', (req, res) => {
   const rawLimit = req.query.limit !== undefined ? parseInt(String(req.query.limit), 10) : null;
   const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : null;
+  const rawOffset = req.query.offset !== undefined ? parseInt(String(req.query.offset), 10) : 0;
+  const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
   let q = `
     SELECT st.*, 
       COALESCE((SELECT SUM(amount) FROM visible_expenses WHERE st_id = st.id AND user_id = st.user_id), 0) as total_expenses,
@@ -279,8 +363,8 @@ app.get('/api/st', (req, res) => {
   `;
   const userId = req.authUserId;
   if (limit !== null) {
-    q += ' LIMIT ?';
-    return res.json(db.prepare(q).all(userId, limit));
+    q += ' LIMIT ? OFFSET ?';
+    return res.json(db.prepare(q).all(userId, limit, offset));
   }
   const stList = db.prepare(q).all(userId);
   res.json(stList);
@@ -497,7 +581,7 @@ app.get('/api/pengajuan-st/:id/detail', async (req, res) => {
     const { bpLogin, bpPassword, bpCookies, accountId } = resolveUserBpCredentials(userId);
     const fetched = await fetchPengajuanDetailFast(bpLogin, bpPassword, bpCookies, row.detail_path, accountId);
     if (fetched.refreshedCookies) {
-      db.prepare('UPDATE users SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(fetched.refreshedCookies, userId);
+      persistRefreshedBpCookies(userId, fetched.refreshedCookies);
     }
 
     db.prepare('UPDATE pengajuan_st SET detail_json = ? WHERE id = ? AND user_id = ?')
@@ -514,12 +598,16 @@ async function checkUserPengajuanEligibility(userId) {
   const row = db.prepare('SELECT bp_login, bp_password, bp_cookies, bp_account_id FROM users WHERE id = ?').get(userId);
   if (!row?.bp_account_id) return { allowed: true, checked: false };
   let bpPass = '';
+  let bpCookies = '';
   if (row.bp_password) {
     try { bpPass = decryptSecret(row.bp_password); } catch {}
   }
-  const result = await checkPengajuanStEligibility(row.bp_login, bpPass, row.bp_cookies || '', row.bp_account_id);
-  if (result.cookies && result.cookies !== row.bp_cookies) {
-    db.prepare("UPDATE users SET bp_cookies = ?, bp_cookies_updated_at = datetime('now') WHERE id = ?").run(result.cookies, userId);
+  if (row.bp_cookies) {
+    try { bpCookies = decryptSecret(row.bp_cookies) || ''; } catch {}
+  }
+  const result = await checkPengajuanStEligibility(row.bp_login, bpPass, bpCookies, row.bp_account_id);
+  if (result.cookies && result.cookies !== bpCookies) {
+    persistRefreshedBpCookies(userId, result.cookies);
   }
   return {
     allowed: result.allowed !== false,
@@ -543,8 +631,8 @@ app.get('/api/pengajuan-st/check-eligibility', async (req, res) => {
 app.post('/api/pengajuan-st', (req, res) => {
   const userId = req.authUserId;
   const { start_date, end_date, keperluan, customer, lokasi, wo_number, advance_money, notes, extra_fields } = req.body || {};
-  if (!start_date || !end_date || !String(keperluan || '').trim()) {
-    return res.status(400).json({ error: 'Tanggal mulai, tanggal selesai, dan keperluan dinas wajib diisi.' });
+  if (!isValidIsoDate(start_date) || !isValidIsoDate(end_date) || !String(keperluan || '').trim()) {
+    return res.status(400).json({ error: 'Tanggal mulai, tanggal selesai (YYYY-MM-DD), dan keperluan dinas wajib diisi.' });
   }
   if (end_date < start_date) {
     return res.status(400).json({ error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
@@ -597,8 +685,8 @@ app.put('/api/pengajuan-st/:id', (req, res) => {
   }
 
   const { start_date, end_date, keperluan, customer, lokasi, wo_number, advance_money, notes, extra_fields } = req.body || {};
-  if (!start_date || !end_date || !String(keperluan || '').trim()) {
-    return res.status(400).json({ error: 'Tanggal mulai, tanggal selesai, dan keperluan dinas wajib diisi.' });
+  if (!isValidIsoDate(start_date) || !isValidIsoDate(end_date) || !String(keperluan || '').trim()) {
+    return res.status(400).json({ error: 'Tanggal mulai, tanggal selesai (YYYY-MM-DD), dan keperluan dinas wajib diisi.' });
   }
   if (end_date < start_date) {
     return res.status(400).json({ error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
@@ -648,7 +736,7 @@ app.delete('/api/pengajuan-st/:id', (req, res) => {
   res.json({ success: true });
 });
 
-app.post('/api/pengajuan-st/:id/submit', async (req, res) => {
+app.post('/api/pengajuan-st/:id/submit', jobSubmitLimiter, async (req, res) => {
   try {
     const userId = req.authUserId;
     const id = Number(req.params.id);
@@ -785,8 +873,8 @@ app.put('/api/daily-plan/:id', (req, res) => {
 app.post('/api/daily-plan', (req, res) => {
   const userId = req.authUserId;
   const { st_id, date, wo_number, job_description, customer, upd_amount } = req.body;
-  if (!st_id || !date) {
-    return res.status(400).json({ error: 'st_id dan date wajib diisi' });
+  if (!st_id || !isValidIsoDate(date)) {
+    return res.status(400).json({ error: 'st_id dan date (YYYY-MM-DD) wajib diisi' });
   }
 
   const st = db.prepare('SELECT user_id, start_date, end_date, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
@@ -857,15 +945,17 @@ const WO_ORDER_BY = `
 app.get('/api/wo', (req, res) => {
   const userId = req.authUserId;
   const includeClosed = req.query.include_closed === 'true';
-  const query = includeClosed
-    ? `SELECT * FROM work_orders 
-       WHERE wo_number != 'Worktime' AND user_id = ?
-       ORDER BY ${WO_ORDER_BY}`
-    : `SELECT * FROM work_orders 
-       WHERE wo_number != 'Worktime' AND user_id = ?
-       ORDER BY ${WO_ORDER_BY}
-       LIMIT 200`;
-  const wos = db.prepare(query).all(userId);
+  const rawLimit = req.query.limit !== undefined ? parseInt(String(req.query.limit), 10) : null;
+  const rawOffset = req.query.offset !== undefined ? parseInt(String(req.query.offset), 10) : 0;
+  const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 1000) : (includeClosed ? null : 200);
+  const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+  let query = `SELECT * FROM work_orders WHERE wo_number != 'Worktime' AND user_id = ? ORDER BY ${WO_ORDER_BY}`;
+  const params = [userId];
+  if (limit !== null) {
+    query += ' LIMIT ? OFFSET ?';
+    params.push(limit, offset);
+  }
+  const wos = db.prepare(query).all(...params);
   res.json(wos);
 });
 
@@ -890,23 +980,27 @@ const loginAttempts = new Map();
 function loginRateLimiter(req, res, next) {
   const ip = req.ip || req.socket?.remoteAddress || 'unknown';
   const cleanUser = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
-  const key = `${ip}:${cleanUser}`;
-  const now = Date.now();
   const windowMs = 15 * 60 * 1000;
-  const maxAttempts = 15;
-  if (loginAttempts.size > 500) {
+  const now = Date.now();
+  if (loginAttempts.size > 1000) {
     for (const [k, v] of loginAttempts.entries()) {
       if (now > v.resetAt) loginAttempts.delete(k);
     }
   }
-  const entry = loginAttempts.get(key);
-  if (!entry || now > entry.resetAt) {
-    loginAttempts.set(key, { count: 1, resetAt: now + windowMs });
-    return next();
-  }
-  entry.count += 1;
-  if (entry.count > maxAttempts) {
-    return res.status(429).json({ error: 'Terlalu banyak percobaan login. Coba lagi dalam 15 menit.' });
+  const checks = [
+    { key: `ip:${ip}`, max: 45 },
+    { key: `${ip}:${cleanUser}`, max: 15 },
+  ];
+  for (const { key, max } of checks) {
+    const entry = loginAttempts.get(key);
+    if (!entry || now > entry.resetAt) {
+      loginAttempts.set(key, { count: 1, resetAt: now + windowMs });
+    } else {
+      entry.count += 1;
+      if (entry.count > max) {
+        return res.status(429).json({ error: 'Terlalu banyak percobaan login. Coba lagi dalam 15 menit.' });
+      }
+    }
   }
   return next();
 }
@@ -928,6 +1022,7 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
 
     const { cookies, accountId } = account;
     const encryptedPass = encryptSecret(password);
+    const encryptedCookies = cookies ? encryptSecret(cookies) : null;
     let userId;
     db.exec('BEGIN IMMEDIATE;');
     try {
@@ -947,12 +1042,12 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
           UPDATE users SET bp_account_id = ?, bp_password = ?, bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP,
                            nrp = bp_login, fullname = COALESCE(NULLIF(fullname, ''), bp_login)
           WHERE id = ?
-        `).run(accountId, encryptedPass, cookies, userId);
+        `).run(accountId, encryptedPass, encryptedCookies, userId);
       } else {
         const info = db.prepare(`
           INSERT INTO users (username, fullname, nrp, bp_login, bp_account_id, bp_password, bp_cookies, bp_cookies_updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        `).run(cleanUser, cleanUser, cleanUser, cleanUser, accountId, encryptedPass, cookies);
+        `).run(cleanUser, cleanUser, cleanUser, cleanUser, accountId, encryptedPass, encryptedCookies);
         userId = Number(info.lastInsertRowid);
       }
       db.exec('COMMIT;');
@@ -1022,7 +1117,7 @@ app.post('/api/user/bp-account', async (req, res) => {
         UPDATE users 
         SET bp_password = ?, bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND bp_account_id = ?
-      `).run(encryptSecret(bp_password), account.cookies, userId, currentUser.bp_account_id);
+      `).run(encryptSecret(bp_password), account.cookies ? encryptSecret(account.cookies) : null, userId, currentUser.bp_account_id);
     }
 
     clearUserAuthError(userId);
@@ -1094,7 +1189,7 @@ async function executeUserSync(userId, syncOptions = {}) {
     `).get(userId);
     const needsPengajuanSchema = !existingSchemaRow || (!syncOptions.fastOnly && Boolean(syncOptions.forceFull));
 
-    const activeCookie = user.bp_cookies || null;
+    const activeCookie = user.bp_cookies ? (decryptSecret(user.bp_cookies) || null) : null;
 
     // Eksekusi HTTP Sync Bitrix dengan Smart Reusable Cookies + Incremental/Fast Fetch
     const result = await syncBitrixData(bp_login, bp_password, activeCookie, {
@@ -1110,12 +1205,8 @@ async function executeUserSync(userId, syncOptions = {}) {
     clearUserAuthError(userId);
 
     // Simpan session cookie terbaru jika ada pembaruan sesi login
-    if (result.cookies && result.cookies !== user?.bp_cookies) {
-      db.prepare(`
-        UPDATE users 
-        SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP 
-        WHERE id = ?
-      `).run(result.cookies, userId);
+    if (result.cookies && result.cookies !== activeCookie) {
+      persistRefreshedBpCookies(userId, result.cookies);
     }
 
     // 1. Update profil karyawan jika terdeteksi
@@ -1510,7 +1601,7 @@ function resolveUserBpCredentials(userId) {
   const user = db.prepare('SELECT bp_login, bp_password, bp_cookies, bp_account_id FROM users WHERE id = ?').get(userId);
   const bpLogin = user?.bp_login || '';
   const bpPassword = user?.bp_password ? decryptSecret(user.bp_password) : '';
-  const bpCookies = user?.bp_cookies || '';
+  const bpCookies = user?.bp_cookies ? (decryptSecret(user.bp_cookies) || '') : '';
   if (!user?.bp_account_id || (!bpCookies && (!bpLogin || !bpPassword))) {
     const err = new Error('Akun portal Bina Pertiwi belum disetting. Silakan masukkan Username & Password akun BP Anda.');
     err.statusCode = 400;
@@ -1525,7 +1616,7 @@ function persistRefreshedBpCookies(userId, refreshedCookies) {
     UPDATE users
     SET bp_cookies = ?, bp_cookies_updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(refreshedCookies, userId);
+  `).run(encryptSecret(refreshedCookies), userId);
 }
 
 async function syncLemburFormForUser(userId, { formId = 0, includeList = true } = {}) {
@@ -1954,10 +2045,19 @@ function getLemburWithItems(userId, lemburId = null) {
     : db.prepare('SELECT * FROM visible_lembur_requests WHERE user_id = ? ORDER BY created_at DESC, id DESC').all(userId);
   if (reqs.length === 0) return [];
 
-  const itemStmt = db.prepare('SELECT * FROM lembur_items WHERE lembur_id = ? AND user_id = ? ORDER BY work_date ASC, id ASC');
+  const ids = reqs.map((r) => r.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const allItems = db.prepare(
+    `SELECT * FROM lembur_items WHERE lembur_id IN (${placeholders}) AND user_id = ? ORDER BY work_date ASC, id ASC`
+  ).all(...ids, userId);
+  const byLemburId = new Map();
+  for (const item of allItems) {
+    if (!byLemburId.has(item.lembur_id)) byLemburId.set(item.lembur_id, []);
+    byLemburId.get(item.lembur_id).push(item);
+  }
   return reqs.map((reqRow) => ({
     ...reqRow,
-    items: itemStmt.all(reqRow.id, userId),
+    items: byLemburId.get(reqRow.id) || [],
   }));
 }
 
@@ -2320,7 +2420,7 @@ app.delete('/api/lembur/:id', (req, res) => {
   res.json({ success: true });
 });
 
-app.post('/api/lembur/:id/submit-bitrix', (req, res) => {
+app.post('/api/lembur/:id/submit-bitrix', jobSubmitLimiter, (req, res) => {
   const userId = req.authUserId;
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT * FROM visible_lembur_requests WHERE id = ? AND user_id = ?').get(id, userId);
@@ -2391,6 +2491,10 @@ app.delete('/api/lembur/holidays/:date', (req, res) => {
 app.get('/api/expenses', (req, res) => {
   const userId = req.authUserId;
   const { st_id, date, unassigned } = req.query;
+  const rawLimit = req.query.limit !== undefined ? parseInt(String(req.query.limit), 10) : null;
+  const rawOffset = req.query.offset !== undefined ? parseInt(String(req.query.offset), 10) : 0;
+  const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 1000) : null;
+  const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
   let q = 'SELECT * FROM visible_expenses WHERE user_id = ?';
   const params = [userId];
   if (unassigned === 'true' || unassigned === '1') {
@@ -2401,6 +2505,10 @@ app.get('/api/expenses', (req, res) => {
   }
   if (date) { q += ' AND date = ?'; params.push(date); }
   q += ' ORDER BY date DESC, id DESC';
+  if (limit !== null) {
+    q += ' LIMIT ? OFFSET ?';
+    params.push(limit, offset);
+  }
   const items = db.prepare(q).all(...params);
   res.json(items);
 });
@@ -2517,7 +2625,7 @@ function isValidIsoDate(str) {
 }
 
 // Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
-app.post('/api/receipts/scan', async (req, res) => {
+app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
     if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan AI eksternal dinonaktifkan.' });
     if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman nota ke layanan AI diperlukan.' });
@@ -2612,7 +2720,7 @@ app.post('/api/receipts/scan', async (req, res) => {
 });
 
 // Parse & Kroscek Transkrip Suara Pengeluaran menggunakan DeepSeek
-app.post('/api/voice/parse', async (req, res) => {
+app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
   try {
     if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan AI eksternal dinonaktifkan.' });
     if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman transkrip ke layanan AI diperlukan.' });
@@ -2946,19 +3054,7 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
           WHERE user_id = ? AND date = ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
           LIMIT 1
         `);
-        const stBoundDates = splits
-        .filter((item) => !(item.st_id === null || item.is_non_st === true || item.is_non_st === '1' || item.is_non_st === 1))
-        .map((item) => item.date);
-      if (stBoundDates.length > 0 && parsedStId) {
-        const declaredConflict = findDeclaredDateConflict(userId, stBoundDates);
-        if (declaredConflict) {
-          throw new Error(
-            `Tanggal ${formatDateDMY(declaredConflict.date)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}). Catat tanggal tersebut sebagai Non-ST.`
-          );
-        }
-      }
-
-      for (const item of splits) {
+        for (const item of splits) {
           if (seenDates.has(item.date) || checkUpdStmt.get(userId, item.date)) {
             throw new Error(`UPD untuk tanggal ${item.date} sudah ada. Maksimal hanya boleh 1 UPD per hari.`);
           }
@@ -3450,7 +3546,7 @@ app.get('/api/st/:id/check-completeness', (req, res) => {
 });
 
 // Trigger deklarasi otomatis ke Bitrix24 (masuk antrean background)
-app.post('/api/st/:id/declare', (req, res) => {
+app.post('/api/st/:id/declare', jobSubmitLimiter, (req, res) => {
   const userId = req.authUserId;
   const stId = Number(req.params.id);
   const st = db.prepare('SELECT id, status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
@@ -3542,7 +3638,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 });
 
 let isShuttingDown = false;
-async function gracefulShutdown(signal) {
+async function gracefulShutdown(signal, exitCode = 0) {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`[ST Server] Menerima ${signal}, memulai graceful shutdown...`);
@@ -3569,14 +3665,15 @@ async function gracefulShutdown(signal) {
   }
 
   console.log('[ST Server] Shutdown selesai dengan rapi.');
-  process.exit(0);
+  process.exit(exitCode);
 }
 
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT', 0));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM', 0));
 process.on('unhandledRejection', (reason) => {
   console.error('[Unhandled Rejection]', reason);
 });
 process.on('uncaughtException', (err) => {
   console.error('[Uncaught Exception]', err);
+  void gracefulShutdown('uncaughtException', 1);
 });
