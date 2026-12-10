@@ -1,8 +1,10 @@
-const CACHE_NAME = 'st-bp-v43';
+const CACHE_NAME = 'st-bp-v59-extra-expense-dates';
 const APP_SHELL = [
   './',
   './index.html',
   './style.css',
+  './surat-tugas.css',
+  './voice-parser.js',
   './app.js',
   './manifest.json',
   './bp_logo.png',

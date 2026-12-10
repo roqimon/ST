@@ -1,3 +1,16 @@
+// Outline icons used only by the Surat Tugas expense ledger.
+function stExpenseIcon(category) {
+  const raw=String(category || '').toLowerCase();
+  const key=raw.includes('perjalanan dinas') ? 'upd' : (raw==='tiket' ? 'ticket' : raw);
+  const shapes={
+    upd:'<rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V4h8v3M3 12h18"/>',
+    hotel:'<path d="M3 20V5m18 15V9M3 16h18M3 10h18v6M6 10V7h5v3m2 0V7h5v3"/>',
+    fuel:'<path d="M4 21V4h10v17M4 11h10M2 21h14m-2-14 4 3v7a2 2 0 0 0 4 0V9l-3-3"/>',
+    taxi:'<path d="m5 7 2-4h10l2 4M3 17V9l2-2h14l2 2v8H3Zm2 0v4m14-4v4M6 12h2m8 0h2"/>',
+    ticket:'<path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4V6Z"/><path d="M15 6v12"/>'
+  };
+  return '<svg viewBox="0 0 24 24">'+(shapes[key] || shapes.ticket)+'</svg>';
+}
 // ST Deklarasi Mobile PWA - CashFlow Style Logic with ST-Level Hierarchy
 function authUploadUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
@@ -452,7 +465,9 @@ async function refreshLocalCacheFromServer() {
       const nextSnapshot = JSON.stringify(newList || []);
       cachedStPickerList = newList;
       if (prevSnapshot !== nextSnapshot) {
-        if (!currentSt && newList.length > 0) {
+        if (window.isViewingNonSt) {
+          await loadNonStDetail();
+        } else if (!currentSt && newList.length > 0) {
           await loadStDetail(newList[0].id);
         } else if (currentSt) {
           await loadStDetail(currentSt.id);
@@ -558,8 +573,13 @@ async function loadInitialData() {
     const res = await fetch('/api/st');
     const list = await res.json();
     cachedStPickerList = list;
+    const savedSelection = localStorage.getItem('st_selected_id');
+    if (savedSelection === 'non-st') {
+      await loadNonStDetail();
+      return;
+    }
     if (list.length > 0) {
-      const savedStId = Number(localStorage.getItem('st_selected_id') || 0);
+      const savedStId = Number(savedSelection || 0);
       const savedSt = savedStId ? list.find(s => Number(s.id) === savedStId) : null;
       const activeSt = list.find(s => typeof isStFinished === 'function' ? !isStFinished(s) : true);
       const targetSt = savedSt || activeSt || list[0];
@@ -767,6 +787,7 @@ async function loadStDetail(stId) {
     const data = await res.json();
     currentSt = data.st;
     currentDays = data.days;
+    localStorage.setItem('st_selected_id', String(currentSt.id));
 
     // Load all expenses for this ST
     const expRes = await fetch(`/api/expenses?st_id=${stId}`);
@@ -825,6 +846,13 @@ async function loadStDetail(stId) {
       const first = sortedDates[0];
       const last = sortedDates[sortedDates.length - 1];
       document.getElementById('st-date-badge').textContent = `${formatShortDate(first)} – ${formatShortDate(last)}`;
+    } else if (allExpenses.length > 0) {
+      const sortedExpDates = allExpenses.map(e => e.date).filter(Boolean).sort();
+      if (sortedExpDates.length > 0) {
+        document.getElementById('st-date-badge').textContent = `${formatShortDate(sortedExpDates[0])} – ${formatShortDate(sortedExpDates[sortedExpDates.length - 1])}`;
+      }
+    }
+    if (currentDays.length > 0) {
 
   // Klik tanggal di kanan atas kartu ST untuk Extend Tanggal (Modern Calendar Picker)
   const stDateBadgeEl = document.getElementById('st-date-badge');
@@ -1027,9 +1055,9 @@ async function loadStDetail(stId) {
     // Populate dropdowns in modals
     populateDateDropdowns();
 
-    // Default semua tanggal terbuka saat memuat ST baru (hari kosong tetap tampil ringkas 1 baris)
+    // Default semua tanggal terbuka saat memuat ST baru (termasuk tanggal deklarasi di luar range ST)
     if (window.__lastAutoExpandedStId !== currentSt.id || locked) {
-      expandedDayIds = new Set(currentDays.map(d => d.id));
+      expandedDayIds = new Set(getAllStDayIds());
       window.__lastAutoExpandedStId = currentSt.id;
     }
 
@@ -1055,6 +1083,8 @@ async function loadStDetail(stId) {
 }
 
 async function loadNonStDetail() {
+  window.isViewingNonSt = true;
+  localStorage.setItem('st_selected_id', 'non-st');
   try {
     await checkUnassignedExpenses();
     const list = Array.isArray(unassignedExpensesList) ? unassignedExpensesList : [];
@@ -1062,22 +1092,22 @@ async function loadNonStDetail() {
 
     const balanceSec = document.querySelector('section.balance');
     if (balanceSec) {
-      balanceSec.style.borderColor = '#ea580c';
-      balanceSec.style.background = 'linear-gradient(135deg, #7c2d12 0%, #c2410c 55%, #ea580c 100%)';
+      balanceSec.style.borderColor = '';
+      balanceSec.style.background = '';
     }
 
     const badgeEl = document.getElementById('st-number-badge');
     if (badgeEl) {
-      badgeEl.textContent = 'Non-ST (Staging)';
-      badgeEl.style.background = 'rgba(255,255,255,0.18)';
-      badgeEl.style.color = '#ffffff';
-      badgeEl.style.borderColor = 'rgba(255,255,255,0.35)';
+      badgeEl.textContent = 'Non-ST';
+      badgeEl.style.background = '';
+      badgeEl.style.color = '';
+      badgeEl.style.borderColor = '';
     }
 
     const uniqueDates = [...new Set(list.map(i => i.date).filter(Boolean))].sort();
     const dateRangeText = uniqueDates.length > 1
-      ? `${typeof fmtDate === 'function' ? fmtDate(uniqueDates[0]) : uniqueDates[0]} – ${typeof fmtDate === 'function' ? fmtDate(uniqueDates[uniqueDates.length - 1]) : uniqueDates[uniqueDates.length - 1]}`
-      : (uniqueDates.length === 1 ? (typeof fmtDate === 'function' ? fmtDate(uniqueDates[0]) : uniqueDates[0]) : 'Belum ada tanggal');
+      ? `${formatShortDate(uniqueDates[0])} – ${formatShortDate(uniqueDates[uniqueDates.length - 1])}`
+      : (uniqueDates.length === 1 ? formatShortDate(uniqueDates[0]) : 'Belum ada tanggal');
 
     const dateBadgeEl = document.getElementById('st-date-badge');
     if (dateBadgeEl) {
@@ -1094,7 +1124,8 @@ async function loadNonStDetail() {
     const remainValEl = document.getElementById('st-remain-val');
     if (remainValEl) {
       remainValEl.textContent = fmtRp(totalNonSt);
-      remainValEl.style.color = '#ffffff';
+      remainValEl.className = 'balance-remain-val';
+      remainValEl.style.color = '';
     }
 
     const pctEl = document.getElementById('st-usage-pct');
@@ -1103,7 +1134,7 @@ async function loadNonStDetail() {
     const fillEl = document.getElementById('st-usage-fill');
     if (fillEl) {
       fillEl.style.width = list.length > 0 ? '100%' : '0%';
-      fillEl.style.background = '#fdba74';
+      fillEl.style.background = '';
     }
 
     const splitLabels = document.querySelectorAll('section.balance .balance-split .balance-col .label');
@@ -1125,7 +1156,7 @@ async function loadNonStDetail() {
     if (btnDeklarasi) {
       btnDeklarasi.style.display = '';
       btnDeklarasi.innerHTML = '<span>🔗</span><span>Tautkan ke ST</span>';
-      btnDeklarasi.style.background = '#ea580c';
+      btnDeklarasi.style.background = '';
       btnDeklarasi.onclick = (e) => {
         e.preventDefault();
         if (typeof openStagingModal === 'function') openStagingModal();
@@ -1853,9 +1884,21 @@ window.executeBulkDelete = async function() {
   }
 };
 
+function getExtraExpenseDays() {
+  const knownDates = new Set(currentDays.map(d => d.date));
+  const extraDates = [...new Set(allExpenses.map(e => e.date).filter(d => d && !knownDates.has(d)))];
+  return extraDates.map(d => ({ id: `extra-${d}`, date: d, upd_amount: 0, isExtraDate: true }));
+}
+
+function getAllStDayIds() {
+  return [...currentDays.map(d => d.id), ...getExtraExpenseDays().map(d => d.id)];
+}
+
 function toggleAllDayAccordions(expand) {
   if (expand) {
-    expandedDayIds = new Set(currentDays.map(d => d.id));
+    expandedDayIds = new Set(window.isViewingNonSt
+      ? unassignedExpensesList.map(item => 'nonst-' + (item.date || 'Tanpa Tanggal'))
+      : getAllStDayIds());
   } else {
     expandedDayIds.clear();
   }
@@ -1863,6 +1906,10 @@ function toggleAllDayAccordions(expand) {
 }
 
 function renderStHierarchy() {
+  if (window.isViewingNonSt) {
+    renderNonStHierarchy(unassignedExpensesList);
+    return;
+  }
   const container = document.getElementById('st-hierarchy-container');
   container.innerHTML = '';
 
@@ -1881,9 +1928,10 @@ function renderStHierarchy() {
     return dayExps.length > 0 || (!skipPlanUpd && (day.upd_amount || 0) > 0);
   };
 
-  const visibleDays = currentDays.filter(dayHasContent);
+  const visibleDays = [...currentDays.filter(dayHasContent), ...getExtraExpenseDays()]
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
-  const headTitle = onProgress ? 'Dalam Proses' : (finished ? 'Riwayat Transaksi' : 'Aktivitas Harian');
+  const headTitle = 'Pengeluaran';
   const unlockBtnHtml = onProgress
     ? `<button type="button" onclick="toggleUnlockSt(${currentSt.id})" style="background:${locked ? '#fef3c7' : '#dcfce7'}; border:1px solid ${locked ? '#fcd34d' : '#86efac'}; border-radius:8px; padding:4px 8px; font-size:10.5px; font-weight:750; color:${locked ? '#92400e' : '#166534'}; cursor:pointer;">
         ${locked ? '🔓 Unlock' : '🔒 Kunci'}
@@ -1895,7 +1943,7 @@ function renderStHierarchy() {
   const allExpanded = visibleDays.length > 0 && visibleDays.every(d => expandedDayIds.has(d.id));
   const toggleAllBtnHtml = visibleDays.length > 0
     ? `<button type="button" class="st-days-unified-action" onclick="toggleAllDayAccordions(${!allExpanded})">
-        ${allExpanded ? 'Tutup Semua' : 'Buka Semua'}
+        ${allExpanded ? 'Ringkas' : 'Lihat semua'}
       </button>`
     : '';
   const unifiedHead = document.createElement('div');
@@ -1925,7 +1973,7 @@ function renderStHierarchy() {
   container.appendChild(unifiedList);
 
   visibleDays.forEach((day) => {
-    const d = new Date(day.date);
+    const d = new Date(`${day.date}T00:00:00`);
     const dayExps = allExpenses.filter(e => e.date === day.date);
 
     const hasDayUpdExpense = dayExps.some(e => {
@@ -1954,7 +2002,7 @@ function renderStHierarchy() {
     }
 
     const addIconBtnHtml = !locked
-      ? `<button type="button" title="Tambah Nota / Pengeluaran" onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.id})" style="width:24px; height:24px; border-radius:7px; border:1px solid #cbd5e1; background:#f8fafc; color:var(--bp-orange); font-size:14px; font-weight:750; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-left:8px;">+</button>`
+      ? `<button type="button" title="Tambah Nota / Pengeluaran" onclick="event.stopPropagation(); openQuickAddExpense('${day.date}', ${day.isExtraDate ? 'null' : day.id})" style="width:24px; height:24px; border-radius:7px; border:1px solid #cbd5e1; background:#f8fafc; color:var(--bp-orange); font-size:14px; font-weight:750; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; margin-left:8px;">+</button>`
       : '';
 
     const chevronHtml = hasContent
@@ -1992,21 +2040,12 @@ function renderStHierarchy() {
           openEditDayWoModal(day.id);
         };
 
-        const updWoChip = day.wo_number
-          ? `<span class="wo-chip" style="background:#e0f2fe; color:#0369a1; border-color:#bae6fd;">WO #${day.wo_number}</span>`
-          : `<span class="wo-chip" style="background:#f1f5f9; color:#64748b; border:1px dashed #cbd5e1;">+ Atur WO</span>`;
-
         updRow.innerHTML = `
           <div class="tx-left">
-            <div class="tx-icon-box" style="background:var(--bp-orange-soft); color:var(--bp-orange-dark);">💼</div>
-            <div>
-              <div class="tx-name" style="display:flex; align-items:center; gap:6px;">
-                <span>UPD (Uang Perjalanan Dinas)</span>
-              </div>
-              <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
-                ${updWoChip}
-                <span>${day.job_description || (day.upd_amount === 132500 ? 'Menginap' : 'Lokal')}</span>
-              </div>
+            <div class="tx-icon-box" aria-hidden="true">${stExpenseIcon("UPD")}</div>
+            <div class="tx-copy">
+              <div class="tx-name">UPD · ${day.wo_number ? escapeHtml(day.wo_number) : 'Tanpa WO'}</div>
+              <div class="tx-desc">${escapeHtml(day.job_description || (day.upd_amount === 132500 ? 'Menginap' : 'Lokal'))}</div>
             </div>
           </div>
           <div class="tx-right">
@@ -2046,36 +2085,27 @@ function renderStHierarchy() {
 
         const icon = catIcons[exp.category] || '🧾';
         const receiptHtml = exp.receipt_path
-          ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>`
+          ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
           : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
 
-        const expWoChip = exp.wo_number
-          ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>`
-          : `<span class="wo-chip" style="background:#f8fafc; color:#94a3b8; border:1px dashed #cbd5e1;">Tanpa WO</span>`;
+        const itemTitle = `${displayCategory(exp.category)} · ${exp.wo_number ? String(exp.wo_number) : 'Tanpa WO'}`;
+        const itemMeta = getExpenseDetailText(exp);
 
         const checkboxHtml = isBulkSelectMode
           ? `<input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation();" onchange="if(this.checked) selectedExpenseIds.add(${exp.id}); else selectedExpenseIds.delete(${exp.id}); updateBulkActionBar(); renderStHierarchy();" style="width:18px; height:18px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;" />`
           : '';
 
-        const ketHtml = exp.keterangan && exp.keterangan.trim()
-          ? `<span>${escapeHtml(exp.keterangan)}</span>`
-          : '';
-
         row.innerHTML = `
           <div class="tx-left">
             ${checkboxHtml}
-            <div class="tx-icon-box">${icon}</div>
-            <div>
-              <div class="tx-name">${escapeHtml(displayCategory(exp.category))}</div>
-              <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
-                ${expWoChip}
-                ${ketHtml}
-              </div>
+            <div class="tx-icon-box" aria-hidden="true">${stExpenseIcon(exp.category)}</div>
+            <div class="tx-copy">
+              <div class="tx-name">${escapeHtml(itemTitle)}</div>
+              <div class="tx-desc">${escapeHtml(itemMeta)}</div>
             </div>
           </div>
           <div class="tx-right">
-            <div class="tx-val">${fmtRp(exp.amount)}</div>
-            <div>${receiptHtml}</div>
+            <div class="tx-amount-row"><div class="tx-val">${fmtRp(exp.amount)}</div><div>${receiptHtml}</div></div>
           </div>
         `;
         txList.appendChild(row);
@@ -2090,6 +2120,15 @@ function renderStHierarchy() {
 
 }
 
+function getExpenseDetailText(exp) {
+  const wo = exp.wo_number
+    ? allMasterWos.find(item => String(item.wo_number) === String(exp.wo_number))
+    : null;
+  const job = String(wo?.job_description || exp.job_description || '').trim();
+  const notes = String(exp.keterangan || exp.description || '').trim();
+  return [...new Set([job, notes].filter(Boolean))].join(' · ');
+}
+
 function renderNonStHierarchy(list) {
   const container = document.getElementById("st-hierarchy-container");
   if (!container) return;
@@ -2097,10 +2136,12 @@ function renderNonStHierarchy(list) {
 
   if (!list || list.length === 0) {
     container.innerHTML = `
-      <div style="padding:28px 16px; text-align:center; background:#fff7ed; border:1px solid #fed7aa; border-radius:16px; margin:8px 0;">
-        <div style="font-size:28px; margin-bottom:8px;">✨</div>
-        <div style="font-weight:750; font-size:13.5px; color:#9a3412; margin-bottom:4px;">Tidak ada pengeluaran Non-ST</div>
-        <div style="color:#64748b; font-size:12px;">Semua nota sudah ditautkan ke ST.</div>
+      <div class="st-days-unified">
+        <div class="st-days-unified-head"><span class="st-days-unified-title">Pengeluaran</span></div>
+        <div style="padding:18px 14px; text-align:center; color:var(--muted); font-size:12px;">
+          <div style="font-weight:700; color:#475569; margin-bottom:4px;">Tidak ada pengeluaran Non-ST</div>
+          <div style="font-size:11px;">Semua nota sudah ditautkan ke ST.</div>
+        </div>
       </div>`;
     return;
   }
@@ -2116,19 +2157,17 @@ function renderNonStHierarchy(list) {
 
   const unifiedList = document.createElement("div");
   unifiedList.className = "st-days-unified";
-  unifiedList.style.borderColor = "#fed7aa";
+  const allExpanded = sortedDates.every(date => expandedDayIds.has('nonst-' + date));
 
   const unifiedHead = document.createElement("div");
   unifiedHead.className = "st-days-unified-head";
-  unifiedHead.style.background = "#fff7ed";
-  unifiedHead.style.borderBottomColor = "#fed7aa";
   unifiedHead.innerHTML = `
     <div class="st-days-unified-title-wrap">
-      <span class="st-days-unified-title" style="color:#9a3412;">Rincian Non-ST</span>
-      <span class="st-days-unified-count" style="background:#ffedd5; color:#c2410c;">${sortedDates.length} Hari</span>
+      <span class="st-days-unified-title">Pengeluaran</span>
+      <span class="st-days-unified-count">${sortedDates.length} Hari</span>
     </div>
-    <button type="button" class="st-days-unified-action" style="color:#c2410c;" onclick="if(typeof openStagingModal==='function') openStagingModal();">
-      🔗 Tautkan ke ST
+    <button type="button" class="st-days-unified-action" onclick="toggleAllDayAccordions(${!allExpanded})">
+      ${allExpanded ? 'Ringkas' : 'Lihat semua'}
     </button>
   `;
   unifiedList.appendChild(unifiedHead);
@@ -2140,7 +2179,11 @@ function renderNonStHierarchy(list) {
     const isExpanded = expandedDayIds.has(groupKey);
 
     const card = document.createElement("div");
-    card.className = `date-group ${isExpanded ? "expanded" : ""}`;
+    card.className = `date-group has-tx ${isExpanded ? "expanded" : ""}`;
+    const date = new Date(dateStr + 'T00:00:00');
+    const dateLabel = Number.isNaN(date.getTime())
+      ? dateStr
+      : `${dayNames[date.getDay()]}, ${date.getDate()} ${monthNames[date.getMonth()]}`;
 
     const header = document.createElement("div");
     header.className = "date-group-header";
@@ -2148,13 +2191,12 @@ function renderNonStHierarchy(list) {
     header.innerHTML = `
       <div class="date-header-left">
         <span class="date-chevron">▶</span>
-        <div class="date-badge" style="background:#ffedd5; color:#9a3412;">
-          ${typeof fmtDate === "function" ? fmtDate(dateStr) : dateStr}
+        <div class="date-badge">
+          ${escapeHtml(dateLabel)}
         </div>
       </div>
-      <div class="date-right-box">
-        <span style="font-size:10.5px; color:#64748b; font-weight:700; margin-right:4px;">${items.length} Nota</span>
-        <div class="date-total" style="color:#9a3412;">${fmtRp(dayTotal)}</div>
+      <div class="date-right-box" style="display:flex; align-items:center;">
+        <div class="date-total">${fmtRp(dayTotal)}</div>
       </div>
     `;
     card.appendChild(header);
@@ -2172,28 +2214,21 @@ function renderNonStHierarchy(list) {
       };
       const icon = (typeof catIcons !== "undefined" && catIcons[exp.category]) ? catIcons[exp.category] : "🧾";
       const receiptHtml = exp.receipt_path
-        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota">📷 Nota</a>`
+        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" onclick="event.stopPropagation();" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
         : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>';
-      const expWoChip = exp.wo_number
-        ? `<span class="wo-chip">${escapeHtml(exp.wo_number)}</span>`
-        : `<span class="wo-chip" style="background:#f8fafc; color:#94a3b8; border:1px dashed #cbd5e1;">Tanpa WO</span>`;
-      const ketText = exp.keterangan || exp.description || "";
-      const ketHtml = ketText.trim() ? `<span>${escapeHtml(ketText)}</span>` : "";
+      const itemTitle = `${typeof displayCategory === "function" ? displayCategory(exp.category) : (exp.category || "Lainnya")} · ${exp.wo_number ? String(exp.wo_number) : 'Tanpa WO'}`;
+      const itemMeta = getExpenseDetailText(exp);
 
       row.innerHTML = `
         <div class="tx-left">
-          <div class="tx-icon-box">${icon}</div>
-          <div>
-            <div class="tx-name">${escapeHtml(typeof displayCategory === "function" ? displayCategory(exp.category) : (exp.category || "Lainnya"))}</div>
-            <div class="tx-desc" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
-              ${expWoChip}
-              ${ketHtml}
-            </div>
+          <div class="tx-icon-box" aria-hidden="true">${stExpenseIcon(exp.category)}</div>
+          <div class="tx-copy">
+            <div class="tx-name">${escapeHtml(itemTitle)}</div>
+            <div class="tx-desc">${escapeHtml(itemMeta)}</div>
           </div>
         </div>
         <div class="tx-right">
-          <div class="tx-val">${fmtRp(exp.amount || 0)}</div>
-          <div>${receiptHtml}</div>
+          <div class="tx-amount-row"><div class="tx-val">${fmtRp(exp.amount || 0)}</div><div>${receiptHtml}</div></div>
         </div>
       `;
       txList.appendChild(row);
@@ -2875,16 +2910,26 @@ function applySelectedWoToDay(woNum, customer, jobDesc) {
 
 // ==================== 1. VOICE RECOGNITION ====================
 let voiceSilenceTimer = null;
+let voiceGraceTimer = null;
 let voiceLastTranscript = '';
+let voiceLastAlternatives = [];
 let voiceHasFinalResult = false;
 let voiceStoppingIntentionally = false;
 const VOICE_HOLD_MS = 600;
 const VOICE_SILENCE_TIMEOUT_MS = 5000;
+const VOICE_INCOMPLETE_GRACE_MS = 1800;
 
 function clearVoiceSilenceTimer() {
   if (voiceSilenceTimer) {
     clearTimeout(voiceSilenceTimer);
     voiceSilenceTimer = null;
+  }
+}
+
+function clearVoiceGraceTimer() {
+  if (voiceGraceTimer) {
+    clearTimeout(voiceGraceTimer);
+    voiceGraceTimer = null;
   }
 }
 
@@ -2908,6 +2953,7 @@ function resetVoiceSilenceTimer() {
 
 function stopVoiceListening(reason = 'manual') {
   clearVoiceSilenceTimer();
+  clearVoiceGraceTimer();
   const wasListening = isListeningVoice;
   isListeningVoice = false;
   setVoiceUiActive(false);
@@ -2921,34 +2967,37 @@ function stopVoiceListening(reason = 'manual') {
     }
   }
 
-  if (reason === 'silence' && !voiceHasFinalResult) {
+  if ((reason === 'silence' || reason === 'grace' || reason === 'toggle') && !voiceHasFinalResult) {
     const trimmed = voiceLastTranscript.trim();
     if (trimmed) {
-      parseVoiceInput(trimmed);
+      voiceHasFinalResult = true;
+      parseVoiceInput(trimmed, voiceLastAlternatives);
     } else {
       closeModal('modal-voice');
     }
-  } else if (reason === 'toggle' || reason === 'manual') {
-    const trimmed = voiceLastTranscript.trim();
-    if (reason === 'toggle' && trimmed && !voiceHasFinalResult) {
-      parseVoiceInput(trimmed);
-    } else if (!voiceHasFinalResult) {
-      closeModal('modal-voice');
-    }
+  } else if (reason === 'manual' && !voiceHasFinalResult) {
+    closeModal('modal-voice');
   }
 }
 
 function initSpeechRecognition() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) return;
+  if (!SpeechRecognition) {
+    speechRecognizer = null;
+    return;
+  }
 
   speechRecognizer = new SpeechRecognition();
   speechRecognizer.lang = 'id-ID';
   speechRecognizer.continuous = true;
   speechRecognizer.interimResults = true;
+  speechRecognizer.maxAlternatives = 3;
 
   speechRecognizer.onspeechstart = () => {
-    if (isListeningVoice) resetVoiceSilenceTimer();
+    if (isListeningVoice) {
+      resetVoiceSilenceTimer();
+      clearVoiceGraceTimer();
+    }
   };
 
   speechRecognizer.onsoundstart = () => {
@@ -2958,37 +3007,76 @@ function initSpeechRecognition() {
   speechRecognizer.onresult = (event) => {
     if (!isListeningVoice) return;
     resetVoiceSilenceTimer();
+    clearVoiceGraceTimer();
 
     let finalPart = '';
     let interimPart = '';
+    const altFinals = ['', ''];
+    const altInterims = ['', ''];
+
     for (let i = 0; i < event.results.length; i++) {
       const res = event.results[i];
+      const t0 = res[0]?.transcript || '';
+      const t1 = res[1]?.transcript || t0;
+      const t2 = res[2]?.transcript || t0;
       if (res.isFinal) {
-        finalPart += res[0].transcript + ' ';
+        finalPart += t0 + ' ';
+        altFinals[0] += t1 + ' ';
+        altFinals[1] += t2 + ' ';
       } else {
-        interimPart += res[0].transcript + ' ';
+        interimPart += t0 + ' ';
+        altInterims[0] += t1 + ' ';
+        altInterims[1] += t2 + ' ';
       }
     }
 
     const combined = (finalPart + interimPart).trim();
+    const combinedAlts = [
+      combined,
+      (altFinals[0] + altInterims[0]).trim(),
+      (altFinals[1] + altInterims[1]).trim()
+    ].filter(Boolean);
+
     if (combined) {
       voiceLastTranscript = combined;
+      voiceLastAlternatives = [...new Set(combinedAlts)];
       const transcriptEl = document.getElementById('voice-transcript');
       if (transcriptEl) {
         transcriptEl.innerHTML = `Terdengar: <strong>"${combined}"</strong>`;
       }
     }
 
-    if (finalPart.trim()) {
-      voiceHasFinalResult = true;
-      const finalClean = finalPart.trim();
-      stopVoiceListening('final');
-      parseVoiceInput(finalClean);
+    const finalClean = finalPart.trim();
+    if (finalClean && !interimPart.trim()) {
+      const parser = window.STVoiceParser;
+      const picked = parser
+        ? parser.pickBestVoiceTranscript(finalClean, voiceLastAlternatives, {
+            dailyRate: typeof getUpdDailyRate === 'function' ? getUpdDailyRate() : 79500,
+            overnightRate: typeof getUpdOvernightRate === 'function' ? getUpdOvernightRate() : 132500
+          })
+        : null;
+      const hasCompleteData = picked
+        ? (picked.candidate.expense.amount > 0 || picked.candidate.parsed.isUpdShortcut)
+        : true;
+
+      if (hasCompleteData) {
+        voiceHasFinalResult = true;
+        stopVoiceListening('final');
+        parseVoiceInput(picked ? picked.text : finalClean, picked ? picked.alternatives : voiceLastAlternatives);
+      } else {
+        // Beri jeda singkat jika pembicara baru menyebut kategori lalu menjeda sebelum nominal
+        voiceGraceTimer = setTimeout(() => {
+          if (isListeningVoice && !voiceHasFinalResult) {
+            stopVoiceListening('grace');
+          }
+        }, VOICE_INCOMPLETE_GRACE_MS);
+      }
     }
   };
 
   speechRecognizer.onerror = (event) => {
     clearVoiceSilenceTimer();
+    clearVoiceGraceTimer();
     isListeningVoice = false;
     setVoiceUiActive(false);
     if (voiceStoppingIntentionally && event.error === 'aborted') {
@@ -3005,7 +3093,9 @@ function initSpeechRecognition() {
     if (titleEl) titleEl.textContent = 'Gagal Mendengar';
     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
       if (transcriptEl) {
-        transcriptEl.textContent = 'Akses mikrofon / suara diblokir browser. Ketuk "Izinkan & Coba" atau aktifkan izin Mikrofon di pengaturan situs (jika di Brave tidak didukung, gunakan Chrome).';
+        transcriptEl.textContent = event.error === 'service-not-allowed'
+          ? 'Layanan pengenal suara browser tidak tersedia. Coba Chrome dengan koneksi internet, lalu pastikan layanan Google dan izin mikrofon aktif.'
+          : 'Izin mikrofon ditolak. Izinkan mikrofon untuk situs ini di pengaturan browser Android, lalu ketuk “Coba lagi”.';
       }
       if (retryBtn) {
         retryBtn.textContent = 'Izinkan & Coba';
@@ -3022,236 +3112,43 @@ function initSpeechRecognition() {
 
   speechRecognizer.onend = () => {
     clearVoiceSilenceTimer();
+    clearVoiceGraceTimer();
     isListeningVoice = false;
     voiceStoppingIntentionally = false;
     setVoiceUiActive(false);
 
     const parseVisible = document.getElementById('voice-parse-result')?.style.display !== 'none';
     const retryVisible = document.getElementById('btn-retry-voice')?.style.display !== 'none';
-    if (!voiceHasFinalResult && !voiceLastTranscript.trim() && !parseVisible && !retryVisible) {
+    if (!voiceHasFinalResult && voiceLastTranscript.trim() && !parseVisible && !retryVisible) {
+      voiceHasFinalResult = true;
+      parseVoiceInput(voiceLastTranscript.trim(), voiceLastAlternatives);
+    } else if (!voiceHasFinalResult && !voiceLastTranscript.trim() && !parseVisible && !retryVisible) {
       closeModal('modal-voice');
     }
   };
 }
 
-// Helper Parse Teks ke Objek Pengeluaran (Catat Cepat & Voice)
-// Memetakan ke Kategori Aktual Form ESS Bina Pertiwi:
-// 1. Fuel
-// 2. Hotel (termasuk laundry)
-// 3. Taxi (termasuk sewa mobil, grab, gojek, tol, parkir, cuci mobil)
-// 4. Ticket (tiket pesawat, kapal, kereta, boarding)
-// 5. Airport Tax (wrapping koper/bagasi, airport tax)
-// 6. Upah Perjalanan Dinas (UPD / makan lapangan)
-const EXPENSE_CATEGORY_RULES = [
-  {
-    category: 'Upah Perjalanan Dinas',
-    keywords: ['upah perjalanan dinas', 'upd full', 'upd menginap', 'uang makan', 'uang saku', 'makan siang', 'makan malam', 'makan pagi', 'sarapan', 'breakfast', 'lunch', 'dinner', 'supper', 'gofood', 'grabfood', 'shopeefood', 'upd', 'ups', 'makan', 'resto', 'restoran', 'warung', 'warteg', 'padang', 'kafe', 'cafe', 'kopi', 'ngopi', 'snack', 'jajan', 'nasi', 'bakso', 'mie', 'ayam', 'soto', 'sate']
-  },
-  {
-    category: 'Hotel',
-    keywords: ['cuci baju', 'guest house', 'guesthouse', 'home stay', 'homestay', 'penginapan', 'menginap', 'nginap', 'inap', 'hotel', 'kamar', 'wisma', 'losmen', 'kost', 'kosan', 'resort', 'villa', 'reddoorz', 'oyo', 'fave', 'swissbel', 'aston', 'ibis', 'santika', 'laundry', 'londri', 'setrika']
-  },
-  {
-    category: 'Airport Tax',
-    keywords: ['airport tax', 'airporttax', 'pajak bandara', 'wrapping koper', 'bungkus koper', 'plastik koper', 'excess baggage', 'kelebihan bagasi', 'wrapping', 'wrap', 'bagasi', 'porter', 'troli', 'packing', 'psc']
-  },
-  {
-    category: 'Ticket',
-    keywords: ['boarding pass', 'tiket pesawat', 'tiket kapal', 'tiket kereta', 'speed boat', 'speedboat', 'super air jet', 'nam air', 'tiket', 'ticket', 'pesawat', 'flight', 'garuda', 'lion', 'batik', 'citilink', 'airasia', 'pelita', 'sriwijaya', 'wings', 'kapal', 'ferry', 'feri', 'asdp', 'pelni', 'perahu', 'kereta', 'kai', 'whoosh', 'krl', 'mrt', 'lrt', 'damri', 'bus', 'bis', 'boarding']
-  },
-  {
-    category: 'Taxi',
-    keywords: ['cuci mobil', 'car wash', 'sewa mobil', 'rent car', 'top up tol', 'topup tol', 'e-toll', 'etoll', 'jasa marga', 'blue bird', 'bluebird', 'tambal ban', 'isi angin', 'taxi', 'taksi', 'grab', 'gojek', 'gocar', 'goride', 'maxim', 'indrive', 'ojol', 'ojek', 'angkot', 'travel', 'shuttle', 'sewa', 'rental', 'carter', 'tol', 'parkir', 'parking', 'valet', 'steam']
-  },
-  {
-    category: 'Fuel',
-    keywords: ['isi bensin', 'isi solar', 'isi bbm', 'bio solar', 'biosolar', 'pertamax turbo', 'pertamina dex', 'pom bensin', 'full tank', 'fulltank', 'bensin', 'solar', 'bbm', 'fuel', 'spbu', 'pertalite', 'pertamax', 'dexlite', 'dex', 'shell', 'vivo']
+// Wrapper helper agar kompatibel dengan modul STVoiceParser
+function parseTextToExpense(text, options = {}) {
+  const parser = window.STVoiceParser;
+  if (parser && typeof parser.parseTextToExpense === 'function') {
+    return parser.parseTextToExpense(text, {
+      dailyRate: typeof getUpdDailyRate === 'function' ? getUpdDailyRate() : 79500,
+      overnightRate: typeof getUpdOvernightRate === 'function' ? getUpdOvernightRate() : 132500,
+      ...options
+    });
   }
-];
-
-const ID_SPOKEN_DIGITS = {
-  nol: 0, satu: 1, se: 1, dua: 2, tiga: 3, empat: 4,
-  lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9
-};
-
-function wordsToSmallNumber(words) {
-  let total = 0;
-  let current = 0;
-  for (const w of words) {
-    if (w === 'seratus') {
-      total += 100;
-      current = 0;
-    } else if (w === 'sepuluh') {
-      total += 10;
-      current = 0;
-    } else if (w === 'sebelas') {
-      total += 11;
-      current = 0;
-    } else if (w === 'ratus') {
-      total += (current || 1) * 100;
-      current = 0;
-    } else if (w === 'puluh') {
-      total += (current || 1) * 10;
-      current = 0;
-    } else if (w === 'belas') {
-      total += (current || 1) + 10;
-      current = 0;
-    } else if (Object.prototype.hasOwnProperty.call(ID_SPOKEN_DIGITS, w)) {
-      current += ID_SPOKEN_DIGITS[w];
-    }
-  }
-  total += current;
-  return total;
-}
-
-function parseSpokenIndonesianAmount(text) {
-  const lower = text.toLowerCase().trim();
-
-  // 1. Format angka + satuan (1.5 jt, 300k, 300 rb, 300 ribu)
-  const jtMatch = lower.match(/\b(\d+(?:[.,]\d+)?)\s*(?:juta|jt)\b/);
-  if (jtMatch) {
-    return {
-      amount: Math.round(parseFloat(jtMatch[1].replace(',', '.')) * 1000000),
-      matchedPhrase: jtMatch[0]
-    };
-  }
-  const rbMatch = lower.match(/\b(\d+(?:[.,]\d+)?)\s*(?:ribu|rb|k)\b/);
-  if (rbMatch) {
-    const val = parseFloat(rbMatch[1].replace(',', '.'));
-    return { amount: Math.round(val * 1000), matchedPhrase: rbMatch[0] };
-  }
-
-  // 2. Terbilang kata Indonesia ("satu setengah juta", "satu juta dua ratus ribu", "tiga ratus lima puluh ribu")
-  const numWordList = 'satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|seratus|ratus|puluh|belas';
-  const spokenJutaRe = new RegExp(`\\b((?:${numWordList}|setengah|\\s)+)\\s*juta(?:\\s+((?:${numWordList}|\\s)+)(?:\\s*ribu)?)?\\b`);
-  const spokenJutaMatch = lower.match(spokenJutaRe);
-  if (spokenJutaMatch) {
-    const preWords = spokenJutaMatch[1].trim().split(/\s+/);
-    const hasSetengah = preWords.includes('setengah');
-    const baseJuta = wordsToSmallNumber(preWords.filter(w => w !== 'setengah'));
-    let total = (baseJuta || (hasSetengah ? 0 : 1)) * 1000000 + (hasSetengah ? 500000 : 0);
-    if (spokenJutaMatch[2]) {
-      const rem = wordsToSmallNumber(spokenJutaMatch[2].trim().split(/\s+/));
-      if (rem > 0) total += rem * 1000;
-    }
-    if (total > 0) return { amount: total, matchedPhrase: spokenJutaMatch[0] };
-  }
-
-  const spokenRibuRe = new RegExp(`\\b((?:${numWordList}|\\s)+)\\s*ribu\\b`);
-  const spokenRibuMatch = lower.match(spokenRibuRe);
-  if (spokenRibuMatch) {
-    const val = wordsToSmallNumber(spokenRibuMatch[1].trim().split(/\s+/));
-    if (val > 0) return { amount: val * 1000, matchedPhrase: spokenRibuMatch[0] };
-  }
-
-  // 3. Bahasa gaul/slang nominal
-  const slangMap = [
-    [/\bsetengah\s+juta\b/, 500000],
-    [/\bsejuta\b/, 1000000],
-    [/\bseribu\b/, 1000],
-    [/\bgopek\b/, 500000],
-    [/\bcepek\b/, 100000],
-    [/\bgoban\b/, 50000],
-    [/\bgocap\b/, 50000],
-    [/\bceban\b/, 10000],
-    [/\bgoceng\b/, 5000],
-    [/\bseceng\b/, 1000]
-  ];
-  for (const [re, val] of slangMap) {
-    const m = lower.match(re);
-    if (m) return { amount: val, matchedPhrase: m[0] };
-  }
-
-  // 4. Angka polos (misal 300.000, 300000, 79500) bukan nomor WO
-  const numMatch = lower.match(/\d[\d.,]*/g);
-  if (numMatch) {
-    for (const raw of numMatch) {
-      const n = parseInt(raw.replace(/[.,]/g, ''), 10);
-      if (n > 0 && n < 100000000 && !String(n).startsWith('600') && !String(n).startsWith('610')) {
-        return { amount: n, matchedPhrase: raw };
-      }
-    }
-  }
-
-  return { amount: 0, matchedPhrase: '' };
-}
-
-function matchExpenseCategory(lowerText) {
-  for (const rule of EXPENSE_CATEGORY_RULES) {
-    for (const kw of rule.keywords) {
-      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`\\b${escaped}\\b`, 'i');
-      if (re.test(lowerText)) {
-        return { category: rule.category, matchedCategory: true };
-      }
-    }
-  }
-  return { category: 'Fuel', matchedCategory: false };
-}
-
-function parseTextToExpense(text) {
-  const lower = String(text || '').toLowerCase().trim();
-  let isUpdShortcut = false;
-
-  // Shortcut teks spesifik UPD:
-  if (lower === 'upd full' || lower === 'upd menginap') {
-    return {
-      category: 'Upah Perjalanan Dinas',
-      amount: 132500,
-      keterangan: 'UPD FULL 132.500',
-      isUpdShortcut: true,
-      matchedCategory: true,
-      updAmount: 132500
-    };
-  }
-  if (lower === 'upd' || lower === 'ups' || lower === 'upd 79' || lower === 'upd 79500' || lower === 'upd 79.500') {
-    return {
-      category: 'Upah Perjalanan Dinas',
-      amount: 79500,
-      keterangan: 'UPD 79.500',
-      isUpdShortcut: true,
-      matchedCategory: true,
-      updAmount: 79500
-    };
-  }
-
-  const { category, matchedCategory } = matchExpenseCategory(lower);
-  const { amount, matchedPhrase } = parseSpokenIndonesianAmount(text);
-
-  // Bersihkan teks keterangan (hapus nominal, frasa terbilang, & satuan rupiah)
-  let keterangan = String(text || '');
-  if (matchedPhrase) {
-    const escapedPhrase = matchedPhrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    keterangan = keterangan.replace(new RegExp(escapedPhrase, 'gi'), ' ');
-  }
-  keterangan = keterangan
-    .replace(/\b(\d+(?:[.,]\d+)?)\s*(ribu|rb|k|juta|jt)\b/gi, '')
-    .replace(/\b(?:rp\.?\s*)?\d{1,3}(?:[.,]\d{3})+\b/gi, '')
-    .replace(/\b(?:rp\.?\s*)?\d{4,7}\b/gi, '')
-    .replace(/\b(rp|rupiah|sebesar|senilai|harga|bayar|beli)\b/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (!keterangan) keterangan = category;
-
-  return { category, amount, keterangan, isUpdShortcut, matchedCategory };
+  return { category: options.fallbackCategory || 'Fuel', amount: 0, keterangan: String(text || '').trim(), isUpdShortcut: false, matchedCategory: false };
 }
 
 let parsedVoiceExpense = null;
 
 function isVoiceLocalParseClear(text, parsed) {
-  if (!parsed || parsed.amount <= 0) return false;
-  if (parsed.isUpdShortcut) return true;
-  if (!parsed.matchedCategory) return false;
-
-  const lower = text.toLowerCase().trim();
-  const words = lower.split(/\s+/).filter(Boolean);
-  if (words.length > 16) return false;
-
-  // Multi-item atau kalimat majemuk lebih aman dikroscek AI
-  if (/\b(sama|lalu|kemudian|terus|plus)\b/.test(lower)) return false;
-
-  return true;
+  const parser = window.STVoiceParser;
+  if (parser && typeof parser.isVoiceLocalParseClear === 'function') {
+    return parser.isVoiceLocalParseClear(text, parsed);
+  }
+  return Boolean(parsed && parsed.amount > 0 && parsed.matchedCategory);
 }
 
 function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '') {
@@ -3306,132 +3203,39 @@ function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '') {
   if (retryBtn) retryBtn.style.display = 'inline-flex';
 }
 
-const ID_MONTH_MAP = {
-  jan: 1, januari: 1, january: 1,
-  feb: 2, februari: 2, february: 2,
-  mar: 3, maret: 3, march: 3,
-  apr: 4, april: 4,
-  mei: 5, may: 5,
-  jun: 6, juni: 6, june: 6,
-  jul: 7, juli: 7, july: 7,
-  agu: 8, agus: 8, agustus: 8, aug: 8, august: 8,
-  sep: 9, sept: 9, september: 9,
-  okt: 10, oktober: 10, oct: 10, october: 10,
-  nov: 11, november: 11,
-  des: 12, desember: 12, dec: 12, december: 12
-};
-
-function formatLocalIsoDate(dateObj) {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function isValidCalendarYmd(year, month, day) {
-  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
-}
-
-function extractDateFromVoiceText(text, fallbackDate) {
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  let date = fallbackDate || getTodayDateStr();
-  let cleanedText = String(text || '');
-
-  // 1. Tanggal & bulan nama Indonesia/Inggris: "(tgl|tanggal) 10 nov (2026)"
-  const monthNamesPattern = Object.keys(ID_MONTH_MAP).join('|');
-  const namedDateRe = new RegExp(`\\b(?:(?:tanggal|tgl)\\s+)?(\\d{1,2})\\s+(${monthNamesPattern})(?:\\s+(\\d{4}))?\\b`, 'i');
-  const namedMatch = cleanedText.match(namedDateRe);
-  if (namedMatch) {
-    const day = parseInt(namedMatch[1], 10);
-    const month = ID_MONTH_MAP[namedMatch[2].toLowerCase()];
-    const year = namedMatch[3] ? parseInt(namedMatch[3], 10) : currentYear;
-    if (isValidCalendarYmd(year, month, day)) {
-      date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      cleanedText = cleanedText.replace(namedMatch[0], ' ').replace(/\s+/g, ' ').trim();
-      return { date, cleanedText };
-    }
-  }
-
-  // 2. Format numerik DD/MM/YYYY, DD-MM-YYYY, DD/MM, DD-MM
-  const numDateRe = /\b(?:(?:tanggal|tgl)\s+)?(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?\b/i;
-  const numMatch = cleanedText.match(numDateRe);
-  if (numMatch) {
-    const day = parseInt(numMatch[1], 10);
-    const month = parseInt(numMatch[2], 10);
-    let year = numMatch[3] ? parseInt(numMatch[3], 10) : currentYear;
-    if (year < 100) year += 2000;
-    if (isValidCalendarYmd(year, month, day)) {
-      date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      cleanedText = cleanedText.replace(numMatch[0], ' ').replace(/\s+/g, ' ').trim();
-      return { date, cleanedText };
-    }
-  }
-
-  // 3. Kata relatif: N hari lalu, minggu lalu, kemarin, hari ini, besok, lusa
-  const daysAgoMatch = cleanedText.match(/\b(\d+)\s+hari\s+(?:yang\s+)?lalu\b/i);
-  if (daysAgoMatch) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - parseInt(daysAgoMatch[1], 10));
-    date = formatLocalIsoDate(d);
-    cleanedText = cleanedText.replace(daysAgoMatch[0], ' ').replace(/\s+/g, ' ').trim();
-  } else if (/\bminggu\s+(?:yang\s+)?lalu\b/i.test(cleanedText)) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - 7);
-    date = formatLocalIsoDate(d);
-    cleanedText = cleanedText.replace(/\bminggu\s+(?:yang\s+)?lalu\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  } else if (/\bkemarin\b/i.test(cleanedText)) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - 1);
-    date = formatLocalIsoDate(d);
-    cleanedText = cleanedText.replace(/\bkemarin\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  } else if (/\bhari ini\b/i.test(cleanedText)) {
-    date = formatLocalIsoDate(now);
-    cleanedText = cleanedText.replace(/\bhari ini\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  } else if (/\bbesok\b/i.test(cleanedText)) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + 1);
-    date = formatLocalIsoDate(d);
-    cleanedText = cleanedText.replace(/\bbesok\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  } else if (/\blusa\b/i.test(cleanedText)) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + 2);
-    date = formatLocalIsoDate(d);
-    cleanedText = cleanedText.replace(/\blusa\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  }
-
-  return { date, cleanedText };
-}
-
-async function parseVoiceInput(text) {
+async function parseVoiceInput(text, alternatives = []) {
   const todayStr = getTodayDateStr();
-  const { date: targetDate, cleanedText } = extractDateFromVoiceText(text, todayStr);
+  const parser = window.STVoiceParser;
+  const picked = parser
+    ? parser.pickBestVoiceTranscript(text, alternatives, {
+        todayStr,
+        dailyRate: typeof getUpdDailyRate === 'function' ? getUpdDailyRate() : 79500,
+        overnightRate: typeof getUpdOvernightRate === 'function' ? getUpdOvernightRate() : 132500
+      })
+    : {
+        text,
+        alternatives: [text],
+        candidate: {
+          expense: {
+            category: 'Fuel',
+            amount: 0,
+            keterangan: String(text || '').trim() || 'Fuel',
+            wo_number: '',
+            date: todayStr
+          },
+          parsed: { category: 'Fuel', amount: 0, matchedCategory: false, isUpdShortcut: false },
+          textForExpense: text
+        }
+      };
 
-  // Ekstrak WO hanya jika disebut eksplisit (tidak wajib diisi)
-  let wo = '';
-  const woMatch = cleanedText.match(/\b\d{8,12}\b/);
-  const textForExpense = woMatch
-    ? cleanedText.replace(woMatch[0], ' ').replace(/\s+/g, ' ').trim()
-    : cleanedText;
-  if (woMatch) {
-    wo = woMatch[0];
+  const localExpense = picked.candidate.expense;
+  const parsed = picked.candidate.parsed;
+  const transcriptEl = document.getElementById('voice-transcript');
+  if (transcriptEl && picked.text && picked.text !== text) {
+    transcriptEl.innerHTML = `Terdengar: <strong>"${picked.text}"</strong>`;
   }
 
-  const parsed = parseTextToExpense(textForExpense || text);
-  const category = parsed.category;
-  const amount = parsed.amount;
-
-  const localExpense = {
-    category,
-    amount,
-    keterangan: parsed.keterangan || category,
-    wo_number: wo,
-    date: targetDate
-  };
-
-  if (isVoiceLocalParseClear(textForExpense || text, parsed)) {
+  if (isVoiceLocalParseClear(picked.candidate.textForExpense || picked.text, parsed)) {
     renderVoiceParseResult(localExpense, 'local');
     return;
   }
@@ -3446,8 +3250,9 @@ async function parseVoiceInput(text) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        text,
-        defaultDate: targetDate,
+        text: picked.text,
+        alternatives: picked.alternatives,
+        defaultDate: localExpense.date,
         availableDays
       })
     });
@@ -3745,9 +3550,11 @@ function setupEventListeners() {
   });
 
   // Quick Action Buttons
-  const handleOpenVoice = () => {
+  const handleOpenVoice = async () => {
     clearVoiceSilenceTimer();
+    clearVoiceGraceTimer();
     voiceLastTranscript = '';
+    voiceLastAlternatives = [];
     voiceHasFinalResult = false;
     voiceStoppingIntentionally = false;
     parsedVoiceExpense = null;
@@ -3761,33 +3568,53 @@ function setupEventListeners() {
     const noteEl = document.getElementById('voice-ai-note');
     if (noteEl) noteEl.style.display = 'none';
 
-    document.getElementById('voice-transcript').textContent = 'Silakan bicara: sebutkan pengeluaran, nominal, dan No WO...';
+    const transcriptEl = document.getElementById('voice-transcript');
+    if (!speechRecognizer) {
+      if (transcriptEl) transcriptEl.textContent = 'Input suara belum didukung browser ini. Coba buka ST-BP di Chrome Android versi terbaru.';
+      document.getElementById('voice-status-title').textContent = 'Browser belum mendukung';
+      document.getElementById('btn-retry-voice').style.display = 'inline-flex';
+      return;
+    }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      if (transcriptEl) transcriptEl.textContent = 'Browser tidak menyediakan akses mikrofon. Buka ST-BP melalui HTTPS di Chrome Android.';
+      document.getElementById('voice-status-title').textContent = 'Mikrofon tidak tersedia';
+      document.getElementById('btn-retry-voice').style.display = 'inline-flex';
+      return;
+    }
+    if (transcriptEl) transcriptEl.textContent = 'Meminta izin mikrofon…';
+    let audioStream;
+    try {
+      audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      if (transcriptEl) {
+        const messages = {
+          NotAllowedError: 'Izin mikrofon ditolak. Izinkan mikrofon untuk situs ini di pengaturan browser Android, lalu ketuk “Coba lagi”.',
+          PermissionDeniedError: 'Izin mikrofon ditolak. Izinkan mikrofon untuk situs ini di pengaturan browser Android, lalu ketuk “Coba lagi”.',
+          NotFoundError: 'Mikrofon tidak ditemukan pada perangkat ini.',
+          NotReadableError: 'Mikrofon sedang dipakai aplikasi lain. Tutup aplikasi tersebut lalu coba lagi.'
+        };
+        transcriptEl.textContent = messages[err.name] || `Mikrofon gagal dibuka (${err.name || 'error'}). Periksa izin situs dan pengaturan perangkat.`;
+      }
+      document.getElementById('voice-status-title').textContent = 'Mikrofon tidak dapat dibuka';
+      document.getElementById('btn-retry-voice').style.display = 'inline-flex';
+      return;
+    }
+    audioStream.getTracks().forEach(track => track.stop());
+    if (transcriptEl) transcriptEl.textContent = 'Silakan bicara: sebutkan pengeluaran, nominal, dan No WO…';
     setVoiceUiActive(true);
 
-    if (speechRecognizer) {
-      try {
-        speechRecognizer.start();
-        isListeningVoice = true;
-        resetVoiceSilenceTimer();
-      } catch (e) {
-        console.log('Voice start error:', e);
-        isListeningVoice = false;
-        setVoiceUiActive(false);
-        const retryBtn = document.getElementById('btn-retry-voice');
-        if (retryBtn) retryBtn.style.display = 'inline-flex';
-      }
-    } else {
+    try {
+      speechRecognizer.start();
       isListeningVoice = true;
       resetVoiceSilenceTimer();
-      setTimeout(() => {
-        if (!isListeningVoice) return;
-        const dummyText = 'Beli bensin solar 350 ribu SPBU Tanjung Pandan bebankan ke WO 6000073004';
-        voiceLastTranscript = dummyText;
-        voiceHasFinalResult = true;
-        stopVoiceListening('final');
-        document.getElementById('voice-transcript').innerHTML = `Simulasi Suara: <strong>"${dummyText}"</strong>`;
-        parseVoiceInput(dummyText);
-      }, 1200);
+    } catch (e) {
+      console.warn('Voice start failed:', e?.name || 'unknown');
+      isListeningVoice = false;
+      setVoiceUiActive(false);
+      if (transcriptEl) transcriptEl.textContent = 'Perekaman belum bisa dimulai. Ketuk “Coba lagi” atau muat ulang halaman.';
+      document.getElementById('voice-status-title').textContent = 'Gagal memulai rekaman';
+      const retryBtn = document.getElementById('btn-retry-voice');
+      if (retryBtn) retryBtn.style.display = 'inline-flex';
     }
   };
 
@@ -3969,7 +3796,7 @@ function setupEventListeners() {
       return;
     }
 
-    const parsed = parseTextToExpense(text);
+    const parsed = parseTextToExpense(text, { fallbackCategory: selectedQuickCategory || '' });
 
     const dateVal = document.getElementById('quick-input-date')?.value || getTodayDateStr();
     const woVal = document.getElementById('quick-input-wo')?.value || '';
@@ -4829,9 +4656,9 @@ function setupEventListeners() {
     });
 
     document.getElementById('nav-tab-home')?.classList.toggle('active', pageName === 'home');
-    document.getElementById('nav-tab-split')?.classList.toggle('active', pageName === 'split');
     document.getElementById('nav-tab-review')?.classList.toggle('active', pageName === 'review');
     document.getElementById('nav-tab-settings')?.classList.toggle('active', pageName === 'settings');
+    document.getElementById('nav-tab-lembur')?.classList.toggle('active', pageName === 'lembur');
     setTopNavActive(
       (pageName === 'st' || pageName === 'pengajuan')
         ? 'btn-st-list'
@@ -4861,6 +4688,15 @@ function setupEventListeners() {
 
   document.getElementById('nav-tab-settings')?.addEventListener('click', () => {
     showInlinePage('settings');
+  });
+  document.getElementById('nav-tab-lembur')?.addEventListener('click', () => openLemburPage());
+  document.getElementById('btn-entry-bulk')?.addEventListener('click', () => {
+    closeModal('modal-camera');
+    setSplitMode('bulk'); setSplitCat('Hotel'); renderSplitDaysList();
+    document.getElementById('split-total').value = '';
+    document.getElementById('split-file-camera').value = '';
+    document.getElementById('split-file-gallery').value = '';
+    handleSplitFileChange(null); showInlinePage('split');
   });
 
   ['setting-upd-daily', 'setting-upd-overnight'].forEach((id) => {
@@ -6464,7 +6300,9 @@ function setupEventListeners() {
       } catch(e) {}
 
       // Refresh data tampilan
-      if (currentSt) {
+      if (window.isViewingNonSt) {
+        await loadNonStDetail();
+      } else if (currentSt) {
         await loadStDetail(currentSt.id);
       } else {
         await loadInitialData();
@@ -9476,7 +9314,7 @@ async function checkUnassignedExpenses() {
     }
 
     banner.style.display = 'block';
-    if (countBadge) countBadge.textContent = `${unassignedExpensesList.length} Nota`;
+    if (countBadge) countBadge.textContent = `${unassignedExpensesList.length} pengeluaran belum ditautkan`;
 
     // Pastikan seksi staging di hierarki bawah juga direfresh
     renderStHierarchy();
@@ -9510,7 +9348,7 @@ function openStagingModal() {
   if (targetLabel) {
     targetLabel.textContent = currentSt ? `${currentSt.st_number} - ${currentSt.title}` : 'Tidak ada ST aktif';
   }
-  if (modalCount) modalCount.textContent = `${unassignedExpensesList.length} Nota`;
+  if (modalCount) modalCount.textContent = `${unassignedExpensesList.length} pengeluaran belum ditautkan`;
 
   // Pre-select yang tanggalnya berada dalam ST aktif
   stagingSelectedIds.clear();
@@ -9868,6 +9706,37 @@ window.setLemburSubTab = (tabName) => {
   document.getElementById('lembur-pane-history').style.display = lemburSubTab === 'history' ? 'block' : 'none';
 };
 
+function getLemburBpFactorSummary(requests, month) {
+  let total = 0;
+  let count = 0;
+  const seen = new Set();
+  for (const request of requests) {
+    if (request.source !== 'BP_ESS' || !['PENDING', 'APPROVED'].includes(request.status)) continue;
+    const items = Array.isArray(request.items) ? request.items : [];
+    // A request-wide total cannot be safely split across two months.
+    if (!items.length || !items.every(item => String(item.work_date || '').startsWith(month + '-'))) continue;
+    if (request.total_faktor == null || String(request.total_faktor).trim() === '') continue;
+    const value = Number(request.total_faktor);
+    if (!Number.isFinite(value) || value < 0) continue;
+    const key = request.ess_lembur_id || request.no_registrasi || request.id;
+    if (key != null && seen.has(String(key))) continue;
+    if (key != null) seen.add(String(key));
+    total += value;
+    count++;
+  }
+  return { total: count ? Math.round(total * 100) / 100 : null, count };
+}
+
+function getLemburFactorLabel(request) {
+  if (request.source === 'BP_ESS') return 'Faktor BP NET';
+  return request.status === 'DRAFT' ? 'Estimasi faktor' : 'Faktor tersimpan';
+}
+
+function formatLemburFactor(value) {
+  if (value == null || String(value).trim() === '' || !Number.isFinite(Number(value))) return '—';
+  return Number(value).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function updateLemburTabCounters() {
   const readyRows = lemburEditorRows.filter((r) => !r.already_requested);
   const doneRows = lemburEditorRows.filter((r) => r.already_requested);
@@ -9888,6 +9757,13 @@ function updateLemburTabCounters() {
   if (kpiReady) kpiReady.textContent = `${readyToSubmitCount} hari`;
   if (kpiDone) kpiDone.textContent = `${doneRows.length} hari`;
   if (kpiHours) kpiHours.textContent = `${(totalMonthMins / 60).toFixed(1)} jam`;
+  const factors = getLemburBpFactorSummary(lemburRequests, lemburMonth);
+  const factorEl = document.getElementById('lembur-kpi-factor');
+  const factorNote = document.getElementById('lembur-factor-note');
+  if (factorEl) factorEl.textContent = formatLemburFactor(factors.total);
+  if (factorNote) factorNote.textContent = factors.count
+    ? `${factors.count} SPL aktif tersinkron bulan ini`
+    : 'Belum tersedia · tekan Tarik Absen';
 
   const bReady = document.querySelector('[data-lembur-tab="ready"]');
   const bAll = document.querySelector('[data-lembur-tab="all"]');
@@ -9931,6 +9807,7 @@ function syncEditorRowsFromMonthCandidates(options = {}) {
     if (prev && !prev.already_requested) {
       return {
         ...prev,
+        selected: options.selectAll ? true : prev.selected,
         min_start_time: minStart,
         max_end_time: maxEnd,
         source_clock_in: clockIn || prev.source_clock_in || '',
@@ -9941,7 +9818,7 @@ function syncEditorRowsFromMonthCandidates(options = {}) {
       };
     }
 
-    const defaultSelected = editId ? Boolean(isEditSelected) : true;
+    const defaultSelected = options.selectAll || !editId || Boolean(isEditSelected);
     return {
       work_date: workDate,
       day_name: dayName,
@@ -10040,6 +9917,17 @@ function renderLemburHolidays() {
   });
 }
 
+function updateLemburSelectionSummary() {
+  const selected = lemburEditorRows.filter(row => row.selected && !row.already_requested);
+  const ready = selected.filter(row => String(row.keperluan || '').trim());
+  const skipped = selected.length - ready.length;
+  const totalMins = ready.reduce((sum, row) => sum + Math.max(0, computeLemburRowMinutes(row.start_time, row.end_time)), 0);
+  const summary = document.getElementById('lembur-editor-summary');
+  if (summary) summary.textContent = `${ready.length} hari siap • ${Math.floor(totalMins / 60)}j ${totalMins % 60}m${skipped ? ` • ${skipped} tanpa uraian dilewati` : ''}`;
+  const button = document.getElementById('btn-lembur-submit-bitrix');
+  if (button) button.textContent = `Ajukan (${ready.length})`;
+}
+
 function renderLemburReadyCards() {
   const container = document.getElementById('lembur-ready-cards');
   const summaryEl = document.getElementById('lembur-editor-summary');
@@ -10073,12 +9961,9 @@ function renderLemburReadyCards() {
   }
 
   let selectedCount = 0;
-  let totalMins = 0;
   for (const r of lemburEditorRows) {
     if (r.selected && !r.already_requested) {
       selectedCount++;
-      const m = computeLemburRowMinutes(r.start_time, r.end_time);
-      if (m > 0) totalMins += m;
     }
   }
   if (bulkTools) bulkTools.style.display = selectedCount >= 2 ? 'flex' : 'none';
@@ -10188,12 +10073,7 @@ function renderLemburReadyCards() {
     `;
   }).join('');
 
-  if (summaryEl) {
-    summaryEl.textContent = `${selectedCount} hari dipilih • ${Math.floor(totalMins / 60)}j ${totalMins % 60}m`;
-  }
-  if (submitBtn) {
-    submitBtn.textContent = `Ajukan (${selectedCount})`;
-  }
+  updateLemburSelectionSummary();
 
   container.querySelectorAll('.lembur-ready-check').forEach((chk) => {
     chk.addEventListener('change', () => {
@@ -10246,6 +10126,7 @@ function renderLemburReadyCards() {
   container.querySelectorAll('.lembur-row-keperluan').forEach((inp) => {
     inp.addEventListener('input', () => {
       lemburEditorRows[Number(inp.dataset.idx)].keperluan = inp.value;
+      updateLemburSelectionSummary();
     });
     inp.addEventListener('change', () => {
       const idx = Number(inp.dataset.idx);
@@ -10257,6 +10138,7 @@ function renderLemburReadyCards() {
         inp.value = normalized;
       }
       row.keperluan = inp.value;
+      updateLemburSelectionSummary();
     });
   });
   container.querySelectorAll('.btn-lembur-pick-wo').forEach((btn) => {
@@ -10382,9 +10264,10 @@ function renderLemburRequestsList() {
           <div style="min-width:0; flex:1;">
             <div class="lembur-history-title">${escapeHtml(reqRow.title || 'Pengajuan Lembur')}</div>
             <div class="lembur-history-meta">
-              Periode ${escapeHtml(reqRow.periode || '-')} &middot; ${Number(reqRow.total_jam || 0).toFixed(2)} jam (Est. Faktor ${Number(reqRow.total_faktor || 0).toFixed(2)})
+              Periode ${escapeHtml(reqRow.periode || '-')} &middot; ${Number(reqRow.total_jam || 0).toFixed(2)} jam
               ${reqRow.no_registrasi ? ` &middot; ${escapeHtml(reqRow.no_registrasi)}` : ''}
             </div>
+            <div class="lembur-history-factor${reqRow.source === 'BP_ESS' ? ' is-bp' : ''}">${getLemburFactorLabel(reqRow)} <strong>${formatLemburFactor(reqRow.total_faktor)}</strong></div>
           </div>
           <span class="lembur-status-badge ${badgeCls}">
             ${escapeHtml(statusLabel)}
@@ -10460,8 +10343,8 @@ async function loadLemburPageData(syncOptions = {}) {
 
 async function openLemburPage() {
   showInlinePage('lembur');
-  setLemburSubTab(lemburSubTab);
-  await loadLemburPageData();
+  setLemburSubTab('ready');
+  await loadLemburPageData({ selectAll: true });
 }
 
 async function saveLemburEditorToServer() {
@@ -10470,7 +10353,11 @@ async function saveLemburEditorToServer() {
   if (selectedRows.length === 0) {
     throw new Error('Centang minimal 1 tanggal lembur yang belum pernah diajukan.');
   }
-  for (const row of selectedRows) {
+  const readyRows = selectedRows.filter(row => String(row.keperluan || '').trim());
+  if (readyRows.length === 0) {
+    throw new Error('Isi uraian pekerjaan minimal 1 tanggal. Tanggal tanpa uraian dilewati dan dapat diajukan nanti.');
+  }
+  for (const row of readyRows) {
     const linkedWo = row.wo_number ? (allMasterWos || []).find((w) => w.wo_number === row.wo_number) || null : null;
     row.keperluan = ensureCustomerEntityInText(row.keperluan, linkedWo);
     const check = validateLemburRowAttendance(row);
@@ -10482,14 +10369,14 @@ async function saveLemburEditorToServer() {
     }
   }
   const editId = document.getElementById('lembur-edit-id')?.value;
-  const targetDraftId = editId || (selectedRows.find((r) => r.is_draft && r.draft_id)?.draft_id || '');
+  const targetDraftId = editId || (readyRows.find((r) => r.is_draft && r.draft_id)?.draft_id || '');
   const endpoint = targetDraftId ? `/api/lembur/${targetDraftId}` : '/api/lembur';
   const method = targetDraftId ? 'PUT' : 'POST';
 
   const res = await fetch(endpoint, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items: selectedRows }),
+    body: JSON.stringify({ items: readyRows }),
   });
   const data = await res.json();
   if (!res.ok) {

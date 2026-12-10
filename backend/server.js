@@ -2326,12 +2326,13 @@ const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek-fla
 const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat';
 const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
 const RECEIPT_CATEGORY_RULES = [
-  { category: 'Fuel', keywords: ['fuel', 'bbm', 'bensin', 'solar', 'spbu', 'pertamina', 'pertamax', 'pertalite', 'dexlite', 'dex', 'shell', 'vivo'] },
-  { category: 'Hotel', keywords: ['hotel', 'penginapan', 'inap', 'homestay', 'wisma', 'losmen', 'guest house', 'guesthouse', 'resort', 'laundry'] },
-  { category: 'Ticket', keywords: ['ticket', 'tiket', 'kapal', 'ferry', 'asdp', 'pesawat', 'flight', 'kereta', 'kai', 'boarding'] },
-  { category: 'Airport Tax', keywords: ['airport tax', 'airporttax', 'wrapping', 'wrap', 'bagasi', 'porter'] },
-  { category: 'Taxi', keywords: ['taxi', 'taksi', 'grab', 'gojek', 'maxim', 'tol', 'e-toll', 'etoll', 'jasa marga', 'parkir', 'parking', 'sewa mobil', 'rental', 'cuci mobil'] },
-  { category: 'Upah Perjalanan Dinas', keywords: ['upah perjalanan dinas', 'upd', 'makan', 'resto', 'warung', 'cafe', 'kopi'] },
+  { category: 'Taxi', keywords: ['tiket parkir', 'karcis parkir', 'struk parkir', 'tiket tol', 'karcis tol', 'parkir hotel', 'parkir bandara', 'parkir stasiun', 'cuci mobil', 'car wash', 'doorsmeer', 'sewa mobil', 'rental mobil', 'rent car', 'sewa motor', 'top up tol', 'topup tol', 'isi tol', 'isi e-toll', 'isi etoll', 'isi flazz'] },
+  { category: 'Upah Perjalanan Dinas', keywords: ['makan di hotel', 'sarapan hotel', 'grabfood', 'grab food', 'gofood', 'go food', 'shopeefood', 'shopee food', 'upah perjalanan dinas', 'uang perjalanan dinas', 'uang makan', 'uang harian', 'uang saku', 'upd', 'makan', 'sarapan', 'resto', 'restoran', 'warung', 'warteg', 'warkop', 'cafe', 'kafe', 'kopi', 'ngopi', 'snack'] },
+  { category: 'Hotel', keywords: ['cuci baju', 'cuci pakaian', 'cuci setrika', 'sewa kamar', 'hotel', 'penginapan', 'inap', 'menginap', 'nginap', 'nginep', 'homestay', 'wisma', 'losmen', 'guest house', 'guesthouse', 'resort', 'reddoorz', 'oyo', 'laundry', 'londri', 'loundry'] },
+  { category: 'Airport Tax', keywords: ['airport tax', 'airporttax', 'pajak bandara', 'wrapping koper', 'wrapping bagasi', 'excess baggage', 'kelebihan bagasi', 'wrapping', 'wrap', 'bagasi', 'porter', 'psc'] },
+  { category: 'Ticket', keywords: ['tiket pesawat', 'tiket kapal', 'tiket kereta', 'tiket ferry', 'tiket feri', 'tiket damri', 'boarding pass', 'ticket', 'tiket', 'kapal', 'ferry', 'feri', 'asdp', 'pelni', 'ferizy', 'speedboat', 'pesawat', 'flight', 'garuda', 'citilink', 'lion', 'batik', 'airasia', 'kereta', 'kai', 'whoosh', 'railink', 'damri', 'boarding'] },
+  { category: 'Taxi', keywords: ['taxi', 'taksi', 'bluebird', 'blue bird', 'grab', 'gocar', 'grabbike', 'gojek', 'goride', 'maxim', 'indrive', 'ojol', 'ojek', 'angkot', 'shuttle', 'tol', 'e-toll', 'etoll', 'jasa marga', 'flazz', 'brizzi', 'tapcash', 'parkir', 'parking', 'valet', 'rental', 'tambal ban'] },
+  { category: 'Fuel', keywords: ['isi bensin', 'isi solar', 'isi bbm', 'fuel', 'bbm', 'bensin', 'solar', 'biosolar', 'bio solar', 'spbu', 'pertamina', 'pertamax', 'pertalite', 'dexlite', 'pertamina dex', 'dex', 'shell', 'vivo', 'revvo'] },
 ];
 
 function resolveDeepseekApiKey() {
@@ -2355,10 +2356,15 @@ function normalizeReceiptCategory(rawCategory, merchant = '') {
   );
   if (exact) return exact;
   const hay = `${rawCategory || ''} ${merchant || ''}`.toLowerCase();
-  const matched = RECEIPT_CATEGORY_RULES.find((rule) =>
-    rule.keywords.some((kw) => hay.includes(kw))
-  );
-  return matched ? matched.category : null;
+  for (const rule of RECEIPT_CATEGORY_RULES) {
+    for (const kw of rule.keywords) {
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(hay)) {
+        return rule.category;
+      }
+    }
+  }
+  return null;
 }
 
 function isValidIsoDate(str) {
@@ -2475,6 +2481,16 @@ app.post('/api/voice/parse', async (req, res) => {
       return res.status(400).json({ error: 'Teks suara tidak valid atau terlalu panjang.' });
     }
 
+    const rawAlts = Array.isArray(req.body?.alternatives)
+      ? req.body.alternatives
+          .map(s => (typeof s === 'string' ? s.trim().slice(0, 300) : ''))
+          .filter(s => s && s !== rawInput)
+          .slice(0, 3)
+      : [];
+    const altHint = rawAlts.length > 0
+      ? `Alternatif hasil speech-to-text lain (pilih yang paling masuk akal): ${rawAlts.map(a => `"${a}"`).join(', ')}.`
+      : '';
+
     const defaultDate = isValidIsoDate(req.body?.defaultDate) ? req.body.defaultDate : new Date().toISOString().slice(0, 10);
     const availableDays = Array.isArray(req.body?.availableDays) ? req.body.availableDays.slice(0, 14) : [];
     const daysHint = availableDays.length > 0
@@ -2483,25 +2499,28 @@ app.post('/api/voice/parse', async (req, res) => {
 
     const prompt = [
       'Anda adalah asisten pencatat pengeluaran perjalanan dinas Indonesia (PT Bina Pertiwi).',
-      'Kroscek dan ekstrak data terstruktur dari transkrip suara berikut. Perbaiki salah dengar/typo umum speech-to-text Indonesia (misal "ups" -> "UPD", "tiga lima puluh ribu" -> 350000, angka terpisah).',
+      'Kroscek dan ekstrak data terstruktur dari transkrip suara berikut. Perbaiki salah dengar/typo speech-to-text Indonesia:',
+      '- Salah dengar kata: "ups"/"upede" -> "UPD", "itol"/"etol" -> "e-toll", "londri" -> "laundry", "reping" -> "wrapping", "spitbot" -> "speedboat", "kemaren" -> "kemarin", "rebu" -> "ribu".',
+      '- Nominal terbilang/slang: "dua lima ribu" -> 25000, "tiga lima puluh ribu" -> 350000, "1 setengah juta" -> 1500000, "79 ribu 500" -> 79500, "bensin dua ratus" -> 200000, "seceng"=1000, "noceng"=2000, "goceng"=5000, "ceban"=10000, "noban"=20000, "gocap"/"goban"=50000, "cepek"=100000, "gopek"=500000.',
       `Kategori valid (pilih persis satu): ${VALID_RECEIPT_CATEGORIES.join(', ')}.`,
-      'Panduan pemetaan kategori:',
-      '- Fuel: BBM, bensin, solar, SPBU, pertalite, pertamax, dexlite, shell.',
-      '- Hotel: hotel, penginapan, homestay, wisma, losmen, laundry.',
-      '- Taxi: tol, e-toll, parkir, taxi, taksi, grab, gojek, maxim, sewa mobil, cuci mobil.',
-      '- Ticket: tiket pesawat, kapal, ferry, kereta, boarding pass.',
-      '- Airport Tax: airport tax, wrapping koper/bagasi.',
-      '- Upah Perjalanan Dinas: UPD (79500 standar, 132500 full/menginap), makan, sarapan, makan siang/malam, warung, resto.',
+      'Panduan pemetaan & disambiguasi kategori:',
+      '- Fuel: BBM, bensin, solar, biosolar, SPBU, pertalite, pertamax, dexlite, pertamina dex, shell, vivo, revvo.',
+      '- Hotel: hotel, penginapan, homestay, guesthouse, wisma, losmen, kos, reddoorz, oyo, laundry/cuci baju.',
+      '- Taxi: taksi, bluebird, grab/gocar/grabbike, gojek/goride, maxim, indrive, ojol, ojek, angkot, shuttle, sewa/rental mobil/motor, tol/e-toll/flazz/topup tol, parkir/tiket parkir/parkir hotel/parkir bandara, cuci mobil, tambal ban.',
+      '- Ticket: tiket pesawat/kapal/kereta/bus/damri, garuda, citilink, lion, batik, airasia, pelni, asdp, ferry, speedboat, kai, whoosh, railink, boarding pass.',
+      '- Airport Tax: airport tax, pajak bandara, psc, wrapping koper/bagasi, excess baggage, kelebihan bagasi, porter.',
+      '- Upah Perjalanan Dinas: UPD (79500 harian/standar, 132500 full/menginap), makan, makan di hotel, sarapan, makan siang/malam, warung, warteg, warkop, resto, kopi/ngopi, gofood, grabfood, shopeefood, snack.',
       `Tanggal default hari ini: ${defaultDate}. ${daysHint}`,
       'Aturan:',
       '- amount: angka bulat rupiah (tanpa titik/koma). Jika tidak ada nominal jelas, isi 0.',
-      '- wo_number: ekstrak nomor WO (8-12 digit) HANYA jika disebutkan di transkrip, jika tidak disebutkan isi "" (tidak wajib).',
-      '- date: format YYYY-MM-DD. Tanpa tanggal = tanggal default hari ini; jika hanya tanggal & bulan (misal "10 nov") = tahun ini; jika lengkap (misal "10 nov 2026") = sesuai tahun yang disebut.',
-      '- keterangan: ringkasan singkat & rapi dari transkrip TANPA mengulang nominal/harga/tanggal (misal "BBM 300k 10 nov" -> keterangan "BBM", maks 100 karakter).',
+      '- wo_number: ekstrak nomor WO (7-12 digit, termasuk jika dibaca berspasi/tanda hubung) HANYA jika disebutkan di transkrip, jika tidak disebutkan isi "" (tidak wajib).',
+      '- date: format YYYY-MM-DD. Tangani tanggal relatif ("kemarin"=-1 hari, "kemarin lusa"=-2 hari, "seminggu lalu"=-7 hari, "N hari lalu", "tadi pagi/siang/sore"=hari ini) atau tanggal+bulan Indonesia.',
+      '- keterangan: ringkasan singkat & rapi dari transkrip TANPA mengulang nominal/harga/tanggal/no WO (misal "beli BBM pertamax 300k tanggal 10 nov" -> keterangan "BBM Pertamax", maks 100 karakter).',
       '- note: catatan singkat hasil kroscek jika ada yang direvisi (maks 80 karakter), atau "".',
-      `Transkrip suara: "${rawInput}"`,
+      `Transkrip suara utama: "${rawInput}"`,
+      altHint,
       'Balas JSON murni tanpa markdown: {"category":"Fuel","amount":0,"keterangan":"","wo_number":"","date":"YYYY-MM-DD","note":""}'
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
     const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
       method: 'POST',

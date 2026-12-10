@@ -42,8 +42,10 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261206_0740" />
+  <link rel="stylesheet" href="style.css?v=20261210_compact3" />
+  <link rel="stylesheet" href="surat-tugas.css?v=20261210_lembur56" />
 </head>
 <body>
 
@@ -54,40 +56,26 @@
       <img src="bp_logo.png?v=20261206" alt="Bina Pertiwi" class="brand-logo" />
     </div>
     <div class="top-actions">
-      <button type="button" class="top-pill-btn" id="btn-st-list" title="Daftar Surat Tugas">📋 ST</button>
-      <button type="button" class="top-pill-btn" id="btn-lembur-page" title="Absen &amp; Pengajuan Lembur">🕒 Lembur</button>
-      <button type="button" class="top-pill-btn" id="btn-sync-bp" title="Sync / Update Data ST &amp; WO">🔄 Sync</button>
+      <button type="button" class="top-pill-btn" id="btn-st-list" title="Menu Surat Tugas">Surat Tugas</button>
+      <button type="button" class="top-pill-btn" id="btn-lembur-page" title="Absen &amp; Pengajuan Lembur">Lembur</button>
+      <button type="button" class="top-pill-btn" id="btn-sync-bp" title="Sync / Update Data ST &amp; WO"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M4 12a8 8 0 0 0 14 6"/></svg> Sync</button>
     </div>
   </header>
 
   <!-- Scrollable Main Content -->
   <div class="main-content">
-
-    <!-- SMART SUGGESTION BANNER: PENGELUARAN BELUM BERTUAN (STAGING AREA) -->
-    <div id="unassigned-staging-banner" style="display: none; margin: 0 0 14px 0; background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border: 1.5px solid #fde68a; border-radius: 18px; padding: 12px 14px; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.12);">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <span style="font-size: 18px;">💡</span>
-          <strong style="font-size: 13px; font-weight: 850; color: #92400e;">Kotak Pengeluaran Mandiri</strong>
-        </div>
-        <span id="unassigned-badge-count" style="font-size: 11px; font-weight: 800; background: #f59e0b; color: #fff; padding: 2px 8px; border-radius: 10px;">0 Nota</span>
-      </div>
-      <div id="unassigned-banner-text" style="font-size: 11.5px; color: #78350f; line-height: 1.4; margin-bottom: 8px;">
-        Ada transaksi yang dicatat sebelum ST terbit. Periksa dan tautkan ke ST aktif ini.
-      </div>
-      <button type="button" id="btn-open-staging-modal" style="width: 100%; height: 36px; border-radius: 10px; border: 0; background: #d97706; color: #fff; font-weight: 800; font-size: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);">
-        <span>📥 Periksa & Tautkan ke ST Ini</span>
-      </button>
-    </div>
-    
     <!-- Balance Hero Card (Clean White Editorial + Theme Strip) -->
-    <section class="balance">
+    <section class="balance" aria-label="Ringkasan Surat Tugas">
+      <svg class="st-card-engraving" viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width=".7"><path d="M80 300C380 300 410 240 600 100M100 310C390 300 440 245 600 115M120 320C400 310 450 250 600 130M140 330C420 310 460 260 600 145M160 340C440 320 470 265 600 160M180 350C460 330 480 275 600 175M200 360C480 340 490 280 600 190"/></g></svg>
       <div class="balance-header">
+        <div class="st-card-identity">
+          <button type="button" class="st-card-list-btn" onclick="document.getElementById('btn-st-list')?.click()" aria-label="Buka daftar dan penjadwalan Surat Tugas">Daftar ST</button>
         <span class="st-pill" id="st-number-badge">Memuat ST...</span>
-        <span class="st-date-trigger" onclick="if(event.target.id!=='st-date-badge') document.getElementById('st-date-badge')?.click();" title="Klik untuk extend tanggal ST">
-          <span>📅</span>
+        </div>
+        <button type="button" class="st-date-trigger" onclick="if(event.target.id!=='st-date-badge') document.getElementById('st-date-badge')?.click();" title="Buka kalender dan atur rentang tanggal ST">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/></svg>
           <span id="st-date-badge" style="cursor:pointer;">23 Sep – 30 Sep</span>
-        </span>
+        </button>
       </div>
       <div class="st-title-text" id="st-title-display">Dinas Belitung &amp; Bangka</div>
       <div class="balance-remain-block">
@@ -111,6 +99,14 @@
         </div>
       </div>
     </section>
+
+    <!-- SMART SUGGESTION BANNER: PENGELUARAN BELUM BERTUAN (STAGING AREA) -->
+    <div id="unassigned-staging-banner" class="st-unassigned-notice" style="display:none">
+      <span class="notice-info" aria-hidden="true">ⓘ</span>
+      <span id="unassigned-badge-count">0 pengeluaran belum ditautkan</span>
+      <span id="unassigned-banner-text" class="sr-only"></span>
+      <button type="button" id="btn-open-staging-modal">Periksa <span aria-hidden="true">›</span></button>
+    </div>
 
     <!-- Bulk Action Bar (muncul saat mode bulk select aktif setelah tekan tahan >500ms pada item/header grup) -->
     <div id="bulk-action-bar" style="display:none; position:sticky; top:0; z-index:50; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; margin-bottom:10px; background:#eff6ff; border:1px solid #93c5fd; border-radius:12px; flex-wrap:wrap; box-shadow:0 4px 12px rgba(37,99,235,0.15);">
@@ -176,7 +172,7 @@
           📋
         </div>
         <div style="min-width:0;">
-          <h3 style="font-size: 16px; font-weight:800; color:#0f172a; margin:0; letter-spacing:-0.2px;">Surat Tugas &amp; Pengajuan</h3>
+        <h3 style="font-size: 16px; font-weight:800; color:#0f172a; margin:0; letter-spacing:-0.2px;">Menu Surat Tugas</h3>
         </div>
       </div>
       <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
@@ -194,19 +190,19 @@
     </div>
 
     <div style="display:flex; gap:4px; margin-bottom:10px; background:#e2e8f0; padding:4px; border-radius:12px; flex-shrink:0;">
-      <button type="button" id="tab-st-deklarasi" class="st-filter-tab active" onclick="filterStPicker('deklarasi')" 
+      <button type="button" id="tab-st-pengajuan" class="st-filter-tab active" onclick="filterStPicker('pengajuan')" 
               style="flex:1; border:none; min-height:36px; padding:6px 4px; border-radius:9px; font-size:12px; font-weight:800; cursor:pointer; background:#fff; color:#0f172a; box-shadow:0 1px 4px rgba(0,0,0,0.06); transition:all 0.15s; white-space:nowrap;">
-        📋 Deklarasi
+        Pengajuan
       </button>
-      <button type="button" id="tab-st-pengajuan" class="st-filter-tab" onclick="filterStPicker('pengajuan')" 
+      <button type="button" id="tab-st-deklarasi" class="st-filter-tab" onclick="filterStPicker('deklarasi')" 
               style="flex:1; border:none; min-height:36px; padding:6px 4px; border-radius:9px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; color:#64748b; transition:all 0.15s; white-space:nowrap;">
-        📝 Pengajuan
+        Deklarasi
       </button>
     </div>
 
     <div id="deklarasi-subfilter-bar" style="display:flex; gap:6px; margin-bottom:10px; flex-shrink:0; overflow-x:auto; padding-bottom:2px;">
       <button type="button" class="deklarasi-sub-chip active" data-sub="active" onclick="setDeklarasiSubFilter('active')"
-              style="border:1px solid var(--bp-orange); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-size:11.5px; font-weight:800; padding:5px 12px; border-radius:999px; cursor:pointer; white-space:nowrap;"><span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--bp-orange); vertical-align:middle; margin-right:5px;"></span>Aktif</button>
+              style="border:1px solid var(--bp-orange); background:var(--bp-orange-light); color:var(--bp-orange-dark); font-size:11.5px; font-weight:800; padding:5px 12px; border-radius:999px; cursor:pointer; white-space:nowrap;"><span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--bp-orange); vertical-align:middle; margin-right:5px;"></span>Open</button>
       <button type="button" class="deklarasi-sub-chip" data-sub="declared" onclick="setDeklarasiSubFilter('declared')"
               style="border:1px solid #e2e8f0; background:#fff; color:#475569; font-size:11.5px; font-weight:700; padding:5px 12px; border-radius:999px; cursor:pointer; white-space:nowrap;">Close</button>
     </div>
@@ -591,34 +587,43 @@
     </div>
 
     <!-- Hero Period Switcher + KPI + Tarik Absen -->
-    <div class="lembur-hero">
+    <div class="lembur-hero" aria-label="Ringkasan lembur bulanan">
       <div class="lembur-hero-top">
+        <div class="lembur-period">
+          <span class="sr-only">Periode lembur</span>
+          <div id="lembur-month-label" class="lembur-month-title">Memuat periode...</div>
+        </div>
         <div class="lembur-month-nav" role="group" aria-label="Pilih bulan lembur">
           <button type="button" id="btn-lembur-prev-month" class="lembur-month-btn" title="Bulan Sebelumnya" aria-label="Bulan Sebelumnya">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
           </button>
-          <div id="lembur-month-label" class="lembur-month-title">November 2026</div>
           <button type="button" id="btn-lembur-next-month" class="lembur-month-btn" title="Bulan Berikutnya" aria-label="Bulan Berikutnya">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </button>
         </div>
-        <button type="button" id="btn-lembur-sync-absen" class="lembur-sync-pill">
+        <button type="button" id="btn-lembur-sync-absen" class="lembur-sync-pill" aria-label="Tarik Absen" title="Tarik Absen">
           <svg class="lembur-sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
           <span>Tarik Absen</span>
         </button>
       </div>
+      <div class="lembur-hero-main">
+        <div class="lembur-hours-block">
+          <span class="lembur-period-caption">Total jam lembur</span>
+          <div id="lembur-kpi-hours" class="lembur-hours-value">0.0 jam</div>
+        </div>
+        <div class="lembur-factor-summary" title="Total dari SPL BP NET aktif yang seluruh tanggalnya berada di bulan ini. Draft, SPL ditolak/dibatalkan, dan SPL lintas bulan tidak dijumlahkan.">
+          <div class="lembur-factor-main"><span>Total Faktor BP NET</span><strong id="lembur-kpi-factor">—</strong></div>
+        </div>
+      </div>
+      <span id="lembur-factor-note">Belum tersedia · tekan Tarik Absen</span>
       <div class="lembur-kpi-grid">
         <div class="lembur-kpi-box">
-          <div class="lembur-kpi-label">Siap Ajukan</div>
+          <div class="lembur-kpi-label"><span class="lembur-status-dot" aria-hidden="true"></span>Siap diajukan</div>
           <div class="lembur-kpi-val lembur-kpi-val--ready" id="lembur-kpi-ready">0 hari</div>
         </div>
         <div class="lembur-kpi-box">
-          <div class="lembur-kpi-label">Sudah Ajukan</div>
+          <div class="lembur-kpi-label"><span class="lembur-status-dot lembur-status-dot--done" aria-hidden="true"></span>Sudah diajukan</div>
           <div class="lembur-kpi-val lembur-kpi-val--done" id="lembur-kpi-done">0 hari</div>
-        </div>
-        <div class="lembur-kpi-box">
-          <div class="lembur-kpi-label">Total Jam</div>
-          <div class="lembur-kpi-val" id="lembur-kpi-hours">0.0 jam</div>
         </div>
       </div>
       <div id="lembur-absen-status" class="lembur-absen-status" style="display:none;"></div>
@@ -915,29 +920,28 @@
 
   <!-- Bottom Navigation (2 - 1 FAB Tengah - 2) -->
   <nav class="nav">
+    <button type="button" id="nav-tab-split" style="display:none" aria-hidden="true" tabindex="-1"></button>
     <button type="button" class="nav-btn active" id="nav-tab-home">
-      <span class="nav-ico">📋</span>
-      <span>Rincian ST</span>
-    </button>
-    <button type="button" class="nav-btn" id="nav-tab-split">
-      <span class="nav-ico">⚡</span>
-      <span>Bulk Input</span>
-    </button>
-    <button type="button" class="nav-fab-btn" id="nav-tab-quick-capture" aria-label="Catat Cepat (Foto Nota)">
-      <span class="nav-fab-circle">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-          <circle cx="12" cy="13" r="4"/>
-        </svg>
-      </span>
+      <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V4h8v3M3 12h18"/></svg></span>
+      <span>Surat Tugas</span>
     </button>
     <button type="button" class="nav-btn" id="nav-tab-review">
-      <span class="nav-ico">📋</span>
+      <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg></span>
       <span>Review</span>
     </button>
+      <button type="button" class="nav-fab-btn" id="nav-tab-quick-capture" aria-label="Catat pengeluaran. Tekan lama untuk input suara">
+      <span class="nav-fab-circle">
+        <span aria-hidden="true">+</span>
+      </span>
+      <span class="nav-fab-label">Catat</span>
+    </button>
+    <button type="button" class="nav-btn" id="nav-tab-lembur">
+      <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg></span>
+      <span>Lembur</span>
+    </button>
     <button type="button" class="nav-btn" id="nav-tab-settings">
-      <span class="nav-ico">⚙️</span>
-      <span>Pengaturan</span>
+      <span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2H4Z"/></svg></span>
+      <span>Akun</span>
     </button>
   </nav>
 </div>
@@ -1072,6 +1076,7 @@
       </div>
       <button type="button" id="btn-close-camera-x" class="modal-close-x" aria-label="Tutup">&times;</button>
     </div>
+    <div class="entry-mode-row"><span class="entry-mode-active">Catat cepat</span><button type="button" class="entry-bulk-link" id="btn-entry-bulk">Bulk Input <span>↗</span></button></div>
 
     <div class="quick-capture-body">
       <!-- Hidden Real Inputs -->
@@ -1179,7 +1184,7 @@
 <div class="modal-overlay" id="modal-manual">
   <div class="modal-sheet">
     <div class="modal-handle"></div>
-    <h3 style="font-size: 16px; font-weight: 800; margin-bottom: 12px;">⌨️ Input Manual</h3>
+    <div class="entry-modal-head"><div><h3>Input Manual</h3><p>Isi detail pengeluaran dan lampirkan bukti</p></div></div>
     
     <div class="form-group">
       <label class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
@@ -1723,6 +1728,7 @@
   </div>
 </div>
 
-<script src="app.js?v=20261209_0950"></script>
+<script src="voice-parser.js?v=20261210_voice57"></script>
+<script src="app.js?v=20261210_voice57"></script>
 </body>
 </html>
