@@ -1538,7 +1538,7 @@ async function loadStDetail(stId) {
         startX = e.clientX;
         startY = e.clientY;
       });
-      calContainer.addEventListener('mouseup', (e) => {
+      window.addEventListener('mouseup', (e) => {
         if (!trackingMouse) return;
         trackingMouse = false;
         const dx = e.clientX - startX;
@@ -1546,7 +1546,6 @@ async function loadStDetail(stId) {
         if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy)) return;
         stepExtendMonth(dx < 0 ? 1 : -1);
       });
-      calContainer.addEventListener('mouseleave', () => { trackingMouse = false; });
     }
 
     stDateBadgeEl.addEventListener('click', async () => {
@@ -10232,7 +10231,8 @@ function initGlobalModalSwipeGestures() {
       isSwipeStartedOnDateGrid = Boolean(
         e.target.closest('#interactive-date-grid') ||
         e.target.closest('#modal-date-picker .calendar-box') ||
-        e.target.closest('#split-calendar-container')
+        e.target.closest('#split-calendar-container') ||
+        e.target.closest('#extend-calendar-container')
       );
     }, { passive: true });
 
@@ -10280,8 +10280,8 @@ function initGlobalModalSwipeGestures() {
         return;
       }
 
-      // KASUS KHUSUS MODAL KALENDER BULK: lindungi swipe ganti bulan agar tidak menutup modal Catat
-      if (overlay.id === 'modal-camera' && isSwipeStartedOnDateGrid) {
+      // KASUS KHUSUS MODAL KALENDER BULK & EXTEND ST: lindungi swipe ganti bulan agar tidak menutup modal
+      if ((overlay.id === 'modal-camera' || overlay.id === 'modal-extend-st') && isSwipeStartedOnDateGrid) {
         if (isVerticalPullDown) {
           closeModal(overlay.id);
         }
