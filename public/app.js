@@ -1490,26 +1490,63 @@ async function loadStDetail(stId) {
       }
     };
 
-    // Swipe gesture untuk pindah bulan (kiri = bulan berikutnya, kanan = bulan sebelumnya)
+    const animateExtendGrid = (direction) => {
+      const gridEl = document.getElementById('extend-cal-grid');
+      if (!gridEl || typeof gridEl.animate !== 'function') return;
+      const offset = direction > 0 ? 28 : -28;
+      gridEl.animate(
+        [
+          { opacity: 0.45, transform: `translateX(${offset}px)` },
+          { opacity: 1, transform: 'translateX(0)' }
+        ],
+        { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+    };
+
+    const stepExtendMonth = (delta) => {
+      extendCalMonth += delta;
+      if (extendCalMonth > 11) { extendCalMonth = 0; extendCalYear++; }
+      else if (extendCalMonth < 0) { extendCalMonth = 11; extendCalYear--; }
+      renderExtendCalendar();
+      animateExtendGrid(delta);
+    };
+
+    // Swipe gesture (touch & mouse drag) untuk pindah bulan (kiri = bulan berikutnya, kanan = bulan sebelumnya)
     const calContainer = document.getElementById('extend-calendar-container');
     if (calContainer && !calContainer.dataset.swipeBound) {
       calContainer.dataset.swipeBound = '1';
-      let touchStartX = 0;
+      let startX = 0;
+      let startY = 0;
+      let trackingMouse = false;
+
       calContainer.addEventListener('touchstart', (e) => {
-        touchStartX = e.changedTouches[0].clientX;
+        if (!e.changedTouches?.length) return;
+        startX = e.changedTouches[0].clientX;
+        startY = e.changedTouches[0].clientY;
       }, { passive: true });
       calContainer.addEventListener('touchend', (e) => {
-        const diff = e.changedTouches[0].clientX - touchStartX;
-        if (Math.abs(diff) < 40) return;
-        if (diff < 0) {
-          extendCalMonth++;
-          if (extendCalMonth > 11) { extendCalMonth = 0; extendCalYear++; }
-        } else {
-          extendCalMonth--;
-          if (extendCalMonth < 0) { extendCalMonth = 11; extendCalYear--; }
-        }
-        renderExtendCalendar();
+        if (!e.changedTouches?.length) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        if (Math.abs(dx) < 36 || Math.abs(dx) <= Math.abs(dy)) return;
+        stepExtendMonth(dx < 0 ? 1 : -1);
       }, { passive: true });
+
+      calContainer.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        trackingMouse = true;
+        startX = e.clientX;
+        startY = e.clientY;
+      });
+      calContainer.addEventListener('mouseup', (e) => {
+        if (!trackingMouse) return;
+        trackingMouse = false;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy)) return;
+        stepExtendMonth(dx < 0 ? 1 : -1);
+      });
+      calContainer.addEventListener('mouseleave', () => { trackingMouse = false; });
     }
 
     stDateBadgeEl.addEventListener('click', async () => {
@@ -1536,16 +1573,8 @@ async function loadStDetail(stId) {
 
     const prevBtn = document.getElementById('extend-cal-prev');
     const nextBtn = document.getElementById('extend-cal-next');
-    if (prevBtn) prevBtn.onclick = () => {
-      extendCalMonth--;
-      if (extendCalMonth < 0) { extendCalMonth = 11; extendCalYear--; }
-      renderExtendCalendar();
-    };
-    if (nextBtn) nextBtn.onclick = () => {
-      extendCalMonth++;
-      if (extendCalMonth > 11) { extendCalMonth = 0; extendCalYear++; }
-      renderExtendCalendar();
-    };
+    if (prevBtn) prevBtn.onclick = () => stepExtendMonth(-1);
+    if (nextBtn) nextBtn.onclick = () => stepExtendMonth(1);
 
     const saveExtendBtn = document.getElementById('btn-save-extend-st');
     if (saveExtendBtn) {

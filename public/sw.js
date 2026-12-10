@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v70-settings-refresh';
+const CACHE_NAME = 'st-bp-v71-extend-swipe';
 const APP_SHELL = [
   './',
   './index.html',
