@@ -132,7 +132,11 @@ window.compressReceiptImage = compressReceiptImage;
     } catch {}
     if (!offlineKeyRequest) {
       offlineKeyRequest = (async () => {
-        const res = await window.fetch('/api/auth/session');
+        const res = await window.fetch('/api/auth/session', {
+          signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(5000)
+            : undefined
+        });
         if (!res.ok) return null;
         const { offlineKey } = await res.json();
         if (window.getStSession()?.id !== session.id) return null;
@@ -1066,7 +1070,13 @@ async function loadInitialData() {
           if (!res.ok) return null;
           return res.json();
         })();
-    if (!rawList) return;
+    if (!rawList) {
+      const badgeEl = document.getElementById('st-number-badge');
+      if (badgeEl && badgeEl.textContent === 'Memuat ST...') badgeEl.textContent = 'Belum ada ST';
+      const dateEl = document.getElementById('st-date-badge');
+      if (dateEl && dateEl.textContent === 'Memuat...') dateEl.textContent = '—';
+      return;
+    }
     const list = Array.isArray(rawList) ? rawList : [];
     cachedStPickerList = list;
     const savedSelection = window.getStSetting('st_selected_id');
@@ -1101,6 +1111,12 @@ async function loadInitialData() {
     }
   } catch (err) {
     console.error('Error load initial ST:', err);
+    const badgeEl = document.getElementById('st-number-badge');
+    if (badgeEl && badgeEl.textContent === 'Memuat ST...') badgeEl.textContent = 'Gagal memuat ST';
+    const titleEl = document.getElementById('st-title-display');
+    if (titleEl && /memuat/i.test(titleEl.textContent || '')) titleEl.textContent = 'Ketuk Daftar ST atau Muat Ulang';
+    try { await checkUnassignedExpenses(); } catch {}
+    try { renderStHierarchy(); } catch {}
   }
 }
 
@@ -5640,25 +5656,43 @@ function setupEventListeners() {
   });
 
   // ST Picker Handlers (Inline Page)
-  document.getElementById('btn-st-list').onclick = async () => {
+  document.getElementById('btn-pwa-refresh')?.addEventListener('click', async () => {
     try {
-      const [stRes, pengRes] = await Promise.all([
-        fetch('/api/st'),
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await reg?.update().catch(() => {});
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch {}
+    window.location.reload();
+  });
+
+  document.getElementById('btn-st-list').onclick = async () => {
+    renderStPickerList(Array.isArray(cachedStPickerList) ? cachedStPickerList : []);
+    if (typeof filterStPicker === 'function') filterStPicker(currentStMainTab);
+    showInlinePage('st');
+    try {
+      const [sts, pengRes] = await Promise.all([
+        window.stOffline
+          ? window.stOffline.fetchJsonWithCache('/api/st', 'st_list').then(r => r.data)
+          : fetch('/api/st').then(async (r) => {
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              return r.json();
+            }),
         fetch('/api/pengajuan-st').catch(() => null)
       ]);
-      const sts = await stRes.json();
       if (pengRes && pengRes.ok) {
         const pengData = await pengRes.json();
         cachedPengajuanList = Array.isArray(pengData.items) ? pengData.items : [];
         pengajuanProfileCache = pengData.profile || null;
         pengajuanFormSchemaCache = pengData.form_schema || null;
       }
-      renderStPickerList(sts);
+      renderStPickerList(Array.isArray(sts) ? sts : []);
       if (typeof filterStPicker === 'function') filterStPicker(currentStMainTab);
-      showInlinePage('st');
-    } catch(e) {
-      alert('Gagal memuat daftar ST');
-    }
+    } catch {}
   };
 
   document.getElementById('btn-open-pengajuan-form')?.addEventListener('click', () => {
@@ -7221,7 +7255,10 @@ function setupEventListeners() {
       const res = await fetch('/api/wo/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
+        body: JSON.stringify({}),
+        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(90000)
+          : undefined
       });
 
       const data = await res.json();
@@ -7229,6 +7266,9 @@ function setupEventListeners() {
       if (!res.ok || data.error) {
         throw new Error(data.error || 'Gagal sinkronisasi');
       }
+
+      if (Array.isArray(data.surat_tugas)) cachedStPickerList = data.surat_tugas;
+      if (Array.isArray(data.pengajuan_st)) cachedPengajuanList = data.pengajuan_st;
 
       statusBox.style.background = '#dcfce7';
       statusBox.style.color = '#15803d';
@@ -7272,10 +7312,14 @@ function setupEventListeners() {
       }, 1500);
 
     } catch (err) {
+      const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      const errMsg = isTimeout
+        ? 'Waktu sinkronisasi habis (>90 detik). Server portal BP sedang lambat, silakan coba lagi.'
+        : (err.message || 'Gagal sinkronisasi');
       statusBox.style.background = '#fee2e2';
       statusBox.style.color = '#dc2626';
-      statusBox.innerText = `❌ Error: ${err.message}`;
-      if (gotoSettingsBtn && /kredensial|login|sesi|password|expired|ditolak/i.test(err.message || '')) {
+      statusBox.innerText = `❌ Error: ${errMsg}`;
+      if (gotoSettingsBtn && /kredensial|login|sesi|password|expired|ditolak/i.test(errMsg)) {
         gotoSettingsBtn.style.display = 'block';
       }
     } finally {
@@ -7505,14 +7549,23 @@ function renderStPickerList(sts) {
   }
 
   if (filteredSts.length === 0 && !showNonStCard) {
+    const declaredCount = cachedStPickerList.filter(st => isStFinished(st)).length;
     let emptyMsg = 'Belum ada Surat Tugas tersimpan.';
-    if (currentStFilter === 'active') emptyMsg = 'Semua Surat Tugas sudah selesai dideklarasikan.';
+    if (currentStFilter === 'active') {
+      emptyMsg = declaredCount > 0
+        ? `Tidak ada ST Open (${declaredCount} ST sudah selesai di tab Close).`
+        : 'Belum ada Surat Tugas Open.';
+    }
     if (currentStFilter === 'declared') emptyMsg = 'Belum ada ST yang selesai deklarasi.';
+    const switchCloseBtn = (currentStFilter === 'active' && declaredCount > 0)
+      ? `<button type="button" onclick="setDeklarasiSubFilter('declared')" style="margin-top:10px; border:0; background:var(--bp-orange); color:#fff; font-size:12px; font-weight:800; padding:8px 14px; border-radius:10px; cursor:pointer;">Lihat ${declaredCount} ST di Close</button>`
+      : '';
     container.innerHTML = `
       <div style="padding:24px 16px; text-align:center; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:14px; margin:8px 0;">
         <div style="font-size:28px; margin-bottom:8px;">📭</div>
         <div style="font-weight:750; font-size:13px; color:#334155; margin-bottom:4px;">${emptyMsg}</div>
         <div style="color:var(--muted); font-size:11.5px; line-height:1.4;">Gunakan tombol "🔄 Sync" untuk mengambil data terbaru dari portal BP.</div>
+        ${switchCloseBtn}
       </div>
     `;
     return;

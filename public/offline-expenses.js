@@ -70,6 +70,11 @@
       return Promise.resolve(null);
     }
     dbPromise = new Promise((resolve) => {
+      const fallbackTimer = setTimeout(() => resolve(null), 2000);
+      const finish = (val) => {
+        clearTimeout(fallbackTimer);
+        resolve(val);
+      };
       try {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = (event) => {
@@ -87,12 +92,12 @@
         };
         req.onsuccess = () => {
           req.result.onversionchange = () => req.result.close();
-          resolve(req.result);
+          finish(req.result);
         };
-        req.onerror = () => resolve(null);
-        req.onblocked = () => resolve(null);
+        req.onerror = () => finish(null);
+        req.onblocked = () => finish(null);
       } catch {
-        resolve(null);
+        finish(null);
       }
     });
     return dbPromise;
