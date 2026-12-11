@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v77-modern-dialog-extend-link';
+const CACHE_NAME = 'st-bp-v78-modern-st-picker-auto-link';
 const APP_SHELL = [
   './',
   './index.html',

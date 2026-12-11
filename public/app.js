@@ -7494,6 +7494,9 @@ function setupEventListeners() {
   document.getElementById('btn-open-staging-modal')?.addEventListener('click', openStagingModal);
   document.getElementById('btn-close-staging')?.addEventListener('click', () => closeModal('modal-staging'));
   document.getElementById('btn-submit-staging-assign')?.addEventListener('click', submitStagingAssign);
+  document.getElementById('btn-staging-auto-link')?.addEventListener('click', autoLinkStagingExpenses);
+  document.getElementById('staging-st-picker-btn')?.addEventListener('click', openStagingStPicker);
+  document.getElementById('btn-close-staging-picker')?.addEventListener('click', () => closeModal('modal-staging-st-picker'));
 
   // Sync WO & ST Bina Pertiwi Handlers (Read-only akun; ganti akun satu pintu di menu Pengaturan)
   const btnSyncBp = document.getElementById('btn-sync-bp');
@@ -10876,6 +10879,239 @@ function fmtStagingPeriod(st) {
   return formatShortDate(st.start_date || st.end_date) || '-';
 }
 
+function countUnassignedMatchingSt(st) {
+  if (!st || !st.start_date || !st.end_date) return 0;
+  return unassignedExpensesList.filter(item => {
+    const numericId = Number(item?.id);
+    return Number.isInteger(numericId) && numericId > 0
+      && item.date >= st.start_date && item.date <= st.end_date
+      && !window.getDeclaredDateInfo?.(item.date);
+  }).length;
+}
+
+function syncStagingPickerButton() {
+  const btn = document.getElementById('staging-st-picker-btn');
+  const numEl = document.getElementById('staging-st-picker-number');
+  const metaEl = document.getElementById('staging-st-picker-meta');
+  if (!btn) return;
+
+  if (!stagingTargetSt) {
+    btn.disabled = true;
+    if (numEl) numEl.textContent = 'Tidak ada ST Open';
+    if (metaEl) metaEl.textContent = 'Sinkronkan data ST dari portal BP';
+    return;
+  }
+
+  btn.disabled = false;
+  if (numEl) numEl.textContent = stagingTargetSt.st_number;
+  if (metaEl) {
+    const matches = countUnassignedMatchingSt(stagingTargetSt);
+    metaEl.textContent = matches > 0
+      ? `${fmtStagingPeriod(stagingTargetSt)} · ${matches} nota cocok`
+      : `${fmtStagingPeriod(stagingTargetSt)} · ketuk untuk ganti ST`;
+  }
+}
+
+function buildStagingAutoPlan() {
+  const openSts = getStagingOpenStList();
+  const groups = new Map();
+  let afterEnd = 0;
+  let beforeStart = 0;
+  let locked = 0;
+  const earliestStart = openSts.reduce((min, s) => (s.start_date && (!min || s.start_date < min) ? s.start_date : min), null);
+  const latestEnd = openSts.reduce((max, s) => (s.end_date && (!max || s.end_date > max) ? s.end_date : max), null);
+
+  unassignedExpensesList.forEach(item => {
+    const numericId = Number(item?.id);
+    if (item?._offlineQueueId || !Number.isInteger(numericId) || numericId <= 0) return;
+    if (window.getDeclaredDateInfo?.(item.date)) { locked++; return; }
+
+    const matched = openSts.find(s =>
+      s.start_date && s.end_date && item.date >= s.start_date && item.date <= s.end_date
+    );
+    if (matched) {
+      if (!groups.has(matched.id)) groups.set(matched.id, { st: matched, items: [] });
+      groups.get(matched.id).items.push(item);
+    } else if (latestEnd && item.date > latestEnd) {
+      afterEnd++;
+    } else if (earliestStart && item.date < earliestStart) {
+      beforeStart++;
+    }
+  });
+
+  return { groups, afterEnd, beforeStart, locked };
+}
+
+function syncAutoLinkButton() {
+  const btn = document.getElementById('btn-staging-auto-link');
+  if (!btn || btn.dataset.loading === '1') return;
+  const plan = buildStagingAutoPlan();
+  const total = Array.from(plan.groups.values()).reduce((sum, g) => sum + g.items.length, 0);
+  btn.disabled = total === 0;
+  btn.innerHTML = `<span aria-hidden="true">⚡</span> Otomatis${total > 0 ? ` (${total})` : ''}`;
+}
+
+function renderStagingPickerList() {
+  const list = document.getElementById('staging-picker-list');
+  const sub = document.getElementById('staging-picker-sub');
+  if (!list) return;
+  const openSts = getStagingOpenStList();
+
+  if (sub) sub.textContent = openSts.length > 0
+    ? `${openSts.length} ST Open tersedia`
+    : 'Tidak ada ST Open';
+
+  if (openSts.length === 0) {
+    list.innerHTML = '<div class="staging-empty-sub">Belum ada Surat Tugas Open. Sinkronkan data ST dari portal BP terlebih dahulu.</div>';
+    return;
+  }
+
+  list.innerHTML = openSts.map(st => {
+    const matches = countUnassignedMatchingSt(st);
+    const selected = stagingTargetSt && Number(stagingTargetSt.id) === Number(st.id);
+    return `
+      <button type="button" class="st-picker-item ${selected ? 'is-selected' : ''}" data-st-picker-id="${Number(st.id)}">
+        <span class="st-picker-item-copy">
+          <span class="st-picker-item-top">
+            <span class="st-picker-item-number">${escapeHtml(st.st_number)}</span>
+            <span class="st-picker-match ${matches === 0 ? 'is-zero' : ''}">${matches} nota cocok</span>
+          </span>
+          ${st.title ? `<span class="st-picker-item-title">${escapeHtml(st.title)}</span>` : ''}
+          <span class="st-picker-item-period">${escapeHtml(fmtStagingPeriod(st))}</span>
+        </span>
+        <span class="st-picker-check" aria-hidden="true">${selected ? '✓' : ''}</span>
+      </button>
+    `;
+  }).join('');
+
+  list.querySelectorAll('[data-st-picker-id]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const stId = Number(btn.dataset.stPickerId);
+      const stSelect = document.getElementById('staging-st-select');
+      if (stSelect) stSelect.value = String(stId);
+      closeModal('modal-staging-st-picker');
+      await loadStagingTargetSt(stId);
+    });
+  });
+}
+
+function openStagingStPicker() {
+  renderStagingPickerList();
+  openModal('modal-staging-st-picker');
+}
+
+async function autoLinkStagingExpenses() {
+  if (navigator.onLine === false) {
+    await showAppAlert({
+      title: 'Butuh Koneksi Internet',
+      message: 'Penautan otomatis membutuhkan koneksi internet.',
+      tone: 'warning'
+    });
+    return;
+  }
+
+  const plan = buildStagingAutoPlan();
+  const groupList = Array.from(plan.groups.values());
+  const total = groupList.reduce((sum, g) => sum + g.items.length, 0);
+  const unmatched = plan.afterEnd + plan.beforeStart + plan.locked;
+
+  if (total === 0) {
+    let message = 'Tidak ada nota yang tanggalnya cocok dengan periode ST Open, jadi tidak ada yang ditautkan.';
+    if (plan.afterEnd > 0) {
+      message = `Semua nota bertanggal setelah periode ST Open (${plan.afterEnd} nota). Gunakan tombol Extend & Tautkan pada ST tujuan lebih dulu.`;
+    } else if (plan.beforeStart > 0) {
+      message = `Semua nota bertanggal sebelum periode ST Open (${plan.beforeStart} nota). Periksa tanggal nota — biasanya tahun pada tanggal salah.`;
+    }
+    await showAppAlert({
+      title: 'Tidak Ada Nota yang Cocok',
+      message,
+      tone: 'info'
+    });
+    return;
+  }
+
+  const groupSummary = groupList
+    .slice(0, 4)
+    .map(g => `${g.st.st_number} · ${g.items.length} nota`)
+    .join('  |  ');
+
+  const confirmed = await showAppConfirm({
+    title: 'Tautkan Otomatis?',
+    message: `${total} nota akan ditautkan otomatis ke ST yang periodenya cocok (${groupList.length} ST).${unmatched > 0 ? ` ${unmatched} nota tanpa ST cocok tetap di Non-ST.` : ''}`,
+    meta: groupSummary + (groupList.length > 4 ? `  |  +${groupList.length - 4} ST lain` : ''),
+    tone: 'info',
+    confirmText: 'Tautkan Otomatis',
+    cancelText: 'Batal'
+  });
+  if (!confirmed) return;
+
+  const autoBtn = document.getElementById('btn-staging-auto-link');
+  if (autoBtn) {
+    autoBtn.dataset.loading = '1';
+    autoBtn.disabled = true;
+    autoBtn.innerHTML = '<span aria-hidden="true">⚡</span> Menautkan...';
+  }
+
+  let linkedCount = 0;
+  const failures = [];
+
+  try {
+    for (const group of groupList) {
+      const res = await fetch('/api/expenses/assign-to-st', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          st_id: group.st.id,
+          expense_ids: group.items.map(item => Number(item.id))
+        })
+      });
+      const result = await res.json().catch(() => ({}));
+      if (res.ok && result.success) {
+        linkedCount += Number(result.count) || group.items.length;
+      } else {
+        failures.push(`${group.st.st_number}: ${result.error || 'gagal'}`);
+      }
+    }
+
+    await checkUnassignedExpenses();
+    if (stagingTargetSt) await loadStagingTargetSt(stagingTargetSt.id);
+    if (window.isViewingNonSt) {
+      await loadNonStDetail();
+    } else if (currentSt) {
+      await loadStDetail(currentSt.id);
+    }
+
+    if (linkedCount > 0) {
+      showRealtimeToast(`${linkedCount} nota ditautkan otomatis`, 'success');
+    }
+
+    if (failures.length > 0 || unmatched > 0) {
+      const notes = [];
+      if (plan.afterEnd > 0) notes.push(`${plan.afterEnd} nota melewati akhir periode ST (pakai Extend & Tautkan).`);
+      if (plan.beforeStart > 0) notes.push(`${plan.beforeStart} nota sebelum periode ST (cek tanggal/tahun nota).`);
+      if (plan.locked > 0) notes.push(`${plan.locked} nota terkunci karena sudah dideklarasikan.`);
+      if (failures.length > 0) notes.push(...failures);
+      await showAppAlert({
+        title: linkedCount > 0 ? 'Sebagian Nota Ditautkan' : 'Gagal Menautkan',
+        message: `${linkedCount > 0 ? `${linkedCount} nota berhasil ditautkan. ` : ''}${notes.join(' ')}`,
+        tone: linkedCount > 0 ? 'warning' : 'danger'
+      });
+    }
+  } catch (err) {
+    console.error('Error auto link staging:', err);
+    await showAppAlert({
+      title: 'Koneksi Bermasalah',
+      message: 'Terjadi kesalahan koneksi saat menautkan otomatis.',
+      tone: 'danger'
+    });
+  } finally {
+    if (autoBtn) {
+      delete autoBtn.dataset.loading;
+      syncAutoLinkButton();
+    }
+  }
+}
+
 function getStagingItemState(item) {
   const numericId = Number(item?.id);
   if (item?._offlineQueueId || !Number.isInteger(numericId) || numericId <= 0) {
@@ -11055,6 +11291,7 @@ async function loadStagingTargetSt(stId) {
     stagingTargetDateSet = new Set();
     if (targetLabel) targetLabel.textContent = 'Tidak ada ST Open';
     if (periodChip) periodChip.textContent = 'Tidak ada ST Open';
+    syncStagingPickerButton();
     selectEligibleStagingItems();
     renderStagingExtendCallout();
     renderStagingItems();
@@ -11064,6 +11301,7 @@ async function loadStagingTargetSt(stId) {
 
   if (targetLabel) targetLabel.textContent = `${target.st_number} - ${target.title || ''}`;
   if (periodChip) periodChip.textContent = fmtStagingPeriod(target);
+  syncStagingPickerButton();
 
   // Baseline langsung dari start_date..end_date agar UI responsif seketika
   stagingTargetDateSet = expandStagingDateRange(target.start_date, target.end_date);
@@ -11104,6 +11342,7 @@ async function loadStagingTargetSt(stId) {
       stagingOccupiedRanges = occRes.occupied;
     }
 
+    syncStagingPickerButton();
     selectEligibleStagingItems();
     renderStagingExtendCallout();
     renderStagingItems();
@@ -11465,11 +11704,14 @@ function renderStagingItems() {
           });
         }
       } else if (state.reason === 'before-start') {
-        await showAppAlert({
+        const fixDate = await showAppConfirm({
           title: 'Sebelum Tanggal Mulai ST',
-          message: `Tanggal pengeluaran (${formatFullDate(item.date)}) lebih awal dari tanggal mulai ST ${stagingTargetSt.st_number} (${formatFullDate(stagingTargetSt.start_date)}). Pilih ST lain yang sesuai atau ubah tanggal nota.`,
-          tone: 'info'
+          message: `Tanggal nota ${formatFullDate(item.date)} lebih awal dari mulai ST ${stagingTargetSt.st_number} (${formatFullDate(stagingTargetSt.start_date)}). Periksa apakah tahun pada tanggal nota salah, atau pilih ST lain yang periodenya cocok.`,
+          tone: 'warning',
+          confirmText: 'Ubah Tanggal Nota',
+          cancelText: 'Tutup'
         });
+        if (fixDate) openEditExpenseModal(item.id);
       } else if (state.reason === 'offline') {
         await showAppAlert({
           title: 'Menunggu Sinkronisasi',
@@ -11537,6 +11779,7 @@ function updateStagingSum() {
     submitBtn.disabled = !stagingTargetSt || count === 0;
     submitBtn.textContent = count > 0 ? `Tautkan (${count})` : 'Tautkan ke ST';
   }
+  syncAutoLinkButton();
 }
 
 async function submitStagingAssign() {

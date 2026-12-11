@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261211_staging1" />
+  <link rel="stylesheet" href="style.css?v=20261211_picker1" />
   <link rel="stylesheet" href="surat-tugas.css?v=20261210_offline1" />
 </head>
 <body>
@@ -1678,9 +1678,22 @@
         <label for="staging-st-select" class="staging-target-label">Surat Tugas Tujuan</label>
         <span class="staging-period-chip" id="staging-st-period-chip">-</span>
       </div>
-      <div class="staging-select-wrap">
-        <select id="staging-st-select" class="staging-st-select" aria-label="Pilih Surat Tugas tujuan"></select>
-        <span class="staging-select-chevron" aria-hidden="true">▾</span>
+      <div class="staging-select-wrap is-modern">
+        <select id="staging-st-select" class="staging-st-select sr-only" aria-hidden="true" tabindex="-1"></select>
+        <button type="button" id="staging-st-picker-btn" class="staging-st-picker-btn" aria-haspopup="dialog" aria-controls="modal-staging-st-picker">
+          <span class="staging-st-picker-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
+              <rect x="9" y="3" width="6" height="4" rx="1"/>
+              <path d="M9 12h6M9 16h4"/>
+            </svg>
+          </span>
+          <span class="staging-st-picker-copy">
+            <span id="staging-st-picker-number" class="staging-st-picker-number">Pilih Surat Tugas</span>
+            <span id="staging-st-picker-meta" class="staging-st-picker-meta">Ketuk untuk memilih ST tujuan</span>
+          </span>
+          <span class="staging-st-picker-chevron" aria-hidden="true">&rsaquo;</span>
+        </button>
       </div>
       <div id="staging-target-st-name" class="sr-only">-</div>
     </div>
@@ -1703,8 +1716,28 @@
 
     <div class="staging-footer">
       <button type="button" class="staging-btn staging-btn--secondary" id="btn-close-staging">Tutup</button>
+      <button type="button" class="staging-btn staging-btn--auto" id="btn-staging-auto-link" title="Tautkan semua nota yang tanggalnya cocok dengan ST Open">
+        <span aria-hidden="true">⚡</span> Otomatis
+      </button>
       <button type="button" class="staging-btn staging-btn--primary" id="btn-submit-staging-assign">Tautkan ke ST</button>
     </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL PILIH ST (MODERN PICKER) ==================== -->
+<div class="modal-overlay" id="modal-staging-st-picker" role="dialog" aria-modal="true" aria-labelledby="staging-picker-title">
+  <div class="modal-sheet staging-picker-sheet">
+    <div class="modal-handle"></div>
+    <div class="staging-picker-head">
+      <div>
+        <h3 id="staging-picker-title" class="staging-picker-title">Pilih Surat Tugas</h3>
+        <p class="staging-picker-sub">Hanya ST Open yang bisa menerima nota</p>
+      </div>
+      <button type="button" class="staging-close-btn" id="btn-close-staging-picker" aria-label="Tutup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="staging-picker-list" class="staging-picker-list"></div>
   </div>
 </div>
 
@@ -1790,6 +1823,6 @@
 
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="app.js?v=20261211_staging2"></script>
+<script src="app.js?v=20261211_picker1"></script>
 </body>
 </html>

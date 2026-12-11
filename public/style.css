@@ -5814,3 +5814,100 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
   color: #ffffff;
   box-shadow: 0 6px 16px rgba(220, 38, 38, 0.22);
 }
+
+/* ===== Modern ST Picker (staging) ===== */
+.staging-select-wrap.is-modern { display: block; }
+.staging-st-picker-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 1.5px solid #dbe3ee;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f7f9fd 100%);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+.staging-st-picker-btn:active { transform: scale(0.995); }
+.staging-st-picker-btn:focus-visible {
+  outline: none;
+  border-color: var(--bp-orange);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.staging-st-picker-btn:disabled { opacity: 0.65; cursor: default; }
+.staging-st-picker-icon {
+  width: 36px; height: 36px; flex: 0 0 36px;
+  border-radius: 11px;
+  display: flex; align-items: center; justify-content: center;
+  background: #eaf2ff; color: #0067c9;
+}
+.staging-st-picker-icon svg { width: 18px; height: 18px; }
+.staging-st-picker-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.staging-st-picker-number {
+  font-size: 13px; font-weight: 800; color: #0f172a;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.staging-st-picker-meta {
+  font-size: 11px; color: #64748b; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.staging-st-picker-chevron {
+  font-size: 22px; line-height: 1; color: #94a3b8; font-weight: 700; margin-left: 2px;
+}
+
+.staging-picker-sheet {
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+}
+.staging-picker-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 2px 2px 10px; }
+.staging-picker-title { margin: 0; font-size: 17px; font-weight: 800; color: #0f172a; letter-spacing: -0.2px; }
+.staging-picker-sub { margin: 3px 0 0; font-size: 11.5px; color: #64748b; font-weight: 600; }
+.staging-picker-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; padding: 2px; }
+.staging-picker-item {
+  width: 100%;
+  display: flex; align-items: center; gap: 11px;
+  padding: 12px;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.staging-picker-item:active { background: #f8fafc; }
+.staging-picker-item.is-selected {
+  border-color: #0067c9;
+  background: #f0f7ff;
+  box-shadow: 0 0 0 2px rgba(0, 103, 201, 0.12);
+}
+.staging-picker-item-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.staging-picker-item-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.staging-picker-item-number { font-size: 13px; font-weight: 800; color: #0f172a; }
+.staging-picker-item-title {
+  font-size: 11.5px; color: #64748b; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.staging-picker-item-period { font-size: 11px; color: #475569; font-weight: 650; font-variant-numeric: tabular-nums; }
+.staging-picker-match {
+  flex: 0 0 auto;
+  font-size: 10.5px; font-weight: 800;
+  padding: 3px 8px; border-radius: 999px;
+  background: #e8f7ee; color: #067647; border: 1px solid #bbf7d0;
+  white-space: nowrap;
+}
+.staging-picker-match.is-zero { background: #f1f5f9; color: #64748b; border-color: #e2e8f0; }
+.staging-picker-check {
+  width: 20px; height: 20px; flex: 0 0 20px;
+  border-radius: 999px; border: 2px solid #cbd5e1;
+  display: flex; align-items: center; justify-content: center;
+  color: #ffffff; font-size: 12px;
+}
+.staging-picker-item.is-selected .staging-picker-check { background: #0067c9; border-color: #0067c9; }
+
+.staging-footer { grid-template-columns: 0.9fr 0.9fr 1.4fr; }
+.staging-btn--auto { border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; font-weight: 750; }
+.staging-btn--auto:disabled { opacity: 0.55; }
