@@ -5959,3 +5959,39 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
 .date-fix-actions { padding-top: 10px; margin-top: 2px; }
 .date-fix-body { padding-bottom: 2px; }
 .date-fix-hint { margin-top: 6px; }
+
+/* ===== Date picker: lompat bulan/tahun + chip cepat ===== */
+.cal-month-btn {
+  margin-top: 4px;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 9px; border-radius: 9px;
+  border: 1px solid #dbe8fb; background: #f2f7ff; color: #0067c9;
+  font-size: 12px; font-weight: 800; letter-spacing: -0.1px; cursor: pointer;
+}
+.cal-month-btn:active { background: #e6f0ff; }
+.cal-month-btn::after { content: '▾'; font-size: 9px; opacity: 0.8; margin-left: 1px; }
+.cal-jump-panel {
+  margin: 2px 0 8px; padding: 10px;
+  border-radius: 14px; background: #f8fbff; border: 1px solid #e2ecf9;
+}
+.cal-jump-year { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 8px; }
+.cal-year-nav {
+  width: 30px; height: 30px; border-radius: 9px; border: 1px solid #e2e8f0;
+  background: #ffffff; color: #334155; font-weight: 800; font-size: 14px; cursor: pointer;
+}
+.cal-year-label { font-size: 15px; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; min-width: 44px; text-align: center; }
+.cal-jump-months { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.cal-jump-month {
+  height: 34px; border-radius: 10px; border: 1px solid #e2e8f0; background: #ffffff;
+  font-size: 11.5px; font-weight: 700; color: #475569; cursor: pointer;
+}
+.cal-jump-month.is-selected { background: #0067c9; border-color: #0067c9; color: #ffffff; }
+.cal-quick-row { display: flex; gap: 8px; margin: 8px 0 2px; flex-wrap: wrap; }
+.cal-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 11px; border-radius: 999px;
+  border: 1px solid #e2e8f0; background: #ffffff; color: #334155;
+  font-size: 11px; font-weight: 750; cursor: pointer;
+}
+.cal-chip svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cal-chip:active { background: #f1f5f9; }

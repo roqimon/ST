@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261211_revert2" />
+  <link rel="stylesheet" href="style.css?v=20261211_caljump1" />
   <link rel="stylesheet" href="surat-tugas.css?v=20261210_offline1" />
 </head>
 <body>
@@ -1567,14 +1567,36 @@
   <div class="modal-sheet" style="padding-bottom: 20px; max-height: 85vh; display: flex; flex-direction: column;">
     <div class="modal-handle"></div>
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-      <div>
+      <div style="min-width:0;">
         <h3 style="font-size: 16px; font-weight: 850; margin:0;">📅 Pilih Tanggal Dinas</h3>
-        <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;" id="calendar-month-year">September 2026</div>
+        <button type="button" id="calendar-month-year" class="cal-month-btn" aria-haspopup="true" aria-expanded="false">Desember 2026</button>
       </div>
       <div style="display:flex; align-items:center; gap:6px;">
         <button type="button" id="btn-cal-prev" style="width:32px; height:32px; border-radius:50%; border:1px solid var(--line); background:#fff; font-size:14px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; color:var(--ink);">‹</button>
         <button type="button" id="btn-cal-next" style="width:32px; height:32px; border-radius:50%; border:1px solid var(--line); background:#fff; font-size:14px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; color:var(--ink);">›</button>
       </div>
+    </div>
+
+    <!-- Panel lompat bulan & tahun -->
+    <div id="calendar-jump-panel" class="cal-jump-panel" style="display:none;">
+      <div class="cal-jump-year">
+        <button type="button" class="cal-year-nav" id="cal-year-prev" aria-label="Tahun sebelumnya">‹</button>
+        <span id="cal-year-label" class="cal-year-label">2026</span>
+        <button type="button" class="cal-year-nav" id="cal-year-next" aria-label="Tahun berikutnya">›</button>
+      </div>
+      <div id="cal-jump-months" class="cal-jump-months"></div>
+    </div>
+
+    <!-- Chip pintas -->
+    <div class="cal-quick-row">
+      <button type="button" class="cal-chip" id="cal-chip-today">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M8 3v3M16 3v3M3 9.5h18"/><path d="M8.5 14h2M13.5 14h2M8.5 17.5h2"/></svg>
+        Hari ini
+      </button>
+      <button type="button" class="cal-chip" id="cal-chip-st">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 3v4M16 3v4M4 9h16"/></svg>
+        Ke periode ST
+      </button>
     </div>
 
     <!-- Kalender 7 Kolom (Min, Sen, Sel, Rab, Kam, Jum, Sab) -->
@@ -1842,6 +1864,6 @@
 
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="app.js?v=20261211_revert2"></script>
+<script src="app.js?v=20261211_caljump1"></script>
 </body>
 </html>

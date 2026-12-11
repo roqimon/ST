@@ -800,6 +800,17 @@ async function refreshActiveViewAfterExpenseChange() {
 }
 
 async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
+  if (fields && fields.date) {
+    try {
+      const guardedDate = await guardSuspiciousExpenseDate(fields.date);
+      if (guardedDate && guardedDate !== fields.date) {
+        fields.date = guardedDate;
+        if (meta && typeof meta === 'object') meta.date = guardedDate;
+      }
+    } catch (guardErr) {
+      console.warn('Date guard failed:', guardErr);
+    }
+  }
   if (window.stOffline) {
     const result = await window.stOffline.submitExpense({ endpoint, fields, receiptFile, meta });
     if (result.queued) {
@@ -2022,6 +2033,86 @@ let calendarViewYear = null;
 let calendarViewMonth = null;
 let datePickerTarget = 'quick'; // 'quick', 'edit-expense', or 'manual'
 
+let calendarJumpYear = null;
+
+function applyPickedDate(dateStr) {
+  if (!dateStr) return;
+  if (datePickerTarget === 'edit-expense') {
+    updateEditExpDateLabel(dateStr);
+    document.getElementById('edit-exp-date')?.dispatchEvent(new Event('change'));
+  } else if (datePickerTarget === 'manual') {
+    updateManualDateLabel(dateStr);
+    syncManualWoForDate(dateStr);
+  } else if (datePickerTarget === 'camera') {
+    if (typeof markCameraFieldTouched === 'function') markCameraFieldTouched('date');
+    updateCameraDateLabel(dateStr);
+    syncCameraWoForDate(dateStr);
+  } else {
+    selectQuickDate(dateStr);
+  }
+  closeModal('modal-date-picker');
+}
+
+function toggleCalendarJumpPanel(show) {
+  const panel = document.getElementById('calendar-jump-panel');
+  const btn = document.getElementById('calendar-month-year');
+  if (!panel) return;
+  const willShow = typeof show === 'boolean' ? show : panel.style.display === 'none';
+  panel.style.display = willShow ? 'block' : 'none';
+  btn?.setAttribute('aria-expanded', String(willShow));
+  if (willShow) {
+    calendarJumpYear = calendarViewYear;
+    renderCalendarJumpMonths();
+  }
+}
+
+function renderCalendarJumpMonths() {
+  const wrap = document.getElementById('cal-jump-months');
+  const yearLabel = document.getElementById('cal-year-label');
+  if (!wrap || calendarJumpYear === null) return;
+  if (yearLabel) yearLabel.textContent = String(calendarJumpYear);
+  wrap.innerHTML = monthNamesShort.map((name, idx) => {
+    const selected = calendarJumpYear === calendarViewYear && idx === calendarViewMonth;
+    return `<button type="button" class="cal-jump-month ${selected ? 'is-selected' : ''}" data-jump-month="${idx}">${name}</button>`;
+  }).join('');
+  wrap.querySelectorAll('[data-jump-month]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      calendarViewYear = calendarJumpYear;
+      calendarViewMonth = Number(btn.dataset.jumpMonth);
+      toggleCalendarJumpPanel(false);
+      renderInteractiveDatePicker();
+    });
+  });
+}
+
+async function guardSuspiciousExpenseDate(dateStr) {
+  if (!dateStr) return dateStr;
+  const st = currentSt;
+  if (!st || !st.start_date || !st.end_date) return dateStr;
+  if (dateStr >= st.start_date && dateStr <= st.end_date) return dateStr;
+
+  const [yy, mm, dd] = String(dateStr).split('-');
+  if (!yy || !mm || !dd) return dateStr;
+
+  const candidateYears = new Set([st.start_date.slice(0, 4), st.end_date.slice(0, 4)]);
+  for (const y2 of candidateYears) {
+    if (y2 === yy) continue;
+    const candidate = `${y2}-${mm}-${dd}`;
+    const parsed = new Date(`${candidate}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== candidate) continue;
+    if (candidate < st.start_date || candidate > st.end_date) continue;
+    const useFix = await showAppConfirm({
+      title: 'Tanggal Jauh dari ST?',
+      message: `Tanggal ${formatFullDate(dateStr)} berada di luar periode ST ${st.st_number} (${fmtStagingPeriod(st)}). Maksudnya ${formatFullDate(candidate)}?`,
+      tone: 'warning',
+      confirmText: `Ya, ${formatShortDate(candidate)}`,
+      cancelText: 'Tetap Simpan'
+    });
+    return useFix ? candidate : dateStr;
+  }
+  return dateStr;
+}
+
 function renderInteractiveDatePicker() {
   const container = document.getElementById('interactive-date-grid');
   const monthYearLabel = document.getElementById('calendar-month-year');
@@ -2053,6 +2144,12 @@ function renderInteractiveDatePicker() {
 
   if (monthYearLabel) {
     monthYearLabel.textContent = `${monthNames[month]} ${year}`;
+  }
+
+  const stChip = document.getElementById('cal-chip-st');
+  if (stChip) {
+    stChip.disabled = !currentSt || !currentSt.start_date;
+    stChip.title = currentSt?.st_number ? `Lompat ke periode ${currentSt.st_number}` : 'Belum ada ST aktif';
   }
 
   // Tampilkan ringkasan tanggal aktif
@@ -2136,22 +2233,7 @@ function renderInteractiveDatePicker() {
         <span style="font-size: 14px; font-weight: ${isSelected ? '850' : '750'}; line-height: 1; color: #96580a;">${dayNum}</span>
         <span style="font-size: 7.5px; font-weight: 800; color: #96580a; background: rgba(255,255,255,0.65); padding: 1px 4px; border-radius: 4px; white-space: nowrap;">🔒 Non-ST</span>
       `;
-      cell.onclick = () => {
-        if (datePickerTarget === 'edit-expense') {
-          updateEditExpDateLabel(dStr);
-          document.getElementById('edit-exp-date')?.dispatchEvent(new Event('change'));
-        } else if (datePickerTarget === 'manual') {
-          updateManualDateLabel(dStr);
-          syncManualWoForDate(dStr);
-        } else if (datePickerTarget === 'camera') {
-          if (typeof markCameraFieldTouched === 'function') markCameraFieldTouched('date');
-          updateCameraDateLabel(dStr);
-          syncCameraWoForDate(dStr);
-        } else {
-          selectQuickDate(dStr);
-        }
-        closeModal('modal-date-picker');
-      };
+      cell.onclick = () => applyPickedDate(dStr);
     } else if (isPartOfSt) {
       const dayExps = allExpenses.filter(e => e.date === dStr);
       let dayTotal = (stDay.upd_amount || 0);
@@ -2182,22 +2264,7 @@ function renderInteractiveDatePicker() {
         </span>
       `;
 
-      cell.onclick = () => {
-        if (datePickerTarget === 'edit-expense') {
-          updateEditExpDateLabel(dStr);
-          document.getElementById('edit-exp-date')?.dispatchEvent(new Event('change'));
-        } else if (datePickerTarget === 'manual') {
-          updateManualDateLabel(dStr);
-          syncManualWoForDate(dStr);
-        } else if (datePickerTarget === 'camera') {
-          if (typeof markCameraFieldTouched === 'function') markCameraFieldTouched('date');
-          updateCameraDateLabel(dStr);
-          syncCameraWoForDate(dStr);
-        } else {
-          selectQuickDate(dStr);
-        }
-        closeModal('modal-date-picker');
-      };
+      cell.onclick = () => applyPickedDate(dStr);
     } else {
       // Hari di luar Surat Tugas (Abu-abu netral; jika dipilih tetap abu-abu dengan aksen border/ring tegas agar tidak menyerupai ST aktif)
       cell.disabled = false;
@@ -2221,22 +2288,7 @@ function renderInteractiveDatePicker() {
         <span style="font-size: 14px; font-weight: ${isSelected ? '850' : '650'}; line-height: 1; color: ${isSelected ? '#0f172a' : '#64748b'};">${dayNum}</span>
         <span style="font-size: 7.5px; font-weight: 750; color: ${isSelected ? '#334155' : '#94a3b8'}; background: ${isSelected ? '#cbd5e1' : 'transparent'}; padding: 1px 4px; border-radius: 4px; white-space: nowrap; text-transform: uppercase;">Non-ST</span>
       `;
-      cell.onclick = () => {
-        if (datePickerTarget === 'edit-expense') {
-          updateEditExpDateLabel(dStr);
-          document.getElementById('edit-exp-date')?.dispatchEvent(new Event('change'));
-        } else if (datePickerTarget === 'manual') {
-          updateManualDateLabel(dStr);
-          syncManualWoForDate(dStr);
-        } else if (datePickerTarget === 'camera') {
-          if (typeof markCameraFieldTouched === 'function') markCameraFieldTouched('date');
-          updateCameraDateLabel(dStr);
-          syncCameraWoForDate(dStr);
-        } else {
-          selectQuickDate(dStr);
-        }
-        closeModal('modal-date-picker');
-      };
+      cell.onclick = () => applyPickedDate(dStr);
     }
 
     container.appendChild(cell);
@@ -4485,6 +4537,39 @@ function setupEventListeners() {
     closeModal('modal-date-picker');
   });
 
+  document.getElementById('calendar-month-year')?.addEventListener('click', () => toggleCalendarJumpPanel());
+  document.getElementById('cal-year-prev')?.addEventListener('click', () => {
+    if (calendarJumpYear === null) return;
+    calendarJumpYear -= 1;
+    renderCalendarJumpMonths();
+  });
+  document.getElementById('cal-year-next')?.addEventListener('click', () => {
+    if (calendarJumpYear === null) return;
+    calendarJumpYear += 1;
+    renderCalendarJumpMonths();
+  });
+  document.getElementById('cal-chip-today')?.addEventListener('click', () => {
+    const today = getTodayDateStr();
+    const d = new Date(`${today}T00:00:00`);
+    calendarViewYear = d.getFullYear();
+    calendarViewMonth = d.getMonth();
+    applyPickedDate(today);
+  });
+  document.getElementById('cal-chip-st')?.addEventListener('click', () => {
+    if (!currentSt || !currentSt.start_date) {
+      void showAppAlert({
+        title: 'Belum Ada ST',
+        message: 'Tidak ada Surat Tugas aktif. Pilih ST terlebih dahulu.',
+        tone: 'info'
+      });
+      return;
+    }
+    const d = new Date(`${currentSt.start_date}T00:00:00`);
+    calendarViewYear = d.getFullYear();
+    calendarViewMonth = d.getMonth();
+    toggleCalendarJumpPanel(false);
+    renderInteractiveDatePicker();
+  });
   document.getElementById('btn-cal-prev')?.addEventListener('click', () => {
     if (calendarViewMonth === 0) {
       calendarViewMonth = 11;
@@ -7018,6 +7103,13 @@ function setupEventListeners() {
     }
 
     try {
+      const rawEditDate = document.getElementById('edit-exp-date').value;
+      const guardedEditDate = await guardSuspiciousExpenseDate(rawEditDate);
+      if (guardedEditDate && guardedEditDate !== rawEditDate) {
+        document.getElementById('edit-exp-date').value = guardedEditDate;
+        updateEditExpDateLabel(guardedEditDate);
+      }
+
       const formData = new FormData();
       formData.append('date', document.getElementById('edit-exp-date').value);
       formData.append('category', document.getElementById('edit-exp-cat').value);

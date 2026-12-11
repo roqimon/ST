@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v84-restore-row-edit';
+const CACHE_NAME = 'st-bp-v85-calendar-jump';
 const APP_SHELL = [
   './',
   './index.html',
