@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v86-revert-periode';
+const CACHE_NAME = 'st-bp-v87-revert-live';
 const APP_SHELL = [
   './',
   './index.html',

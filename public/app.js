@@ -1968,9 +1968,15 @@ async function loadStDetail(stId) {
             currentSt.end_date = data.st.end_date;
             currentSt.official_end_date = data.st.official_end_date;
             currentSt.extend_end_date = data.st.extend_end_date;
+            if (Array.isArray(cachedStPickerList)) {
+              const idx = cachedStPickerList.findIndex(s => Number(s.id) === Number(currentSt.id));
+              if (idx >= 0) cachedStPickerList[idx] = { ...cachedStPickerList[idx], ...data.st };
+            }
           }
           closeModal('modal-extend-st');
-          if (typeof selectSt === 'function') await selectSt(currentSt.id);
+          // Segarkan kartu ST, daftar hari, pengeluaran, dan kotak Non-ST tanpa perlu refresh manual
+          if (typeof loadStDetail === 'function') await loadStDetail(currentSt.id);
+          void refreshLocalCacheFromServer();
           if (data.moved_to_non_st > 0) {
             void showAppNotice(`${data.moved_to_non_st} pengeluaran (${fmtRp(data.moved_total)}) dipindahkan ke Non-ST.`);
           }
