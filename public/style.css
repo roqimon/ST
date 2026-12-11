@@ -4960,6 +4960,46 @@ button { -webkit-tap-highlight-color:transparent; }
   font-weight: 700;
   line-height: 1.4;
 }
+
+/* Reminder aturan UPD per tanggal (ST tanpa WO: boleh multi, ST ber-WO: maksimal 1) */
+.upd-dupe-note {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  box-shadow: 0 2px 8px rgba(146, 64, 14, 0.08);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 7px;
+  align-items: start;
+}
+.upd-dupe-note > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.upd-dupe-note::before {
+  content: '⚠';
+  flex: 0 0 auto;
+  font-size: 13px;
+  line-height: 1.2;
+}
+.upd-dupe-note.is-blocked {
+  background: linear-gradient(180deg, #fef2f2 0%, #fee2e2 100%);
+  border-color: #fca5a5;
+  color: #b91c1c;
+  box-shadow: 0 2px 8px rgba(185, 28, 28, 0.08);
+}
+.upd-dupe-note.is-blocked::before {
+  content: '⛔';
+}
+.upd-dupe-note b {
+  font-weight: 850;
+}
 .bulk-calc-summary {
   margin-top: 8px;
   padding: 10px 12px;

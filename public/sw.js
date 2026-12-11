@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v87-revert-live';
+const CACHE_NAME = 'st-bp-v88-upd-rule';
 const APP_SHELL = [
   './',
   './index.html',

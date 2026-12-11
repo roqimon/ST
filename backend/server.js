@@ -2676,6 +2676,64 @@ function isUpdCategory(cat) {
   return norm === 'upah perjalanan dinas' || norm === 'upd';
 }
 
+const UPD_CATEGORY_SQL = "LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')";
+
+/**
+ * Aturan UPD per tanggal:
+ * - ST ber-WO (wo_required != 0): maksimal 1 UPD per hari.
+ * - ST tanpa WO, atau tanggal tanpa ST sama sekali: boleh lebih dari 1 UPD (dengan reminder).
+ * Nota Non-ST mengikuti ST yang mencakup tanggalnya agar tidak jadi celah.
+ */
+function resolveUpdRule(userId, date, options = {}) {
+  const excludeId = Number(options.excludeId) || 0;
+  const requestedStId = options.stId ? Number(options.stId) : null;
+  const stColumns = 'id, st_number, wo_required, status, start_date, end_date';
+
+  const existing = db.prepare(`
+    SELECT id, st_id, amount FROM visible_expenses
+    WHERE user_id = ? AND date = ? AND id != ? AND ${UPD_CATEGORY_SQL}
+  `).all(userId, date, excludeId);
+
+  let scopeSt = null;
+  if (requestedStId) {
+    scopeSt = db.prepare(`SELECT ${stColumns} FROM visible_surat_tugas WHERE id = ? AND user_id = ?`).get(requestedStId, userId) || null;
+  }
+  if (!scopeSt) {
+    scopeSt = db.prepare(`
+      SELECT ${stColumns} FROM visible_surat_tugas
+      WHERE user_id = ? AND start_date <= ? AND end_date >= ?
+        AND LOWER(COALESCE(status, '')) NOT LIKE '%cancel%'
+        AND LOWER(COALESCE(status, '')) NOT LIKE '%reject%'
+      ORDER BY (COALESCE(wo_required, 1) = 1) DESC, start_date DESC
+      LIMIT 1
+    `).get(userId, date, date) || null;
+  }
+
+  const woRequired = scopeSt ? Number(scopeSt.wo_required ?? 1) !== 0 : false;
+  const existingCount = existing.length;
+  const existingTotal = existing.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+
+  return {
+    date,
+    st_id: scopeSt ? scopeSt.id : null,
+    st_number: scopeSt ? scopeSt.st_number : '',
+    wo_required: woRequired,
+    existing_count: existingCount,
+    existing_total: existingTotal,
+    allowed: !woRequired || existingCount === 0,
+    reminder: !woRequired && existingCount > 0,
+  };
+}
+
+function buildUpdBlockedPayload(rule) {
+  const stLabel = rule.st_number ? `ST ${rule.st_number}` : 'ST ini';
+  return {
+    error: `UPD tanggal ${formatDateDMY(rule.date)} sudah ada (${rule.existing_count} baris). ${stLabel} memakai WO, jadi maksimal 1 UPD per hari.`,
+    code: 'UPD_DUPLICATE',
+    ...rule,
+  };
+}
+
 function getJakartaTodayIso() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
 }
@@ -3032,6 +3090,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
 
   let receipt_path = '';
   let responseBody = { success: true };
+  let updNotice = null;
   let replayHit = null;
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -3066,18 +3125,13 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
     }
 
     if (isUpdCategory(cleanCategory)) {
-      const existingUpd = db.prepare(`
-        SELECT id FROM visible_expenses
-        WHERE user_id = ? AND date = ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
-        LIMIT 1
-      `).get(userId, cleanDate);
-      if (existingUpd) {
+      const updRule = resolveUpdRule(userId, cleanDate, { stId: parsedStId });
+      if (!updRule.allowed) {
         db.exec('ROLLBACK;');
         cleanupTempUpload();
-        return res.status(400).json({
-          error: `UPD untuk tanggal ${cleanDate} sudah ada. Maksimal hanya boleh 1 UPD per hari.`,
-        });
+        return res.status(400).json(buildUpdBlockedPayload(updRule));
       }
+      if (updRule.reminder) updNotice = updRule;
     }
 
     receipt_path = req.file ? renameReceiptFile(req.file, { userId, date: cleanDate, category: cleanCategory, amount: cleanAmount }) : '';
@@ -3086,6 +3140,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(userId, parsedStId, parsedDailyPlanId, cleanDate, cleanCategory, cleanAmount, keterangan || '', wo_number || '', receipt_path, isManualNonSt);
     responseBody = { success: true, id: Number(insResult.lastInsertRowid || 0) };
+    if (updNotice) responseBody.upd_notice = updNotice;
     saveIdempotentResponse(userId, idemKey, 'POST', '/api/expenses', 200, responseBody);
     db.exec('COMMIT;');
   } catch (err) {
@@ -3186,14 +3241,12 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
       }
       if (isUpdCategory(cleanCategory)) {
         const seenDates = new Set();
-        const checkUpdStmt = db.prepare(`
-          SELECT id FROM visible_expenses
-          WHERE user_id = ? AND date = ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
-          LIMIT 1
-        `);
         for (const item of splits) {
-          if (seenDates.has(item.date) || checkUpdStmt.get(userId, item.date)) {
-            throw new Error(`UPD untuk tanggal ${item.date} sudah ada. Maksimal hanya boleh 1 UPD per hari.`);
+          const isNonSt = item.st_id === null || item.is_non_st === true || item.is_non_st === '1' || item.is_non_st === 1;
+          const rule = resolveUpdRule(userId, item.date, { stId: isNonSt ? null : parsedStId });
+          const duplicateInRequest = rule.wo_required && seenDates.has(item.date);
+          if (!rule.allowed || duplicateInRequest) {
+            throw new Error(buildUpdBlockedPayload({ ...rule, existing_count: rule.existing_count + (duplicateInRequest ? 1 : 0), existing_total: rule.existing_total }).error);
           }
           seenDates.add(item.date);
         }
@@ -3452,6 +3505,14 @@ app.patch('/api/expenses/:id/date', (req, res) => {
       });
     }
 
+    // Nota UPD tidak boleh dipindah ke tanggal yang sudah punya UPD (mengikuti aturan ST di tanggal tujuan)
+    if (isUpdCategory(exp.category)) {
+      const updRule = resolveUpdRule(userId, date, { excludeId: expenseId });
+      if (!updRule.allowed) {
+        return res.status(400).json(buildUpdBlockedPayload(updRule));
+      }
+    }
+
     db.prepare('UPDATE expenses SET date = ?, is_manual_non_st = 1 WHERE id = ? AND user_id = ?')
       .run(date, expenseId, userId);
 
@@ -3480,6 +3541,24 @@ function deleteReceiptFile(receiptPath) {
     }
   }
 }
+
+// Status aturan UPD untuk banner/reminder di form (tanpa menyimpan apa pun)
+app.get('/api/expenses/upd-status', (req, res) => {
+  try {
+    const userId = req.authUserId;
+    const { date } = req.query;
+    if (!isValidIsoDate(date)) {
+      return res.status(400).json({ error: 'Tanggal tidak valid (gunakan YYYY-MM-DD).' });
+    }
+    const stId = req.query.st_id ? Number(req.query.st_id) : null;
+    const excludeId = req.query.exclude_id ? Number(req.query.exclude_id) : 0;
+    const rule = resolveUpdRule(userId, date, { stId, excludeId });
+    res.json({ success: true, ...rule });
+  } catch (err) {
+    console.error('upd-status error:', err);
+    res.status(500).json({ error: 'Gagal memeriksa aturan UPD.' });
+  }
+});
 
 app.delete('/api/expenses/:id', (req, res) => {
   const userId = req.authUserId;
@@ -3547,6 +3626,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   };
   const { category, amount, keterangan, wo_number, date, st_id } = req.body || {};
   const expenseId = req.params.id;
+  let updNotice = null;
 
   if (req.file && !validateUploadedFileMagic(req.file)) {
     cleanupTempUpload();
@@ -3627,16 +3707,13 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   db.exec('BEGIN IMMEDIATE;');
   try {
     if (isUpdCategory(newCategory)) {
-      const dupUpd = db.prepare(`
-        SELECT id FROM visible_expenses
-        WHERE user_id = ? AND date = ? AND id != ? AND LOWER(TRIM(category)) IN ('upah perjalanan dinas', 'upd')
-        LIMIT 1
-      `).get(userId, newDate, expenseId);
-      if (dupUpd) {
+      const updRule = resolveUpdRule(userId, newDate, { stId: targetStId, excludeId: expenseId });
+      if (!updRule.allowed) {
         db.exec('ROLLBACK;');
         cleanupTempUpload();
-        return res.status(400).json({ error: `UPD untuk tanggal ${newDate} sudah ada. Maksimal hanya boleh 1 UPD per hari.` });
+        return res.status(400).json(buildUpdBlockedPayload(updRule));
       }
+      if (updRule.reminder) updNotice = updRule;
     }
 
     if (targetStId && newDate) {
@@ -3688,7 +3765,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     deleteReceiptFile(existing.receipt_path);
   }
 
-  res.json({ success: true });
+  res.json({ success: true, ...(updNotice ? { upd_notice: updNotice } : {}) });
 });
 
 // ==================== SUMMARY & WO ANALYSIS ====================

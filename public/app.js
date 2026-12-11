@@ -831,7 +831,11 @@ async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fiel
     const errData = await res.json().catch(() => ({}));
     throw new Error(errData.error || 'Gagal menyimpan pengeluaran.');
   }
-  return { queued: false, data: await res.json().catch(() => ({ success: true })) };
+  const savedData = await res.json().catch(() => ({ success: true }));
+  if (savedData?.upd_notice?.reminder) {
+    showRealtimeToast(`ℹ️ UPD tanggal ini sudah ada ${savedData.upd_notice.existing_count} baris · ST tanpa WO, tetap tersimpan.`, 'info');
+  }
+  return { queued: false, data: savedData };
 }
 
 if (window.stOffline) {
@@ -872,6 +876,93 @@ function syncEditExpDeclaredLock(dateStr) {
     if (declaredInfo) stSelect.value = '';
   }
   renderDeclaredDateBanner(noticeEl, declaredInfo);
+}
+
+// ===== Reminder aturan UPD per tanggal (ST ber-WO vs tanpa WO) =====
+const updNoticeTimers = new Map();
+const isUpdCategoryName = (cat) => {
+  const norm = String(cat || '').trim().toLowerCase();
+  return norm === 'upah perjalanan dinas' || norm === 'upd';
+};
+
+function hideUpdNotice(elId) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  el.style.display = 'none';
+  el.classList.remove('is-blocked');
+  el.innerHTML = '';
+}
+
+function renderUpdNoticeBanner(elId, status) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!status || !status.success || !Number(status.existing_count)) {
+    hideUpdNotice(elId);
+    return;
+  }
+  const count = Number(status.existing_count) || 0;
+  const total = fmtRp(status.existing_total);
+  const stLabel = status.st_number ? `ST ${status.st_number}` : '';
+  el.classList.toggle('is-blocked', !status.allowed);
+  if (status.allowed) {
+    const scope = stLabel
+      ? `${stLabel} <b>tanpa WO</b>`
+      : 'Tanggal ini <b>tidak termasuk ST ber-WO</b>';
+    el.innerHTML = `<span>Sudah ada <b>${count} UPD</b> (${total}) di tanggal ini. ${scope}, jadi masih boleh menambah.</span>`;
+  } else {
+    el.innerHTML = `<span>Sudah ada <b>${count} UPD</b> (${total}) di tanggal ini. ${stLabel || 'ST ini'} memakai WO, jadi maksimal <b>1 UPD per hari</b>.</span>`;
+  }
+  el.style.display = 'grid';
+}
+
+function refreshUpdNoticeBanner(elId, { date, stId = null, excludeId = 0 } = {}) {
+  if (!elId || !date) {
+    hideUpdNotice(elId);
+    return;
+  }
+  clearTimeout(updNoticeTimers.get(elId));
+  updNoticeTimers.set(elId, setTimeout(async () => {
+    try {
+      const qs = new URLSearchParams({ date });
+      if (stId) qs.set('st_id', String(stId));
+      if (excludeId) qs.set('exclude_id', String(excludeId));
+      const res = await fetch(`/api/expenses/upd-status?${qs.toString()}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        hideUpdNotice(elId);
+        return;
+      }
+      renderUpdNoticeBanner(elId, data);
+    } catch {
+      hideUpdNotice(elId);
+    }
+  }, 220));
+}
+
+function syncCameraUpdNotice() {
+  const cat = document.getElementById('camera-cat-select')?.value || '';
+  const date = document.getElementById('camera-date-select')?.value || '';
+  if (!isUpdCategoryName(cat) || !date) {
+    hideUpdNotice('camera-upd-notice');
+    return;
+  }
+  const inSt = Boolean(currentSt && Array.isArray(currentDays) && currentDays.some(d => d.date === date));
+  refreshUpdNoticeBanner('camera-upd-notice', { date, stId: inSt ? currentSt.id : null });
+}
+
+function syncEditUpdNotice() {
+  const cat = document.getElementById('edit-exp-cat')?.value || '';
+  const date = document.getElementById('edit-exp-date')?.value || '';
+  if (!isUpdCategoryName(cat) || !date) {
+    hideUpdNotice('edit-exp-upd-notice');
+    return;
+  }
+  const stVal = document.getElementById('edit-exp-st-select')?.value || '';
+  refreshUpdNoticeBanner('edit-exp-upd-notice', {
+    date,
+    stId: stVal ? Number(stVal) : null,
+    excludeId: Number(activeEditingExpenseId) || 0
+  });
 }
 
 // Helpers & Formatters
@@ -3376,6 +3467,8 @@ function updateCameraDateLabel(dateStr) {
       badge.textContent = 'Non-ST';
     }
   }
+
+  syncCameraUpdNotice();
 }
 
 function applySelectedWoToCamera(woNumber, woLabel, isManualPick = false) {
@@ -3437,6 +3530,7 @@ function setCameraCategory(cat) {
   document.querySelectorAll('#camera-cat-grid .cat-btn').forEach(b => {
     b.classList.toggle('selected', b.dataset.cat === cat);
   });
+  syncCameraUpdNotice();
 }
 
 function updateManualDateLabel(dateStr) {
@@ -3606,6 +3700,7 @@ function setEditExpCategory(cat) {
       chip.style.color = '#334155';
     }
   });
+  syncEditUpdNotice();
 }
 
 function formatNumberInputWithDots(rawStr) {
@@ -3625,6 +3720,8 @@ function updateEditExpDateLabel(dateStr) {
   label.textContent = d
     ? `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`
     : target;
+
+  syncEditUpdNotice();
 }
 
 let editExpSelectedFile = null;
@@ -3687,6 +3784,7 @@ function openEditExpenseModal(expOrId) {
     stSelect.value = exp.st_id ? String(exp.st_id) : '';
   }
   syncEditExpDeclaredLock(exp.date);
+  syncEditUpdNotice();
 
   // Inisialisasi WO
   const initialWo = exp.wo_number || '';
@@ -5124,6 +5222,11 @@ function setupEventListeners() {
       resetQuickDateToToday();
     } catch (e) {
       console.error('Gagal update UPD:', e);
+      await showAppAlert({
+        title: 'UPD Tidak Tersimpan',
+        message: e?.message || 'Terjadi kesalahan saat menyimpan UPD.',
+        tone: 'danger'
+      });
     }
   };
 
@@ -5194,6 +5297,11 @@ function setupEventListeners() {
         resetQuickDateToToday();
       } catch (e) {
         console.error('Gagal update UPD:', e);
+        await showAppAlert({
+          title: 'UPD Tidak Tersimpan',
+          message: e?.message || 'Terjadi kesalahan saat menyimpan UPD.',
+          tone: 'danger'
+        });
       }
       return;
     }
@@ -7297,6 +7405,11 @@ function setupEventListeners() {
         return;
       }
 
+      const okBody = await res.json().catch(() => ({}));
+      if (okBody?.upd_notice?.reminder) {
+        showRealtimeToast(`ℹ️ UPD tanggal ini sudah ada ${okBody.upd_notice.existing_count} baris · ST tanpa WO, tetap tersimpan.`, 'info');
+      }
+
       closeModal('modal-edit-expense');
       if (window.isViewingNonSt) {
         await loadNonStDetail();
@@ -7323,6 +7436,8 @@ function setupEventListeners() {
       }
     }
   };
+
+  document.getElementById('edit-exp-st-select')?.addEventListener('change', syncEditUpdNotice);
 
   document.getElementById('btn-delete-expense').onclick = async () => {
     if (!activeEditingExpenseId) return;
