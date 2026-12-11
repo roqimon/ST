@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261210_sec1" />
+  <link rel="stylesheet" href="style.css?v=20261211_staging1" />
   <link rel="stylesheet" href="surat-tugas.css?v=20261210_offline1" />
 </head>
 <body>
@@ -1647,43 +1647,77 @@
 
 
 <!-- ==================== MODAL 12: KOTAK TAMPUNG / STAGING AREA UNASSIGNED EXPENSES ==================== -->
-<div class="modal-overlay" id="modal-staging">
-  <div class="modal-sheet" style="padding-bottom: 20px; max-height: 85vh; display: flex; flex-direction: column;">
+<div class="modal-overlay" id="modal-staging" role="dialog" aria-modal="true" aria-labelledby="staging-modal-title">
+  <div class="modal-sheet staging-sheet">
     <div class="modal-handle"></div>
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-      <div style="display:flex; align-items:center; gap:8px;">
-        <span style="font-size:20px;">📥</span>
-        <div>
-          <h3 style="font-size: 16px; font-weight: 850; margin:0;">Kotak Pengeluaran Mandiri</h3>
-          <span style="font-size: 11px; color: var(--muted);">Biaya yang dicatat sebelum ST terbit</span>
+
+    <div class="staging-head">
+      <div class="staging-head-left">
+        <div class="staging-icon-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </div>
+        <div class="staging-head-copy">
+          <h3 id="staging-modal-title" class="staging-title">Pengeluaran Mandiri</h3>
+          <p class="staging-subtitle">Tautkan nota Non-ST ke Surat Tugas</p>
         </div>
       </div>
-      <span style="font-size:11px; background:#fef3c7; color:#b45309; padding:3px 10px; border-radius:12px; font-weight:800; border:1px solid #fde68a;" id="staging-modal-count">0 Nota</span>
+      <div class="staging-head-right">
+        <span class="staging-count-pill" id="staging-modal-count">0 Nota</span>
+        <button type="button" class="staging-close-btn" data-action="close-modal" data-arg="modal-staging" aria-label="Tutup">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
     </div>
 
-    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px 12px; font-size:11.5px; color:#334155; margin-bottom:12px; line-height:1.4;">
-      Pilih nota yang ingin ditautkan ke ST aktif saat ini (<strong id="staging-target-st-name">-</strong>). Sistem akan menyesuaikan tanggal dan membebankannya secara resmi.
+    <div class="staging-target-card">
+      <div class="staging-target-head">
+        <label for="staging-st-select" class="staging-target-label">Surat Tugas Tujuan</label>
+        <span class="staging-period-chip" id="staging-st-period-chip">-</span>
+      </div>
+      <div class="staging-select-wrap">
+        <select id="staging-st-select" class="staging-st-select" aria-label="Pilih Surat Tugas tujuan"></select>
+        <span class="staging-select-chevron" aria-hidden="true">▾</span>
+      </div>
+      <div id="staging-target-st-name" class="sr-only">-</div>
     </div>
+
+    <div id="staging-extend-callout" class="staging-extend-callout" style="display:none;"></div>
 
     <!-- Controls: Select All & Total -->
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; padding:0 4px;">
-      <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:750; color:#1e293b; cursor:pointer;">
-        <input type="checkbox" id="staging-select-all" style="width:16px; height:16px; accent-color:#f59e0b;" />
-        <span>Pilih Semua yang Cocok</span>
+    <div class="staging-toolbar">
+      <label class="staging-select-all-wrap" for="staging-select-all">
+        <input type="checkbox" id="staging-select-all" class="staging-checkbox" />
+        <span id="staging-select-all-label">Pilih semua yang cocok</span>
       </label>
-      <span id="staging-selected-sum" style="font-size:12px; font-weight:850; color:#b45309;">Total: Rp 0</span>
+      <span id="staging-selected-sum" class="staging-selected-sum">0 dipilih · Rp 0</span>
     </div>
 
     <!-- List Staging Items -->
-    <div id="staging-item-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; margin-bottom:12px;">
+    <div id="staging-item-list" class="staging-item-list">
       <!-- Populated dynamically -->
     </div>
 
-    <div class="btn-row" style="display:grid; grid-template-columns: 1fr 1.6fr; gap:8px; margin-top:auto;">
-      <button type="button" class="btn-secondary" id="btn-close-staging" style="height:44px; font-weight:750; border-radius:12px;">Tutup</button>
-      <button type="button" id="btn-submit-staging-assign" style="height:44px; font-weight:800; font-size:13px; border-radius:12px; border:0; background:linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color:#fff; cursor:pointer; box-shadow:0 3px 10px rgba(217,119,6,0.3);">
-        ✓ Tautkan ke ST Aktif
-      </button>
+    <div class="staging-footer">
+      <button type="button" class="staging-btn staging-btn--secondary" id="btn-close-staging">Tutup</button>
+      <button type="button" class="staging-btn staging-btn--primary" id="btn-submit-staging-assign">Tautkan ke ST</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL DIALOG MODERN (ALERT & CONFIRM) ==================== -->
+<div class="modal-backdrop app-dialog-backdrop" id="modal-app-dialog" role="alertdialog" aria-modal="true" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message" style="display:none;">
+  <div class="app-dialog-card">
+    <div class="app-dialog-icon" id="app-dialog-icon" data-tone="info" aria-hidden="true"></div>
+    <h3 class="app-dialog-title" id="app-dialog-title">Informasi</h3>
+    <p class="app-dialog-message" id="app-dialog-message"></p>
+    <div class="app-dialog-meta" id="app-dialog-meta" style="display:none;"></div>
+    <div class="app-dialog-actions" id="app-dialog-actions">
+      <button type="button" class="app-dialog-btn app-dialog-btn--secondary" id="app-dialog-cancel">Batal</button>
+      <button type="button" class="app-dialog-btn app-dialog-btn--primary" id="app-dialog-confirm">Oke</button>
     </div>
   </div>
 </div>
@@ -1740,6 +1774,6 @@
 
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="app.js?v=20261210_sec1"></script>
+<script src="app.js?v=20261211_staging1"></script>
 </body>
 </html>

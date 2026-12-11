@@ -3126,21 +3126,30 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
 app.post('/api/expenses/assign-to-st', (req, res) => {
   try {
     const userId = req.authUserId;
-    const { st_id, expense_ids } = req.body;
-    if (!st_id || !Array.isArray(expense_ids) || expense_ids.length === 0) {
-      return res.status(400).json({ error: 'Data tidak lengkap (st_id dan expense_ids diperlukan).' });
+    const { st_id, expense_ids } = req.body || {};
+    const parsedStId = parseInt(String(st_id ?? ''), 10);
+    const normalizedIds = Array.isArray(expense_ids)
+      ? Array.from(new Set(expense_ids.map((id) => parseInt(String(id), 10)).filter((id) => Number.isInteger(id) && id > 0)))
+      : [];
+
+    if (!Number.isInteger(parsedStId) || parsedStId <= 0 || normalizedIds.length === 0) {
+      return res.status(400).json({ error: 'Data tidak lengkap (ST tujuan dan minimal 1 pengeluaran valid diperlukan).' });
     }
 
-    const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(st_id, userId);
+    const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
     if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan' });
     if (isStFinishedBackend(st)) {
       return res.status(400).json({ error: 'Surat Tugas sudah selesai dan tidak dapat ditautkan pengeluaran baru.' });
     }
 
-    const plans = db.prepare('SELECT id, date FROM daily_plans WHERE st_id = ?').all(st_id);
+    const plans = db.prepare('SELECT id, date FROM daily_plans WHERE st_id = ?').all(parsedStId);
     const planMap = new Map();
     plans.forEach(p => planMap.set(p.date, p.id));
 
+    const insertDailyPlan = db.prepare(`
+      INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount)
+      VALUES (?, ?, 0)
+    `);
     const updateExp = db.prepare(`
       UPDATE expenses 
       SET st_id = ?, daily_plan_id = ?, is_manual_non_st = 0
@@ -3151,7 +3160,7 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
     let updatedCount = 0;
     db.exec('BEGIN IMMEDIATE;');
     try {
-      for (const expId of expense_ids) {
+      for (const expId of normalizedIds) {
         const exp = getExp.get(expId, userId);
         if (!exp) continue;
 
@@ -3164,17 +3173,36 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
           });
         }
 
-        const planId = planMap.get(exp.date);
+        let planId = planMap.get(exp.date);
+        if (!planId && st.start_date && st.end_date && exp.date >= st.start_date && exp.date <= st.end_date) {
+          insertDailyPlan.run(parsedStId, exp.date);
+          const createdPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(parsedStId, exp.date);
+          if (createdPlan) {
+            planId = createdPlan.id;
+            planMap.set(exp.date, planId);
+          }
+        }
+
         if (!planId) {
           db.exec('ROLLBACK;');
+          const periodText = `${formatDateDMY(st.start_date)} s/d ${formatDateDMY(st.end_date)}`;
+          const errorMsg = (st.start_date && exp.date < st.start_date)
+            ? `Tanggal pengeluaran ${formatDateDMY(exp.date)} berada sebelum tanggal mulai ST ${st.st_number} (${periodText}).`
+            : `Tanggal pengeluaran ${formatDateDMY(exp.date)} di luar periode ST ${st.st_number} (${periodText}). Silakan Extend Tanggal ST terlebih dahulu.`;
           return res.status(400).json({
-            error: `Tanggal pengeluaran ${formatDateDMY(exp.date)} di luar periode ST ${st.st_number} (${formatDateDMY(st.start_date)} s/d ${formatDateDMY(st.end_date)}). Silakan Extend Tanggal ST terlebih dahulu.`,
+            error: errorMsg,
           });
         }
 
-        updateExp.run(st_id, planId, expId, userId);
+        updateExp.run(parsedStId, planId, expId, userId);
         updatedCount++;
       }
+
+      if (updatedCount === 0) {
+        db.exec('ROLLBACK;');
+        return res.status(404).json({ error: 'Pengeluaran yang dipilih tidak ditemukan atau tidak tersedia untuk ditautkan.' });
+      }
+
       db.exec('COMMIT;');
     } catch (txErr) {
       try { db.exec('ROLLBACK;'); } catch {}

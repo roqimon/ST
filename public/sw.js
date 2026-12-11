@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v73-sec-audit';
+const CACHE_NAME = 'st-bp-v74-staging-ui';
 const APP_SHELL = [
   './',
   './index.html',
