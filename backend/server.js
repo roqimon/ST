@@ -223,7 +223,10 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/auth/session', (req, res) => {
-  res.json({ offlineKey: getOfflineKey(req.authUserId) });
+  res.json({
+    offlineKey: getOfflineKey(req.authUserId),
+    aiEnabled: isExternalAiEnabled(),
+  });
 });
 
 function createRateLimiter({ windowMs, max, keyFn, message }) {
@@ -1063,7 +1066,7 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
     clearUserAuthError(userId);
     res.json({
       success: true,
-      session: { ...session, aiEnabled: EXTERNAL_AI_ENABLED && Boolean(resolveDeepseekApiKey()) },
+      session: { ...session, aiEnabled: isExternalAiEnabled() },
       user,
       offlineKey: getOfflineKey(userId),
     });
@@ -2600,6 +2603,10 @@ function resolveDeepseekApiKey() {
   return '';
 }
 
+function isExternalAiEnabled() {
+  return EXTERNAL_AI_ENABLED && Boolean(resolveDeepseekApiKey());
+}
+
 function normalizeReceiptCategory(rawCategory, merchant = '') {
   const exact = VALID_RECEIPT_CATEGORIES.find(
     (c) => c.toLowerCase() === String(rawCategory || '').trim().toLowerCase()
@@ -2670,7 +2677,7 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       body: JSON.stringify({
         model: DEEPSEEK_VISION_MODEL,
         temperature: 0.1,
-        max_tokens: 1200,
+        max_tokens: 4096,
         reasoning_effort: 'low',
         messages: [
           {
@@ -2695,7 +2702,8 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
     const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     const jsonMatch = stripped.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      console.warn('[ReceiptScan] Penyedia AI tidak mengembalikan hasil terstruktur.');
+      const finishReason = data?.choices?.[0]?.finish_reason || 'unknown';
+      console.warn(`[ReceiptScan] Penyedia AI tidak mengembalikan hasil terstruktur (finish=${finishReason}).`);
       return res.status(422).json({ error: 'Nota tidak terbaca jelas. Silakan isi manual.' });
     }
     const parsed = JSON.parse(jsonMatch[0]);

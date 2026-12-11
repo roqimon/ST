@@ -25,6 +25,150 @@ function authUploadUrl(rawUrl) {
   return '';
 }
 
+function getLocalUploadPath(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const url = new URL(rawUrl, location.origin);
+    if (url.origin === location.origin && url.pathname.startsWith('/uploads/')) {
+      return url.pathname;
+    }
+  } catch {}
+  return '';
+}
+
+function revokeProtectedBlobUrl(target) {
+  if (target?._protectedBlobUrl) {
+    URL.revokeObjectURL(target._protectedBlobUrl);
+    target._protectedBlobUrl = '';
+  }
+}
+
+async function fetchProtectedUploadBlob(uploadPath) {
+  const session = window.getStSession?.();
+  const headers = session?.id ? { 'X-ST-Session': session.id } : {};
+  const res = await fetch(uploadPath, { credentials: 'same-origin', headers });
+  if (!res.ok) {
+    let errMsg = '';
+    try {
+      const data = await res.json();
+      errMsg = data?.error || '';
+    } catch {}
+    const err = new Error(errMsg || `Gagal membuka file (${res.status}).`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.blob();
+}
+
+async function loadProtectedImage(imgEl, rawUrl) {
+  if (!imgEl) return;
+  revokeProtectedBlobUrl(imgEl);
+  const reqId = (Number(imgEl.dataset.protectedReqId || 0) || 0) + 1;
+  imgEl.dataset.protectedReqId = String(reqId);
+  const localPath = getLocalUploadPath(rawUrl);
+  if (!localPath) {
+    imgEl.src = rawUrl || '';
+    return;
+  }
+  imgEl.removeAttribute('src');
+  try {
+    const blob = await fetchProtectedUploadBlob(localPath);
+    if (imgEl.dataset.protectedReqId !== String(reqId)) return;
+    const blobUrl = URL.createObjectURL(blob);
+    imgEl._protectedBlobUrl = blobUrl;
+    imgEl.src = blobUrl;
+  } catch {
+    if (imgEl.dataset.protectedReqId === String(reqId)) {
+      imgEl.style.display = 'none';
+    }
+  }
+}
+
+let activeNotaPreviewReqId = 0;
+let activeNotaPreviewBlobUrl = '';
+
+function resetNotaPreviewModal() {
+  activeNotaPreviewReqId += 1;
+  if (activeNotaPreviewBlobUrl) {
+    URL.revokeObjectURL(activeNotaPreviewBlobUrl);
+    activeNotaPreviewBlobUrl = '';
+  }
+  const bodyEl = document.getElementById('nota-preview-body');
+  const actionsEl = document.getElementById('nota-preview-actions');
+  if (bodyEl) bodyEl.innerHTML = '';
+  if (actionsEl) actionsEl.innerHTML = '';
+}
+
+async function openProtectedUploadPreview(rawUrl) {
+  const localPath = getLocalUploadPath(rawUrl);
+  if (!localPath) return false;
+
+  const modalEl = document.getElementById('modal-nota-preview');
+  const titleEl = document.getElementById('nota-preview-title');
+  const subEl = document.getElementById('nota-preview-subtitle');
+  const bodyEl = document.getElementById('nota-preview-body');
+  const actionsEl = document.getElementById('nota-preview-actions');
+  if (!modalEl || !bodyEl || !actionsEl) return false;
+
+  resetNotaPreviewModal();
+  const reqId = ++activeNotaPreviewReqId;
+  let fileName = 'nota';
+  try {
+    fileName = decodeURIComponent(localPath.split('/').pop() || 'nota');
+  } catch {
+    fileName = localPath.split('/').pop() || 'nota';
+  }
+
+  if (titleEl) titleEl.textContent = localPath.includes('/screenshots/') ? 'Preview Screenshot' : 'Preview Nota';
+  if (subEl) subEl.textContent = fileName;
+  bodyEl.innerHTML = '<div style="padding:36px 16px; text-align:center; color:#64748b; font-size:13px; font-weight:600;">Memuat file lampiran...</div>';
+  actionsEl.innerHTML = '<button type="button" class="btn-secondary" data-action="close-modal" data-arg="modal-nota-preview">Tutup</button>';
+  openModal('modal-nota-preview');
+
+  try {
+    const blob = await fetchProtectedUploadBlob(localPath);
+    if (reqId !== activeNotaPreviewReqId) return true;
+    const blobUrl = URL.createObjectURL(blob);
+    activeNotaPreviewBlobUrl = blobUrl;
+    const isPdf = blob.type === 'application/pdf' || /\.pdf$/i.test(fileName);
+    const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+
+    if (isPdf) {
+      bodyEl.innerHTML = `
+        <div style="padding:28px 16px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:10px;">
+          <div style="font-size:44px; line-height:1;">📄</div>
+          <div style="font-size:13.5px; font-weight:800; color:#0f172a; word-break:break-word;">${escapeHtml(fileName)}</div>
+          <div style="font-size:12px; color:#64748b;">Dokumen PDF • ${sizeKb} KB</div>
+        </div>`;
+      actionsEl.innerHTML = `
+        <button type="button" class="btn-secondary" data-action="close-modal" data-arg="modal-nota-preview">Tutup</button>
+        <a href="${blobUrl}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center;">Buka PDF</a>
+        <a href="${blobUrl}" download="${escapeHtml(fileName)}" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center; width:auto; padding:10px 16px;">Unduh PDF</a>`;
+    } else {
+      bodyEl.innerHTML = `<img src="${blobUrl}" alt="${escapeHtml(fileName)}" style="max-width:100%; max-height:64vh; width:auto; height:auto; object-fit:contain; border-radius:10px; box-shadow:0 4px 18px rgba(15,23,42,0.12);" />`;
+      actionsEl.innerHTML = `
+        <button type="button" class="btn-secondary" data-action="close-modal" data-arg="modal-nota-preview">Tutup</button>
+        <a href="${blobUrl}" download="${escapeHtml(fileName)}" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center; width:auto; padding:10px 16px;">Unduh Nota</a>`;
+    }
+  } catch (err) {
+    if (reqId !== activeNotaPreviewReqId) return true;
+    const isAuthErr = err?.status === 401;
+    const msg = isAuthErr
+      ? 'Sesi login tidak aktif atau telah berakhir. Silakan login ulang.'
+      : (err?.message || 'Gagal memuat file nota. Periksa koneksi internet Anda.');
+    bodyEl.innerHTML = `
+      <div style="padding:28px 16px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:10px;">
+        <div style="font-size:34px; line-height:1;">⚠️</div>
+        <div style="font-size:13px; font-weight:700; color:#b91c1c; line-height:1.45;">${escapeHtml(msg)}</div>
+      </div>`;
+    actionsEl.innerHTML = isAuthErr
+      ? '<button type="button" class="btn-secondary" data-action="close-modal" data-arg="modal-nota-preview">Tutup</button><button type="button" class="btn-primary" data-action="nota-preview-relogin" style="width:auto; padding:10px 16px;">Login Ulang</button>'
+      : '<button type="button" class="btn-secondary" data-action="close-modal" data-arg="modal-nota-preview">Tutup</button>';
+  }
+  return true;
+}
+window.openProtectedUploadPreview = openProtectedUploadPreview;
+
 // Kompresi foto nota sebelum upload agar simpan cepat namun tanggal/nominal tetap tajam terbaca
 async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
   if (!file || !file.type || !file.type.startsWith('image/')) return file;
@@ -123,28 +267,54 @@ window.compressReceiptImage = compressReceiptImage;
     try { sessionStorage.setItem(sessionStorageKey, JSON.stringify({ sessionId: session.id, key })); } catch {}
   }
 
-  let offlineKeyRequest;
+  function syncSessionAiEnabled(session, aiEnabled) {
+    if (typeof aiEnabled !== 'boolean' || !session?.id) return;
+    const current = readSession();
+    if (current?.id === session.id && current.aiEnabled !== aiEnabled) {
+      localStorage.setItem('st_session', JSON.stringify({ ...current, aiEnabled }));
+    }
+  }
+
+  let sessionMetaRequest;
+  async function fetchSessionMeta(session) {
+    if (!session || window.getStSession()?.id !== session.id) return null;
+    if (!sessionMetaRequest) {
+      sessionMetaRequest = (async () => {
+        try {
+          const res = await window.fetch('/api/auth/session', {
+            signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(5000)
+              : undefined
+          });
+          if (!res.ok) return null;
+          const data = await res.json();
+          if (window.getStSession()?.id !== session.id) return null;
+          storeOfflineKey(session, data.offlineKey);
+          syncSessionAiEnabled(session, data.aiEnabled);
+          return data;
+        } catch {
+          return null;
+        }
+      })().finally(() => { sessionMetaRequest = null; });
+    }
+    return sessionMetaRequest;
+  }
+
+  window.refreshStSessionMeta = async () => {
+    const session = window.getStSession();
+    if (!session) return null;
+    await fetchSessionMeta(session);
+    return window.getStSession();
+  };
+
   window.getStOfflineKey = async (session) => {
     if (!session || window.getStSession()?.id !== session.id) return null;
     try {
       const stored = JSON.parse(sessionStorage.getItem(sessionStorageKey) || 'null');
       if (stored?.sessionId === session.id) return stored.key;
     } catch {}
-    if (!offlineKeyRequest) {
-      offlineKeyRequest = (async () => {
-        const res = await window.fetch('/api/auth/session', {
-          signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-            ? AbortSignal.timeout(5000)
-            : undefined
-        });
-        if (!res.ok) return null;
-        const { offlineKey } = await res.json();
-        if (window.getStSession()?.id !== session.id) return null;
-        storeOfflineKey(session, offlineKey);
-        return offlineKey;
-      })().finally(() => { offlineKeyRequest = null; });
-    }
-    return offlineKeyRequest;
+    const meta = await fetchSessionMeta(session);
+    return meta?.offlineKey || null;
   };
 
   function reloadSession() {
@@ -312,6 +482,7 @@ window.compressReceiptImage = compressReceiptImage;
         }
       };
     } else {
+      if (navigator.onLine) void window.refreshStSessionMeta?.();
       const logoutBtn = document.getElementById('btn-logout-user');
       if (logoutBtn) {
         logoutBtn.style.display = 'flex';
@@ -2724,8 +2895,8 @@ function renderStHierarchy() {
           attachLongPressBulkSelect(row, exp.id);
         }
         row.onclick = (e) => {
-          e.stopPropagation();
           if (e.target.closest('[data-stop-prop="1"], a')) return;
+          e.stopPropagation();
           if (isOfflineItem) {
             openOfflineOutboxModal(exp._offlineQueueId);
             return;
@@ -3274,19 +3445,22 @@ function openEditExpenseModal(expOrId) {
   // Nota Preview Box
   const notaText = document.getElementById('edit-exp-current-nota');
   const notaImg = document.getElementById('edit-exp-img-preview');
+  revokeProtectedBlobUrl(notaImg);
   if (exp.receipt_path) {
     const authedNotaUrl = authUploadUrl(exp.receipt_path);
     const isPdf = /\.pdf($|\?)/i.test(exp.receipt_path);
     notaText.innerHTML = `Nota tersimpan: <a href="${authedNotaUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--bp-orange); font-weight:800; text-decoration:underline;">${isPdf ? 'Lihat PDF 📄' : 'Lihat Nota 📷'}</a>`;
     if (isPdf) {
+      notaImg.dataset.protectedReqId = String((Number(notaImg.dataset.protectedReqId || 0) || 0) + 1);
       notaImg.style.display = 'none';
       notaImg.src = '';
     } else {
       notaImg.style.display = 'block';
-      notaImg.src = authedNotaUrl;
+      void loadProtectedImage(notaImg, exp.receipt_path);
     }
   } else {
     notaText.innerHTML = '<span style="color:var(--muted); font-weight:600;">Belum ada foto nota</span>';
+    notaImg.dataset.protectedReqId = String((Number(notaImg.dataset.protectedReqId || 0) || 0) + 1);
     notaImg.style.display = 'none';
     notaImg.src = '';
   }
@@ -4963,7 +5137,11 @@ function setupEventListeners() {
       return;
     }
 
-    if (!window.getStSession()?.aiEnabled || !confirm(
+    let activeSession = window.getStSession();
+    if (!activeSession?.aiEnabled && navigator.onLine) {
+      activeSession = await window.refreshStSessionMeta?.() || window.getStSession();
+    }
+    if (!activeSession?.aiEnabled || !confirm(
       'Kirim gambar nota ke layanan AI yang dikonfigurasi perusahaan? Anda juga dapat mengisi data secara manual.'
     )) {
       setStatus('Nota terpasang. Silakan isi data secara manual.');
@@ -4976,7 +5154,7 @@ function setupEventListeners() {
     try {
       const base64Data = await compressImageForAI(file, 900, 0.72);
       const scanFetch = window.stOffline
-        ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 10000)
+        ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 22000)
         : fetch;
       const res = await scanFetch('/api/receipts/scan', {
         method: 'POST',
@@ -10130,6 +10308,18 @@ function openModal(id) {
   }
 }
 
+function cleanupModalResources(id) {
+  if (id === 'modal-nota-preview') {
+    resetNotaPreviewModal();
+  } else if (id === 'modal-edit-expense') {
+    const notaImg = document.getElementById('edit-exp-img-preview');
+    if (notaImg) {
+      notaImg.dataset.protectedReqId = String((Number(notaImg.dataset.protectedReqId || 0) || 0) + 1);
+      revokeProtectedBlobUrl(notaImg);
+    }
+  }
+}
+
 function closeModal(id) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -10140,6 +10330,7 @@ function closeModal(id) {
   if (idx !== -1) {
     openModalStack.splice(idx, 1);
   }
+  cleanupModalResources(id);
 }
 
 function closeTopModal() {
@@ -10150,6 +10341,7 @@ function closeTopModal() {
       el.classList.remove('open');
       if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
     }
+    cleanupModalResources(topId);
     return true;
   }
   return false;
@@ -10202,6 +10394,7 @@ window.addEventListener('popstate', () => {
       el.classList.remove('open');
       if (el.style.display && el.style.display !== 'none') el.style.display = 'none';
     }
+    cleanupModalResources(topId);
     window.history.pushState({ appReady: true }, '');
     return;
   }
@@ -12526,6 +12719,16 @@ document.getElementById('btn-lembur-submit-bitrix')?.addEventListener('click', a
 
 function initGlobalEventDelegation() {
   document.addEventListener('click', (event) => {
+    const uploadLink = event.target.closest('a[href]');
+    if (!uploadLink) return;
+    const localUploadPath = getLocalUploadPath(uploadLink.getAttribute('href') || '');
+    if (!localUploadPath) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void openProtectedUploadPreview(localUploadPath);
+  }, true);
+
+  document.addEventListener('click', (event) => {
     const actionEl = event.target.closest('[data-action]');
     const stopEl = event.target.closest('[data-stop-prop="1"]');
     if (stopEl && (!actionEl || (actionEl !== stopEl && !stopEl.contains(actionEl)))) {
@@ -12624,6 +12827,9 @@ function initGlobalEventDelegation() {
         break;
       case 'refresh-pengajuan-detail':
         if (arg) window.loadPengajuanEssDetail?.(Number(arg), true);
+        break;
+      case 'nota-preview-relogin':
+        window.logoutStUser?.();
         break;
     }
   });

@@ -1772,8 +1772,24 @@
   </div>
 </div>
 
+<!-- ==================== MODAL PREVIEW NOTA / LAMPIRAN ==================== -->
+<div class="modal-overlay" id="modal-nota-preview" role="dialog" aria-modal="true" aria-labelledby="nota-preview-title" style="z-index: 400;">
+  <div class="modal-sheet" style="max-width: 520px; max-height: 90vh; display: flex; flex-direction: column; gap: 12px;">
+    <div class="modal-handle"></div>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div style="min-width:0;">
+        <h3 id="nota-preview-title" style="margin:0; font-size:15px; font-weight:850; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Preview Nota</h3>
+        <div id="nota-preview-subtitle" style="font-size:11px; color:#64748b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></div>
+      </div>
+      <button type="button" data-action="close-modal" data-arg="modal-nota-preview" aria-label="Tutup" style="width:40px; height:40px; border-radius:50%; border:none; background:#f1f5f9; color:#475569; font-size:18px; font-weight:700; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;">&times;</button>
+    </div>
+    <div id="nota-preview-body" style="flex:1; min-height:180px; max-height:70vh; overflow:auto; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px;"></div>
+    <div id="nota-preview-actions" style="display:flex; gap:10px; justify-content:flex-end;"></div>
+  </div>
+</div>
+
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="app.js?v=20261211_staging1"></script>
+<script src="app.js?v=20261211_staging2"></script>
 </body>
 </html>
