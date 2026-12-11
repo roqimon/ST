@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v81-premium-datefix';
+const CACHE_NAME = 'st-bp-v82-expense-actions';
 const APP_SHELL = [
   './',
   './index.html',
