@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v78-modern-st-picker-auto-link';
+const CACHE_NAME = 'st-bp-v79-date-fix-sheet';
 const APP_SHELL = [
   './',
   './index.html',

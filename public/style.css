@@ -5911,3 +5911,51 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
 .staging-footer { grid-template-columns: 0.9fr 0.9fr 1.4fr; }
 .staging-btn--auto { border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; font-weight: 750; }
 .staging-btn--auto:disabled { opacity: 0.55; }
+
+/* ===== Perbaiki Tanggal Nota ===== */
+.date-fix-sheet { max-height: 84vh; display: flex; flex-direction: column; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+.date-fix-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 2px 2px 12px; }
+.date-fix-title { margin: 0; font-size: 17px; font-weight: 800; color: #0f172a; letter-spacing: -0.2px; }
+.date-fix-sub { margin: 3px 0 0; font-size: 11.5px; color: #64748b; font-weight: 600; line-height: 1.4; }
+.date-fix-body { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.date-fix-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px; border-radius: 14px; background: #f8fafc; border: 1px solid #e2e8f0;
+}
+.date-fix-summary-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.date-fix-cat { font-size: 13px; font-weight: 800; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.date-fix-current { font-size: 11.5px; color: #64748b; font-weight: 600; }
+.date-fix-amount { font-size: 14px; font-weight: 800; color: #0f172a; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.date-fix-suggest {
+  width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px;
+  padding: 12px; border-radius: 14px; cursor: pointer;
+  background: linear-gradient(180deg, #f0f7ff 0%, #eaf3ff 100%);
+  border: 1.5px solid #bfdbfe; color: #1e3a8a;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.date-fix-suggest strong { font-weight: 800; }
+.date-fix-suggest.is-active { border-color: #0067c9; box-shadow: 0 0 0 3px rgba(0, 103, 201, 0.14); }
+.date-fix-suggest-meta { font-size: 11px; color: #475569; font-weight: 600; }
+.date-fix-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.35px; color: #64748b; }
+.date-fix-input {
+  width: 100%; height: 48px; padding: 0 12px;
+  border: 1.5px solid #cbd5e1; border-radius: 13px;
+  font-size: 15px; font-weight: 700; color: #0f172a; background: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.date-fix-input:focus { outline: none; border-color: #0067c9; box-shadow: 0 0 0 3px rgba(0, 103, 201, 0.14); }
+.date-fix-hint { font-size: 11.5px; line-height: 1.45; font-weight: 600; padding: 9px 11px; border-radius: 11px; }
+.date-fix-hint.is-ok { background: #ecfdf3; border: 1px solid #bbf7d0; color: #067647; }
+.date-fix-hint.is-out { background: #f8fafc; border: 1px solid #e2e8f0; color: #64748b; }
+.date-fix-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; padding-top: 2px; }
+.date-fix-btn { height: 44px; border-radius: 12px; font-size: 13px; font-weight: 750; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.date-fix-btn--ghost { border: 1px solid #e2e8f0; background: #f1f5f9; color: #334155; }
+.date-fix-btn--primary { border: 0; background: var(--btn-gradient); color: #ffffff; box-shadow: 0 6px 16px var(--accent-glow-sm); }
+.date-fix-btn:disabled { opacity: 0.6; }
+.staging-date-fix {
+  border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8;
+  font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; cursor: pointer;
+}
+.date-fix-actions { padding-top: 10px; margin-top: 2px; }
+.date-fix-body { padding-bottom: 2px; }
+.date-fix-hint { margin-top: 6px; }

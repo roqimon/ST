@@ -7497,6 +7497,7 @@ function setupEventListeners() {
   document.getElementById('btn-staging-auto-link')?.addEventListener('click', autoLinkStagingExpenses);
   document.getElementById('staging-st-picker-btn')?.addEventListener('click', openStagingStPicker);
   document.getElementById('btn-close-staging-picker')?.addEventListener('click', () => closeModal('modal-staging-st-picker'));
+  document.getElementById('btn-close-date-fix')?.addEventListener('click', () => closeModal('modal-date-fix'));
 
   // Sync WO & ST Bina Pertiwi Handlers (Read-only akun; ganti akun satu pintu di menu Pengaturan)
   const btnSyncBp = document.getElementById('btn-sync-bp');
@@ -11112,6 +11113,192 @@ async function autoLinkStagingExpenses() {
   }
 }
 
+let dateFixItem = null;
+
+function getOpenStsForDate(dateStr) {
+  if (!dateStr) return [];
+  return getStagingOpenStList().filter(s =>
+    s.start_date && s.end_date && dateStr >= s.start_date && dateStr <= s.end_date
+  );
+}
+
+function buildDateFixSuggestions(item) {
+  if (!item?.date) return [];
+  const [year, month, day] = String(item.date).split('-');
+  if (!year || !month || !day) return [];
+  const years = new Set();
+  getStagingOpenStList().forEach(st => {
+    if (st.start_date) years.add(st.start_date.slice(0, 4));
+    if (st.end_date) years.add(st.end_date.slice(0, 4));
+  });
+  const suggestions = [];
+  years.forEach(yy => {
+    if (yy === year) return;
+    const candidate = `${yy}-${month}-${day}`;
+    const parsed = new Date(`${candidate}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== candidate) return;
+    const st = getOpenStsForDate(candidate)[0];
+    if (st) suggestions.push({ date: candidate, st });
+  });
+  return suggestions;
+}
+
+function renderDateFixBody(item) {
+  const body = document.getElementById('date-fix-body');
+  const sub = document.getElementById('date-fix-sub');
+  if (!body) return;
+
+  const suggestions = buildDateFixSuggestions(item);
+  const initial = suggestions[0]?.date || item.date;
+  const titleText = item.keterangan || displayCategory(item.category) || item.category || 'Pengeluaran';
+  if (sub) sub.textContent = 'Nota Non-ST · tanggal sering salah terbaca dari foto';
+
+  body.innerHTML = `
+    <div class="date-fix-summary">
+      <div class="date-fix-summary-main">
+        <span class="date-fix-cat">${escapeHtml(titleText)}</span>
+        <span class="date-fix-current">Tercatat: ${escapeHtml(formatFullDate(item.date))}</span>
+      </div>
+      <span class="date-fix-amount">${fmtRp(item.amount)}</span>
+    </div>
+    ${suggestions.map(s => `
+      <button type="button" class="date-fix-suggest ${s.date === initial ? 'is-active' : ''}" data-suggest-date="${s.date}">
+        <span>Sepertinya tahunnya salah — maksudnya <strong>${escapeHtml(formatFullDate(s.date))}</strong></span>
+        <span class="date-fix-suggest-meta">Cocok dengan ${escapeHtml(s.st.st_number)} · ${escapeHtml(fmtStagingPeriod(s.st))}</span>
+      </button>
+    `).join('')}
+    <label class="date-fix-label" for="date-fix-input">Tanggal yang benar</label>
+    <input type="date" id="date-fix-input" class="date-fix-input" value="${escapeHtml(initial)}">
+  `;
+
+  const actions = document.getElementById('date-fix-actions');
+  if (actions) {
+    actions.innerHTML = `
+      <button type="button" class="date-fix-btn date-fix-btn--ghost" id="date-fix-edit-full">Edit Lengkap</button>
+      <button type="button" class="date-fix-btn date-fix-btn--primary" id="date-fix-save">Simpan Tanggal</button>
+    `;
+  }
+
+  const input = body.querySelector('#date-fix-input');
+  const hint = document.getElementById('date-fix-hint');
+
+  const updateHint = () => {
+    const value = input?.value;
+    if (!hint) return;
+    if (!value) {
+      hint.className = 'date-fix-hint is-out';
+      hint.textContent = 'Pilih tanggal yang benar.';
+      return;
+    }
+    const st = getOpenStsForDate(value)[0];
+    if (st) {
+      hint.className = 'date-fix-hint is-ok';
+      hint.textContent = `Cocok dengan ${st.st_number} (${fmtStagingPeriod(st)}) — nota bisa langsung ditautkan.`;
+    } else {
+      hint.className = 'date-fix-hint is-out';
+      hint.textContent = 'Tanggal ini di luar periode ST Open — nota tetap tersimpan sebagai Non-ST.';
+    }
+  };
+
+  input?.addEventListener('input', () => {
+    body.querySelectorAll('.date-fix-suggest').forEach(el => {
+      el.classList.toggle('is-active', el.dataset.suggestDate === input.value);
+    });
+    updateHint();
+  });
+
+  body.querySelectorAll('[data-suggest-date]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!input) return;
+      input.value = btn.dataset.suggestDate;
+      input.dispatchEvent(new Event('input'));
+    });
+  });
+
+  actions?.querySelector('#date-fix-edit-full')?.addEventListener('click', () => {
+    closeModal('modal-date-fix');
+    openEditExpenseModal(item.id);
+  });
+
+  actions?.querySelector('#date-fix-save')?.addEventListener('click', () => {
+    saveExpenseDateFix(item, input?.value);
+  });
+
+  updateHint();
+}
+
+function openDateFixSheet(item) {
+  if (!item) return;
+  if (!item.id || item._offlineQueueId) {
+    void showAppAlert({
+      title: 'Belum Bisa Diubah',
+      message: 'Nota ini masih di antrean offline. Tunggu unggahan selesai lalu coba lagi.',
+      tone: 'warning'
+    });
+    return;
+  }
+  dateFixItem = item;
+  renderDateFixBody(item);
+  openModal('modal-date-fix');
+}
+
+async function saveExpenseDateFix(item, newDate) {
+  if (!item?.id) return;
+  if (!newDate) {
+    await showAppAlert({
+      title: 'Tanggal Belum Dipilih',
+      message: 'Pilih tanggal yang benar terlebih dahulu.',
+      tone: 'warning'
+    });
+    return;
+  }
+
+  const saveBtn = document.getElementById('date-fix-save');
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Menyimpan...';
+  }
+
+  try {
+    const res = await fetch(`/api/expenses/${item.id}/date`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: newDate })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      await showAppAlert({
+        title: 'Gagal Menyimpan',
+        message: data.error || 'Tanggal nota tidak dapat diperbarui.',
+        tone: 'danger'
+      });
+      return;
+    }
+
+    closeModal('modal-date-fix');
+    await checkUnassignedExpenses();
+    if (stagingTargetSt) await loadStagingTargetSt(stagingTargetSt.id);
+    if (window.isViewingNonSt) {
+      await loadNonStDetail();
+    } else if (currentSt) {
+      await loadStDetail(currentSt.id);
+    }
+    showRealtimeToast(`Tanggal nota diubah ke ${formatShortDate(newDate)}`, 'success');
+  } catch (err) {
+    console.error('Error saving expense date fix:', err);
+    await showAppAlert({
+      title: 'Koneksi Bermasalah',
+      message: 'Terjadi kesalahan koneksi saat menyimpan tanggal.',
+      tone: 'danger'
+    });
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Simpan Tanggal';
+    }
+  }
+}
+
 function getStagingItemState(item) {
   const numericId = Number(item?.id);
   if (item?._offlineQueueId || !Number.isInteger(numericId) || numericId <= 0) {
@@ -11711,7 +11898,7 @@ function renderStagingItems() {
           confirmText: 'Ubah Tanggal Nota',
           cancelText: 'Tutup'
         });
-        if (fixDate) openEditExpenseModal(item.id);
+        if (fixDate) openDateFixSheet(item);
       } else if (state.reason === 'offline') {
         await showAppAlert({
           title: 'Menunggu Sinkronisasi',
@@ -11740,10 +11927,18 @@ function renderStagingItems() {
         </div>
         <div class="staging-item-bottom">
           <span class="staging-item-date">${escapeHtml(formatStagingCompactDate(item.date))}</span>
+          ${['before-start', 'after-end', 'out-of-period'].includes(state.reason)
+            ? `<button type="button" class="staging-date-fix" data-fix-expense-date>Ubah tanggal</button>`
+            : ''}
           <span class="staging-status-chip staging-status-chip--${state.tone}" title="${escapeHtml(state.label)}">${escapeHtml(state.label)}</span>
         </div>
       </div>
     `;
+
+    row.querySelector('[data-fix-expense-date]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openDateFixSheet(item);
+    });
 
     const cb = row.querySelector('input[type="checkbox"]');
     cb.onchange = () => {
@@ -11761,6 +11956,7 @@ function renderStagingItems() {
   });
 
   syncStagingSelectAllState();
+  syncStagingPickerButton();
 }
 
 function updateStagingSum() {

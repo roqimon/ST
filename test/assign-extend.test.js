@@ -138,4 +138,27 @@ test('assign-to-st: extend periode atomik & blokir tabrakan ST', async (t) => {
   assert.equal((await overlap.json()).code, 'EXTEND_OVERLAP');
   assert.equal(db.prepare('SELECT end_date FROM surat_tugas WHERE id = ?').get(stId).end_date, '2026-12-09');
   assert.equal(db.prepare('SELECT st_id FROM expenses WHERE id = ?').get(far).st_id, null);
+
+  // 5. Perbaiki tanggal nota Non-ST tanpa form penuh
+  const wrongDate = Number(db.prepare("INSERT INTO expenses (date, category, amount, keterangan, user_id, is_manual_non_st) VALUES ('2024-11-27','Taxi',50000,'salah tahun',1,1)").run().lastInsertRowid);
+  const badDate = await realFetch(`${origin}/api/expenses/${wrongDate}/date`, {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ date: '27/11/2026' }),
+  });
+  assert.equal(badDate.status, 400);
+
+  const fixedDate = await realFetch(`${origin}/api/expenses/${wrongDate}/date`, {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ date: '2026-11-27' }),
+  });
+  assert.equal(fixedDate.status, 200);
+  assert.equal((await fixedDate.json()).success, true);
+  assert.equal(db.prepare('SELECT date FROM expenses WHERE id = ?').get(wrongDate).date, '2026-11-27');
+
+  const linkedDate = await realFetch(`${origin}/api/expenses/${inPeriod}/date`, {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ date: '2026-11-24' }),
+  });
+  assert.equal(linkedDate.status, 400);
+  assert.equal((await linkedDate.json()).code, 'LINKED');
 });

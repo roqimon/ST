@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261211_picker1" />
+  <link rel="stylesheet" href="style.css?v=20261211_datefix1" />
   <link rel="stylesheet" href="surat-tugas.css?v=20261210_offline1" />
 </head>
 <body>
@@ -1741,6 +1741,25 @@
   </div>
 </div>
 
+<!-- ==================== MODAL PERBAIKI TANGGAL NOTA ==================== -->
+<div class="modal-overlay" id="modal-date-fix" role="dialog" aria-modal="true" aria-labelledby="date-fix-title">
+  <div class="modal-sheet date-fix-sheet">
+    <div class="modal-handle"></div>
+    <div class="date-fix-head">
+      <div>
+        <h3 id="date-fix-title" class="date-fix-title">Perbaiki Tanggal Nota</h3>
+        <p id="date-fix-sub" class="date-fix-sub">Sesuaikan tanggal agar nota bisa ditautkan ke ST</p>
+      </div>
+      <button type="button" class="staging-close-btn" id="btn-close-date-fix" aria-label="Tutup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="date-fix-body" class="date-fix-body"></div>
+    <div id="date-fix-hint" class="date-fix-hint"></div>
+    <div id="date-fix-actions" class="date-fix-actions"></div>
+  </div>
+</div>
+
 <!-- ==================== MODAL DIALOG MODERN (ALERT & CONFIRM) ==================== -->
 <div class="modal-backdrop app-dialog-backdrop" id="modal-app-dialog" role="alertdialog" aria-modal="true" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message" style="display:none;">
   <div class="app-dialog-card">
@@ -1823,6 +1842,6 @@
 
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="app.js?v=20261211_picker1"></script>
+<script src="app.js?v=20261211_datefix1"></script>
 </body>
 </html>

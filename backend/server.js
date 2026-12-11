@@ -2664,7 +2664,7 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Airport Tax: airport tax, wrapping koper/bagasi.',
       '- Upah Perjalanan Dinas: makan, resto, warung, sarapan/siang/malam, UPD.',
       'Aturan nominal: ambil TOTAL yang benar-benar dibayar (angka bulat rupiah tanpa titik/koma). JANGAN ambil uang tunai/cash, kembalian/change, volume/liter, harga satuan, atau kode SPBU/no transaksi. Jika tidak terbaca isi null.',
-      'Aturan tanggal: baca tanggal transaksi di nota dalam format YYYY-MM-DD (perhatikan format Indonesia DD/MM/YYYY atau DD-MM-YYYY). Jika tidak ada/tidak jelas isi null.',
+      'Aturan tanggal: baca tanggal transaksi di nota dalam format YYYY-MM-DD (perhatikan format Indonesia DD/MM/YYYY atau DD-MM-YYYY). Periksa keempat digit TAHUN dengan sangat teliti (mis. 2024 vs 2026) — jangan menebak digit yang tidak jelas; jika ragu isi null. Jangan mengarang tanggal.',
       'Balas JSON murni tanpa markdown: {"total": 0, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
     ].join('\n');
 
@@ -3286,6 +3286,45 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
   } catch (err) {
     console.error('assign-to-st error:', err);
     res.status(500).json({ error: 'Gagal menautkan pengeluaran ke Surat Tugas.' });
+  }
+});
+
+// Perbaiki tanggal nota Non-ST (OCR salah baca tanggal) tanpa membuka form penuh.
+app.patch('/api/expenses/:id/date', (req, res) => {
+  try {
+    const userId = req.authUserId;
+    const expenseId = Number(req.params.id);
+    const { date } = req.body || {};
+
+    if (!Number.isInteger(expenseId) || expenseId <= 0) {
+      return res.status(400).json({ error: 'ID pengeluaran tidak valid.' });
+    }
+    if (!isValidIsoDate(date)) {
+      return res.status(400).json({ error: 'Format tanggal tidak valid (gunakan YYYY-MM-DD).' });
+    }
+    const year = Number(String(date).slice(0, 4));
+    if (year < 2000 || year > 2100) {
+      return res.status(400).json({ error: 'Tahun tanggal tidak wajar (2000–2100).' });
+    }
+
+    const exp = db.prepare('SELECT * FROM visible_expenses WHERE id = ? AND user_id = ?').get(expenseId, userId);
+    if (!exp) {
+      return res.status(404).json({ error: 'Pengeluaran tidak ditemukan.' });
+    }
+    if (exp.st_id) {
+      return res.status(400).json({
+        error: 'Nota ini sudah tertaut ke Surat Tugas. Lepaskan tautannya dulu sebelum mengubah tanggal.',
+        code: 'LINKED',
+      });
+    }
+
+    db.prepare('UPDATE expenses SET date = ?, is_manual_non_st = 1 WHERE id = ? AND user_id = ?')
+      .run(date, expenseId, userId);
+
+    res.json({ success: true, expense_id: expenseId, date });
+  } catch (err) {
+    console.error('update expense date error:', err);
+    res.status(500).json({ error: 'Gagal memperbarui tanggal pengeluaran.' });
   }
 });
 
