@@ -5451,6 +5451,31 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
   border: 1px solid #bfdbfe;
 }
 
+.staging-extend-btn--text {
+  background: transparent;
+  color: #475569;
+  border: 0;
+  padding: 7px 8px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.staging-extend-callout.is-skipped {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+.staging-extend-callout.is-skipped .staging-extend-copy {
+  color: #475569;
+  font-weight: 600;
+}
+
+.staging-extend-callout.is-skipped .staging-extend-btn--ghost {
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
 .staging-toolbar {
   display: flex;
   align-items: center;

@@ -11200,6 +11200,8 @@ let stagingTargetSt = null;
 let stagingTargetDateSet = new Set();
 let stagingOccupiedRanges = [];
 let stagingLoadToken = 0;
+// ST yang sudah dipilih "Biarkan di Non-ST" pada sesi ini (tidak dipersist ke server).
+let stagingSkippedStIds = new Set();
 
 function expandStagingDateRange(startIso, endIso) {
   const dates = new Set();
@@ -11723,11 +11725,12 @@ function getStagingItemState(item) {
   }
 
   if (stagingTargetSt.end_date && item.date > stagingTargetSt.end_date) {
+    const skipped = stagingSkippedStIds.has(Number(stagingTargetSt.id));
     return {
       eligible: false,
       reason: 'after-end',
-      label: 'Perlu Extend ST',
-      tone: 'warn'
+      label: skipped ? 'Tetap Non-ST' : 'Perlu Extend ST',
+      tone: skipped ? 'muted' : 'warn'
     };
   }
 
@@ -11782,7 +11785,7 @@ function syncStagingSelectAllState() {
   if (selectAllLabel) {
     selectAllLabel.textContent = eligibleItems.length > 0
       ? `Pilih semua yang cocok (${eligibleItems.length})`
-      : 'Belum ada nota cocok periode';
+      : 'Belum ada nota di dalam periode ST';
   }
   if (!selectAllCb) return;
   selectAllCb.disabled = eligibleItems.length === 0;
@@ -11906,6 +11909,30 @@ async function loadStagingTargetSt(stId) {
   }
 }
 
+function getStagingInPeriodItems() {
+  const st = stagingTargetSt;
+  if (!st || !st.start_date || !st.end_date) return [];
+  const openSts = getStagingOpenStList();
+  return unassignedExpensesList.filter(item => {
+    const numericId = Number(item?.id);
+    if (item?._offlineQueueId || !Number.isInteger(numericId) || numericId <= 0) return false;
+    if (!item.date || item.date < st.start_date || item.date > st.end_date) return false;
+    if (window.getDeclaredDateInfo?.(item.date)) return false;
+    const matchedOther = openSts.find(s =>
+      Number(s.id) !== Number(st.id) && s.start_date && s.end_date &&
+      item.date >= s.start_date && item.date <= s.end_date
+    );
+    return !matchedOther;
+  });
+}
+
+function formatStagingDateSpan(items) {
+  const dates = Array.from(new Set((items || []).map(i => i.date).filter(Boolean))).sort();
+  if (dates.length === 0) return '-';
+  if (dates.length === 1) return formatShortDate(dates[0]);
+  return `${formatShortDate(dates[0])} – ${formatShortDate(dates[dates.length - 1])}`;
+}
+
 function renderStagingExtendCallout() {
   const callout = document.getElementById('staging-extend-callout');
   if (!callout) return;
@@ -11936,19 +11963,15 @@ function renderStagingExtendCallout() {
     }
   }
 
-  callout.style.display = 'flex';
-  if (bestExtendDate) {
-    const extendableCount = afterEndItems.filter(i => i.date <= bestExtendDate).length;
-    callout.className = 'staging-extend-callout';
-    callout.innerHTML = `
-      <div class="staging-extend-copy">
-        <strong>${extendableCount} pengeluaran</strong> (s/d ${escapeHtml(formatShortDate(bestExtendDate))}) melewati akhir periode ST saat ini (${escapeHtml(formatShortDate(stagingTargetSt.end_date))}).
-      </div>
-      <div class="staging-extend-actions">
-        <button type="button" class="staging-extend-btn" data-staging-extend-date="${escapeHtml(bestExtendDate)}">Extend &amp; Tautkan s/d ${escapeHtml(formatShortDate(bestExtendDate))}</button>
-        <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-open-calendar="1">Pilih Tanggal</button>
-      </div>
-    `;
+  const isSkipped = stagingSkippedStIds.has(Number(stagingTargetSt.id));
+  const inPeriodItems = getStagingInPeriodItems();
+  const inPeriodCount = inPeriodItems.length;
+  const outCount = afterEndItems.length;
+  const outRange = formatStagingDateSpan(afterEndItems);
+  const periodLabel = `${formatShortDate(stagingTargetSt.start_date)} – ${formatShortDate(stagingTargetSt.end_date)}`;
+  const oldestOut = afterEndItems.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))[0];
+
+  const bindActions = () => {
     callout.querySelector('[data-staging-extend-date]')?.addEventListener('click', () => {
       extendStFromStaging(bestExtendDate);
     });
@@ -11960,18 +11983,97 @@ function renderStagingExtendCallout() {
       }
       document.getElementById('st-date-badge')?.click();
     });
+    callout.querySelector('[data-staging-link-in-period]')?.addEventListener('click', async () => {
+      selectEligibleStagingItems();
+      renderStagingItems();
+      updateStagingSum();
+      await submitStagingAssign();
+    });
+    callout.querySelector('[data-staging-skip-extend]')?.addEventListener('click', () => {
+      stagingSkippedStIds.add(Number(stagingTargetSt.id));
+      renderStagingExtendCallout();
+      renderStagingItems();
+    });
+    callout.querySelector('[data-staging-fix-date]')?.addEventListener('click', () => {
+      if (oldestOut) openDateFixSheet(oldestOut);
+    });
+  };
+
+  const extendBtnHtml = bestExtendDate
+    ? `<button type="button" class="staging-extend-btn" data-staging-extend-date="${escapeHtml(bestExtendDate)}">Extend &amp; Tautkan s/d ${escapeHtml(formatShortDate(bestExtendDate))}</button>`
+    : '';
+  const fixDateBtnHtml = `<button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-fix-date="1">Ubah tanggal</button>`;
+  const calendarBtnHtml = `<button type="button" class="staging-extend-btn staging-extend-btn--text" data-staging-open-calendar="1">Pilih tanggal</button>`;
+
+  callout.style.display = 'flex';
+
+  // Konflik: periode tidak bisa diperpanjang — jangan tawarkan extend.
+  if (!bestExtendDate) {
+    const conflictInfo = findStagingExtendConflict(stagingTargetSt, maxOutDate);
+    let conflictMsg = `Pengeluaran s/d ${formatShortDate(maxOutDate)} melewati akhir periode ST (${formatShortDate(stagingTargetSt.end_date)}).`;
+    if (conflictInfo?.type === 'overlap') {
+      conflictMsg = `Tidak dapat extend ke ${formatShortDate(maxOutDate)} karena bertabrakan dengan ST ${conflictInfo.conflict.st_number} (${formatShortDate(conflictInfo.conflict.start_date)}–${formatShortDate(conflictInfo.conflict.end_date)}).`;
+    } else if (conflictInfo?.type === 'declared') {
+      conflictMsg = `Tidak dapat extend ke ${formatShortDate(maxOutDate)} karena tanggal ${formatShortDate(conflictInfo.date)} sudah dideklarasikan di ${conflictInfo.declared.st_number}.`;
+    }
+    callout.className = 'staging-extend-callout is-conflict';
+    callout.innerHTML = `
+      <div class="staging-extend-copy">${escapeHtml(conflictMsg)}</div>
+      <div class="staging-extend-actions">${fixDateBtnHtml}${calendarBtnHtml}</div>
+    `;
+    bindActions();
     return;
   }
 
-  const conflictInfo = findStagingExtendConflict(stagingTargetSt, maxOutDate);
-  let conflictMsg = `Pengeluaran s/d ${formatShortDate(maxOutDate)} melewati akhir periode ST (${formatShortDate(stagingTargetSt.end_date)}).`;
-  if (conflictInfo?.type === 'overlap') {
-    conflictMsg = `Tidak dapat extend ke ${formatShortDate(maxOutDate)} karena bertabrakan dengan ST ${conflictInfo.conflict.st_number} (${formatShortDate(conflictInfo.conflict.start_date)}–${formatShortDate(conflictInfo.conflict.end_date)}).`;
-  } else if (conflictInfo?.type === 'declared') {
-    conflictMsg = `Tidak dapat extend ke ${formatShortDate(maxOutDate)} karena tanggal ${formatShortDate(conflictInfo.date)} sudah dideklarasikan di ${conflictInfo.declared.st_number}.`;
+  // Mode "Biarkan di Non-ST": tidak ada desakan extend, nota di luar periode tetap Non-ST.
+  if (isSkipped) {
+    callout.className = 'staging-extend-callout is-skipped';
+    callout.innerHTML = `
+      <div class="staging-extend-copy">
+        <strong>${outCount} nota</strong> (${escapeHtml(outRange)}) di luar periode ST ${escapeHtml(periodLabel)} dan akan tetap di Non-ST.
+      </div>
+      <div class="staging-extend-actions">
+        <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-extend-date="${escapeHtml(bestExtendDate)}">Extend &amp; Tautkan s/d ${escapeHtml(formatShortDate(bestExtendDate))}</button>
+        ${fixDateBtnHtml}
+        ${calendarBtnHtml}
+      </div>
+    `;
+    bindActions();
+    return;
   }
-  callout.className = 'staging-extend-callout is-conflict';
-  callout.innerHTML = `<div class="staging-extend-copy">${escapeHtml(conflictMsg)}</div>`;
+
+  callout.className = 'staging-extend-callout';
+
+  // Tidak ada nota di dalam periode: jangan biarkan user buntu hanya dengan tombol extend.
+  if (inPeriodCount === 0) {
+    callout.innerHTML = `
+      <div class="staging-extend-copy">
+        <strong>Tidak ada nota di dalam periode ST</strong> (${escapeHtml(periodLabel)}). ${outCount} nota (${escapeHtml(outRange)}) di luar periode.
+      </div>
+      <div class="staging-extend-actions">
+        ${extendBtnHtml}
+        ${fixDateBtnHtml}
+        <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-skip-extend="1">Biarkan di Non-ST</button>
+        ${calendarBtnHtml}
+      </div>
+    `;
+    bindActions();
+    return;
+  }
+
+  // Ada nota di dalam periode + sebagian di luar: tautkan tanpa extend juga sah.
+  callout.innerHTML = `
+    <div class="staging-extend-copy">
+      <strong>${outCount} pengeluaran</strong> (${escapeHtml(outRange)}) melewati akhir periode ST (${escapeHtml(periodLabel)}). ${inPeriodCount} nota di dalam periode siap ditautkan.
+    </div>
+    <div class="staging-extend-actions">
+      ${extendBtnHtml}
+      <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-link-in-period="1">Tautkan yang masuk periode (${inPeriodCount})</button>
+      <button type="button" class="staging-extend-btn staging-extend-btn--text" data-staging-skip-extend="1">Biarkan di Non-ST</button>
+      ${calendarBtnHtml}
+    </div>
+  `;
+  bindActions();
 }
 
 function getLinkableIdsAfterExtend(targetEndDate) {
@@ -12070,6 +12172,7 @@ async function extendStFromStaging(targetEndDate) {
       if (data.st) stagingTargetSt = data.st;
     }
 
+    stagingSkippedStIds.delete(Number(targetSt.id));
     const linkedCount = Number(data?.count) || 0;
     await checkUnassignedExpenses();
     await loadStagingTargetSt(targetSt.id);
@@ -12364,10 +12467,12 @@ async function submitStagingAssign() {
     }
   });
 
+  let leftOutCount = unassignedExpensesList.filter(item => getStagingItemState(item).reason === 'after-end').length;
+
   if (eligibleIds.length === 0) {
     await showAppAlert({
       title: 'Belum Ada Nota Terpilih',
-      message: 'Pilih minimal 1 pengeluaran yang cocok dengan periode ST tujuan. Jika tanggal melewati akhir ST, gunakan tombol Extend ST terlebih dahulu.',
+      message: 'Pilih minimal 1 pengeluaran yang tanggalnya di dalam periode ST tujuan. Nota di luar periode akan tetap di Non-ST, atau gunakan Extend & Tautkan untuk ikut menautkannya.',
       tone: 'warning'
     });
     return;
@@ -12421,6 +12526,7 @@ async function submitStagingAssign() {
         });
         if (confirmedExtend) {
           assign = await doAssign(linkableIds, assign.result.max_out_date);
+          if (assign.ok) leftOutCount = 0;
         }
       }
     }
@@ -12435,7 +12541,7 @@ async function submitStagingAssign() {
       } else if (currentSt) {
         await loadStDetail(currentSt.id);
       }
-      showRealtimeToast(`Berhasil menautkan ${linkedCount} pengeluaran ke ${targetStNumber}`, 'success');
+      showRealtimeToast(`Berhasil menautkan ${linkedCount} pengeluaran ke ${targetStNumber}${leftOutCount > 0 ? ` · ${leftOutCount} nota tetap Non-ST` : ''}`, 'success');
     } else {
       await showAppAlert({
         title: 'Gagal Menautkan',
