@@ -409,9 +409,9 @@ app.post('/api/st', (req, res) => {
   db.exec('BEGIN IMMEDIATE;');
   try {
     const result = db.prepare(`
-      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(userId, String(st_number).trim(), String(title || '').trim() || `Dinas ${st_number}`, Math.max(0, Math.round(Number(advance_money) || 0)), start_date, end_date);
+      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, official_end_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, String(st_number).trim(), String(title || '').trim() || `Dinas ${st_number}`, Math.max(0, Math.round(Number(advance_money) || 0)), start_date, end_date, end_date);
 
     stId = Number(result.lastInsertRowid);
 
@@ -439,7 +439,109 @@ app.post('/api/st', (req, res) => {
   res.json({ success: true, st_id: stId, auto_linked_count: autoLinkedCount });
 });
 
-// Extend tanggal akhir ST & auto-generate daily_plans untuk planning deklarasi
+// ===== Periode ST: tanggal resmi (BP) vs perpanjangan lokal =====
+// end_date        = periode efektif (dipakai semua query lama)
+// official_end_date = tanggal akhir resmi dari BP, tidak boleh dilewati saat revert
+// extend_end_date = tanggal akhir hasil perpanjangan lokal (NULL jika tidak diperpanjang)
+function getStPeriodInfo(st) {
+  const officialEnd = st.official_end_date || st.end_date;
+  return {
+    officialEnd,
+    effectiveEnd: st.end_date,
+    extended: Boolean(st.extend_end_date && st.extend_end_date > officialEnd),
+  };
+}
+
+// Dampak bila periode ST diubah ke targetEnd: pengeluaran & hari rencana yang berada di luar target
+function buildStPeriodImpact(st, targetEnd) {
+  const expenses = db.prepare(`
+    SELECT id, date, category, amount, keterangan
+    FROM visible_expenses
+    WHERE st_id = ? AND date > ?
+    ORDER BY date ASC, id ASC
+  `).all(st.id, targetEnd);
+
+  const planRows = db.prepare(`
+    SELECT date, wo_number, job_description, upd_amount
+    FROM daily_plans
+    WHERE st_id = ? AND date > ?
+    ORDER BY date ASC
+  `).all(st.id, targetEnd);
+
+  const daysWithContent = planRows.filter((p) =>
+    (Number(p.upd_amount) || 0) > 0 ||
+    (p.wo_number && String(p.wo_number).trim()) ||
+    (p.job_description && String(p.job_description).trim())
+  );
+
+  return {
+    expenses,
+    expense_count: expenses.length,
+    expense_total: expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
+    removed_plan_days: planRows.length,
+    plan_days_with_content: daysWithContent.length,
+    plan_content_dates: daysWithContent.map((p) => p.date),
+  };
+}
+
+function validateStPeriodTarget(st, newEndDate) {
+  const { officialEnd } = getStPeriodInfo(st);
+  if (newEndDate < officialEnd) {
+    return {
+      status: 400,
+      body: {
+        error: `Tanggal tidak boleh lebih awal dari tanggal resmi ST (${formatDateDMY(officialEnd)}).`,
+        code: 'BEFORE_OFFICIAL',
+        official_end_date: officialEnd,
+      },
+    };
+  }
+  if (newEndDate < st.start_date) {
+    return {
+      status: 400,
+      body: {
+        error: `Tanggal akhir baru (${formatDateDMY(newEndDate)}) tidak boleh lebih awal dari tanggal mulai (${formatDateDMY(st.start_date)}).`,
+        code: 'BEFORE_START',
+      },
+    };
+  }
+  return null;
+}
+
+// Pratinjau dampak sebelum periode ST diubah (dipakai sheet konfirmasi)
+app.post('/api/st/:id/extend/preview', (req, res) => {
+  const userId = req.authUserId;
+  const stId = Number(req.params.id);
+  const { new_end_date } = req.body || {};
+  if (!isValidIsoDate(new_end_date)) {
+    return res.status(400).json({ error: 'Tanggal akhir baru (new_end_date) tidak valid (gunakan YYYY-MM-DD).' });
+  }
+
+  const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+  if (isStFinishedBackend(st)) {
+    return res.status(400).json({ error: 'Surat Tugas sudah selesai dan rentang tanggal tidak dapat diubah.' });
+  }
+
+  const invalid = validateStPeriodTarget(st, new_end_date);
+  if (invalid) return res.status(invalid.status).json(invalid.body);
+
+  const { officialEnd } = getStPeriodInfo(st);
+  const impact = buildStPeriodImpact(st, new_end_date);
+  const mode = new_end_date > st.end_date ? 'extend' : (new_end_date < st.end_date ? 'revert' : 'keep');
+
+  res.json({
+    success: true,
+    mode,
+    official_end_date: officialEnd,
+    current_end_date: st.end_date,
+    new_end_date,
+    ...impact,
+  });
+});
+
+// Extend / kembalikan (revert) tanggal akhir ST, auto-generate daily_plans,
+// dan lepas pengeluaran di luar periode baru menjadi Non-ST secara atomik.
 app.post('/api/st/:id/extend', (req, res) => {
   const userId = req.authUserId;
   const stId = Number(req.params.id);
@@ -456,31 +558,43 @@ app.post('/api/st/:id/extend', (req, res) => {
     return res.status(400).json({ error: 'Surat Tugas sudah selesai dan rentang tanggal tidak dapat diubah.' });
   }
 
-  if (new_end_date < st.start_date) {
-    return res.status(400).json({
-      error: `Tanggal akhir baru (${formatDateDMY(new_end_date)}) tidak boleh lebih awal dari tanggal mulai (${formatDateDMY(st.start_date)}).`,
-    });
+  const invalid = validateStPeriodTarget(st, new_end_date);
+  if (invalid) return res.status(invalid.status).json(invalid.body);
+
+  const { officialEnd } = getStPeriodInfo(st);
+  const growing = new_end_date > st.end_date;
+
+  if (growing) {
+    const overlap = checkDateOverlap(st.user_id, st.start_date, new_end_date, st.id);
+    if (overlap) {
+      return res.status(409).json({
+        error: `Tidak dapat extend ke ${formatDateDMY(new_end_date)} karena bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
+        overlap,
+      });
+    }
   }
 
-  const overlap = checkDateOverlap(st.user_id, st.start_date, new_end_date, st.id);
-  if (overlap) {
-    return res.status(409).json({
-      error: `Tidak dapat extend ke ${formatDateDMY(new_end_date)} karena bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
-      overlap,
-    });
-  }
-
+  // Hitung dampak SEBELUM transaksi: pengeluaran & hari rencana di luar periode baru
+  const impact = buildStPeriodImpact(st, new_end_date);
+  const extendEnd = new_end_date > officialEnd ? new_end_date : null;
   let addedDays = 0;
+
   db.exec('BEGIN IMMEDIATE;');
   try {
-    db.prepare('UPDATE surat_tugas SET end_date = ? WHERE id = ? AND user_id = ?').run(new_end_date, st.id, userId);
-
-    // Hapus daily_plans kosong di luar batas baru jika tanggal dipendekkan
     db.prepare(`
-      DELETE FROM daily_plans
-      WHERE st_id = ? AND date > ?
-        AND id NOT IN (SELECT DISTINCT daily_plan_id FROM visible_expenses WHERE st_id = ? AND daily_plan_id IS NOT NULL)
-    `).run(st.id, new_end_date, st.id);
+      UPDATE surat_tugas
+      SET official_end_date = ?, extend_end_date = ?, end_date = ?
+      WHERE id = ? AND user_id = ?
+    `).run(officialEnd, extendEnd, new_end_date, st.id, userId);
+
+    // Pengeluaran di luar periode baru dilepas ke Non-ST (data tetap utuh)
+    if (impact.expense_count > 0) {
+      db.prepare('UPDATE expenses SET st_id = NULL, daily_plan_id = NULL WHERE st_id = ? AND date > ?')
+        .run(st.id, new_end_date);
+    }
+
+    // Hapus hari rencana di luar periode baru (pengeluaran sudah dilepas di atas)
+    db.prepare('DELETE FROM daily_plans WHERE st_id = ? AND date > ?').run(st.id, new_end_date);
 
     // Auto-generate daily_plans untuk tanggal-tanggal baru dengan UTC penuh agar tidak bergeser timezone
     const curr = new Date(`${st.start_date}T00:00:00Z`);
@@ -507,7 +621,11 @@ app.post('/api/st/:id/extend', (req, res) => {
   res.json({
     success: true,
     st: updatedSt,
+    mode: new_end_date > st.end_date ? 'extend' : (new_end_date < st.end_date ? 'revert' : 'keep'),
     added_days: addedDays,
+    moved_to_non_st: impact.expense_count,
+    moved_total: impact.expense_total,
+    removed_plan_days: impact.removed_plan_days,
     auto_linked_count: autoLinkedCount,
   });
 });
@@ -927,8 +1045,13 @@ app.post('/api/daily-plan', (req, res) => {
   let newEnd = st.end_date;
   if (date < newStart) newStart = date;
   if (date > newEnd) newEnd = date;
-  if (newStart !== st.start_date || newEnd !== st.end_date) {
-    db.prepare('UPDATE surat_tugas SET start_date = ?, end_date = ? WHERE id = ?').run(newStart, newEnd, st_id);
+  if (newEnd > st.end_date) {
+    // Hari rencana di luar periode efektif = perpanjangan lokal
+    const officialEnd = st.official_end_date || st.end_date;
+    db.prepare('UPDATE surat_tugas SET start_date = ?, official_end_date = ?, extend_end_date = ?, end_date = ? WHERE id = ?')
+      .run(newStart, officialEnd, newEnd, newEnd, st_id);
+  } else if (newStart !== st.start_date) {
+    db.prepare('UPDATE surat_tugas SET start_date = ? WHERE id = ?').run(newStart, st_id);
   }
 
   const savedPlan = db.prepare('SELECT * FROM daily_plans WHERE st_id = ? AND date = ?').get(st_id, date);
@@ -1253,12 +1376,15 @@ async function executeUserSync(userId, syncOptions = {}) {
 
     const checkStStmt = db.prepare('SELECT id FROM surat_tugas WHERE st_number = ? AND user_id = ?');
     const insertStStmt = db.prepare(`
-      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, status, raw_status, ess_form_id, wo_required)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO surat_tugas (user_id, st_number, title, advance_money, start_date, end_date, status, raw_status, ess_form_id, wo_required, official_end_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const updateStStmt = db.prepare(`
-      UPDATE surat_tugas 
-      SET title = ?, start_date = ?, end_date = ?, status = ?, raw_status = COALESCE(NULLIF(?, ''), raw_status), ess_form_id = COALESCE(?, ess_form_id), wo_required = COALESCE(?, wo_required), bp_owner_verified = 1
+      UPDATE surat_tugas
+      SET title = ?, start_date = ?,
+          official_end_date = ?,
+          end_date = MAX(?, COALESCE(extend_end_date, ?)),
+          status = ?, raw_status = COALESCE(NULLIF(?, ''), raw_status), ess_form_id = COALESCE(?, ess_form_id), wo_required = COALESCE(?, wo_required), bp_owner_verified = 1
       WHERE id = ?
     `);
     const insertDailyStmt = db.prepare(`
@@ -1294,7 +1420,7 @@ async function executeUserSync(userId, syncOptions = {}) {
         const woReqVal = st.wo_required !== undefined ? st.wo_required : null;
         if (existing) {
           stId = existing.id;
-          updateStStmt.run(st.title, st.start_date, st.end_date, st.status || 'ACTIVE', st.raw_status || '', st.ess_form_id || null, woReqVal, stId);
+          updateStStmt.run(st.title, st.start_date, st.end_date, st.end_date, st.end_date, st.status || 'ACTIVE', st.raw_status || '', st.ess_form_id || null, woReqVal, stId);
           if (st.advance_money > 0) {
             db.prepare("UPDATE surat_tugas SET advance_money = ? WHERE id = ?").run(st.advance_money, stId);
           }
@@ -1309,15 +1435,18 @@ async function executeUserSync(userId, syncOptions = {}) {
             st.status || 'ACTIVE',
             st.raw_status || '',
             st.ess_form_id || null,
-            woReqVal !== null ? woReqVal : 1
+            woReqVal !== null ? woReqVal : 1,
+            st.end_date
           );
           stId = resSt.lastInsertRowid;
         }
 
-        // Generate hari-hari rencana dinas untuk ST jika belum ada
+        // Generate hari-hari rencana dinas untuk ST jika belum ada.
+        // Pakai end_date efektif (bisa lebih panjang karena perpanjangan lokal).
         try {
+          const effectiveEndRow = db.prepare('SELECT end_date FROM surat_tugas WHERE id = ?').get(stId);
           const curr = new Date(st.start_date);
-          const end = new Date(st.end_date);
+          const end = new Date(effectiveEndRow?.end_date || st.end_date);
           while (curr <= end) {
             const dStr = curr.toISOString().split('T')[0];
             insertDailyStmt.run(stId, dStr, 0);
@@ -3244,7 +3373,12 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
     db.exec('BEGIN IMMEDIATE;');
     try {
       if (newEndDate && st.end_date && newEndDate > st.end_date) {
-        db.prepare('UPDATE surat_tugas SET end_date = ? WHERE id = ? AND user_id = ?').run(newEndDate, st.id, userId);
+        const officialEnd = st.official_end_date || st.end_date;
+        db.prepare(`
+          UPDATE surat_tugas
+          SET official_end_date = ?, extend_end_date = ?, end_date = ?
+          WHERE id = ? AND user_id = ?
+        `).run(officialEnd, newEndDate, newEndDate, st.id, userId);
         const cursor = new Date(`${st.end_date}T00:00:00Z`);
         cursor.setUTCDate(cursor.getUTCDate() + 1);
         const endCursor = new Date(`${newEndDate}T00:00:00Z`);

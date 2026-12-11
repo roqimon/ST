@@ -273,6 +273,16 @@ export function initDatabase() {
   if (!stColumns.includes('raw_status')) {
     db.exec("ALTER TABLE surat_tugas ADD COLUMN raw_status TEXT DEFAULT '';");
   }
+  // Periode resmi dari BP disimpan terpisah dari perpanjangan lokal, supaya
+  // extend tidak tertimpa sync. `end_date` tetap = periode efektif (dipakai semua query lama).
+  if (!stColumns.includes('official_end_date')) {
+    db.exec('ALTER TABLE surat_tugas ADD COLUMN official_end_date DATE;');
+    db.exec('UPDATE surat_tugas SET official_end_date = end_date WHERE official_end_date IS NULL;');
+  }
+  if (!stColumns.includes('extend_end_date')) {
+    db.exec('ALTER TABLE surat_tugas ADD COLUMN extend_end_date DATE;');
+  }
+
 
   // Auto-migration columns for work_orders table
   const woColumns = db.prepare('PRAGMA table_info(work_orders)').all().map(c => c.name);

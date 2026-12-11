@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v85-calendar-jump';
+const CACHE_NAME = 'st-bp-v86-revert-periode';
 const APP_SHELL = [
   './',
   './index.html',

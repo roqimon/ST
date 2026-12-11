@@ -1626,6 +1626,75 @@ async function loadStDetail(stId) {
     let extendCalMonth = new Date().getMonth();
     let extendSelectedEnd = '';
     let extendOccupied = [];
+    let extendPreview = null;
+    let extendPreviewTimer = null;
+    let extendPreviewSeq = 0;
+
+    // Tanggal resmi ST (dari BP) = lantai; pengguna boleh memilih end >= lantai ini.
+    const getExtendFloor = () => (currentSt && (currentSt.official_end_date || currentSt.start_date)) || '';
+
+    const renderExtendImpact = () => {
+      const box = document.getElementById('extend-impact-box');
+      if (!box) return;
+      const currentEnd = currentSt?.end_date || '';
+      const shrinking = Boolean(extendSelectedEnd && currentEnd && extendSelectedEnd < currentEnd);
+      if (!shrinking) {
+        box.style.display = 'none';
+        box.textContent = '';
+        return;
+      }
+      box.style.display = 'block';
+      if (!extendPreview || extendPreview.new_end_date !== extendSelectedEnd) {
+        box.textContent = 'Menghitung pengeluaran di hari yang dilepas…';
+        return;
+      }
+      if (extendPreview.error) {
+        box.textContent = extendPreview.error;
+        return;
+      }
+      const parts = [];
+      if (extendPreview.expense_count > 0) {
+        parts.push(`${extendPreview.expense_count} pengeluaran (${fmtRp(extendPreview.expense_total)}) akan dilepas menjadi Non-ST`);
+      } else {
+        parts.push('Tidak ada pengeluaran di hari yang dilepas');
+      }
+      if (extendPreview.removed_plan_days > 0) {
+        parts.push(`${extendPreview.removed_plan_days} hari rencana dihapus${extendPreview.plan_days_with_content > 0 ? ` (${extendPreview.plan_days_with_content} berisi WO/UPD)` : ''}`);
+      }
+      box.textContent = `Kembali ke ${fmtDmy(extendSelectedEnd)}: ${parts.join(' · ')}.`;
+    };
+
+    const requestExtendPreview = () => {
+      if (!currentSt || !extendSelectedEnd) return;
+      const target = extendSelectedEnd;
+      const shrinking = Boolean(currentSt.end_date && target < currentSt.end_date);
+      clearTimeout(extendPreviewTimer);
+      if (!shrinking) {
+        extendPreview = null;
+        renderExtendImpact();
+        return;
+      }
+      const seq = ++extendPreviewSeq;
+      extendPreview = null;
+      renderExtendImpact();
+      extendPreviewTimer = setTimeout(async () => {
+        let payload = null;
+        try {
+          const res = await fetch(`/api/st/${currentSt.id}/extend/preview`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ new_end_date: target })
+          });
+          const data = await res.json().catch(() => ({}));
+          payload = res.ok ? data : { new_end_date: target, error: data.error || 'Gagal menghitung dampak.' };
+        } catch {
+          payload = { new_end_date: target, error: 'Gagal menghitung dampak (jaringan).' };
+        }
+        if (seq !== extendPreviewSeq) return;
+        extendPreview = payload;
+        renderExtendImpact();
+      }, 220);
+    };
 
     const fmtDmy = (iso) => {
       if (!iso || typeof iso !== 'string') return '-';
@@ -1643,12 +1712,28 @@ async function loadStDetail(stId) {
     const renderExtendCalendar = () => {
       if (!currentSt) return;
       const startIso = currentSt.start_date;
+      const floorIso = getExtendFloor() || startIso;
       const startEl = document.getElementById('extend-start-display');
       const endEl = document.getElementById('extend-end-display');
       const monthLabel = document.getElementById('extend-cal-month-label');
       const grid = document.getElementById('extend-cal-grid');
       if (startEl) startEl.textContent = fmtDmy(startIso);
       if (endEl) endEl.textContent = fmtDmy(extendSelectedEnd);
+
+      const originEl = document.getElementById('extend-origin-note');
+      if (originEl) {
+        const extended = Boolean(currentSt.end_date && floorIso && currentSt.end_date > floorIso);
+        originEl.textContent = extended
+          ? `Tanggal resmi ST: ${fmtDmy(startIso)} – ${fmtDmy(floorIso)} · diperpanjang s/d ${fmtDmy(currentSt.end_date)}`
+          : `Tanggal resmi ST: ${fmtDmy(startIso)} – ${fmtDmy(floorIso)}`;
+      }
+
+      const saveBtnEl = document.getElementById('btn-save-extend-st');
+      if (saveBtnEl && !saveBtnEl.disabled) {
+        const shrinking = Boolean(currentSt.end_date && extendSelectedEnd < currentSt.end_date);
+        saveBtnEl.textContent = shrinking ? 'Kembalikan & Simpan' : 'Simpan Extend';
+      }
+
       if (!grid || !monthLabel) return;
 
       const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -1671,6 +1756,7 @@ async function loadStDetail(stId) {
         cell.textContent = d;
 
         const isBeforeStart = iso < startIso;
+        const isBeforeFloor = !isBeforeStart && iso < floorIso;
         const conflict = isOccupiedByOther(iso);
         const isStart = iso === startIso;
         const isEnd = iso === extendSelectedEnd;
@@ -1680,6 +1766,11 @@ async function loadStDetail(stId) {
         if (isBeforeStart) {
           style += 'background:transparent; color:var(--muted); opacity:0.35; cursor:not-allowed;';
           cell.disabled = true;
+        } else if (isBeforeFloor) {
+          // Bagian dari periode resmi ST — terkunci, tidak boleh dipangkas
+          style += 'background:#f1f5f9; color:#94a3b8; cursor:not-allowed;';
+          cell.disabled = true;
+          cell.title = `Tanggal resmi ST tidak bisa dipangkas (s/d ${fmtDmy(floorIso)})`;
         } else if (conflict) {
           style += 'background:rgba(239,68,68,0.12); color:#dc2626; text-decoration:line-through; cursor:not-allowed;';
           cell.disabled = true;
@@ -1699,6 +1790,7 @@ async function loadStDetail(stId) {
             const errEl = document.getElementById('extend-st-error');
             if (errEl) errEl.style.display = 'none';
             renderExtendCalendar();
+            requestExtendPreview();
           };
         }
         grid.appendChild(cell);
@@ -1769,6 +1861,7 @@ async function loadStDetail(stId) {
       const baseDate = new Date((extendSelectedEnd || currentSt.start_date) + 'T00:00:00');
       extendCalYear = baseDate.getFullYear();
       extendCalMonth = baseDate.getMonth();
+      extendPreview = null;
 
       const errEl = document.getElementById('extend-st-error');
       if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
@@ -1782,6 +1875,7 @@ async function loadStDetail(stId) {
       }
 
       renderExtendCalendar();
+      renderExtendImpact();
       openModal('modal-extend-st');
     });
 
@@ -1795,36 +1889,96 @@ async function loadStDetail(stId) {
       saveExtendBtn.addEventListener('click', async () => {
         if (!currentSt || !extendSelectedEnd) return;
         const errEl = document.getElementById('extend-st-error');
+        const target = extendSelectedEnd;
+        const shrinking = Boolean(currentSt.end_date && target < currentSt.end_date);
+        const idleLabel = shrinking ? 'Kembalikan & Simpan' : 'Simpan Extend';
+        const showError = (msg) => {
+          if (errEl) {
+            errEl.style.display = 'block';
+            errEl.textContent = msg;
+          }
+        };
+        const setIdle = () => {
+          saveExtendBtn.disabled = false;
+          saveExtendBtn.textContent = idleLabel;
+        };
+
         saveExtendBtn.disabled = true;
         saveExtendBtn.textContent = 'Menyimpan...';
         if (errEl) errEl.style.display = 'none';
+
         try {
+          // Saat memangkas periode: hitung dampak dulu, minta konfirmasi eksplisit
+          if (shrinking) {
+            let preview = null;
+            try {
+              const pr = await fetch(`/api/st/${currentSt.id}/extend/preview`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ new_end_date: target })
+              });
+              const pdata = await pr.json().catch(() => ({}));
+              if (!pr.ok) {
+                showError(pdata.error || 'Gagal menghitung dampak perubahan periode ST.');
+                setIdle();
+                return;
+              }
+              preview = pdata;
+            } catch {
+              showError('Terjadi kesalahan jaringan saat menghitung dampak.');
+              setIdle();
+              return;
+            }
+
+            const impactParts = [];
+            if (preview.expense_count > 0) {
+              impactParts.push(`${preview.expense_count} pengeluaran (${fmtRp(preview.expense_total)}) dilepas menjadi Non-ST`);
+            }
+            if (preview.removed_plan_days > 0) {
+              impactParts.push(`${preview.removed_plan_days} hari rencana dihapus${preview.plan_days_with_content > 0 ? ` (${preview.plan_days_with_content} berisi WO/UPD)` : ''}`);
+            }
+            if (impactParts.length > 0) {
+              const confirmed = await showAppConfirm({
+                title: 'Kembalikan periode ST?',
+                message: `Periode ST kembali sampai ${fmtDmy(target)}. Pengeluaran di hari setelahnya tidak dihapus, hanya dilepas ke Non-ST.`,
+                meta: impactParts.join(' · '),
+                tone: 'warning',
+                confirmText: `Ya, kembali ke ${fmtDmy(target)}`,
+                cancelText: 'Batal'
+              });
+              if (!confirmed) {
+                setIdle();
+                return;
+              }
+            }
+          }
+
           const res = await fetch(`/api/st/${currentSt.id}/extend`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ new_end_date: extendSelectedEnd })
+            body: JSON.stringify({ new_end_date: target })
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            if (errEl) {
-              errEl.style.display = 'block';
-              errEl.textContent = data.error || 'Gagal melakukan extend tanggal ST.';
-            }
-            saveExtendBtn.disabled = false;
-            saveExtendBtn.textContent = 'Simpan Extend';
+            showError(data.error || 'Gagal memperbarui periode ST.');
+            setIdle();
             return;
           }
-          if (data.st) currentSt.end_date = data.st.end_date;
+          if (data.st) {
+            currentSt.end_date = data.st.end_date;
+            currentSt.official_end_date = data.st.official_end_date;
+            currentSt.extend_end_date = data.st.extend_end_date;
+          }
           closeModal('modal-extend-st');
           if (typeof selectSt === 'function') await selectSt(currentSt.id);
-        } catch (err) {
-          if (errEl) {
-            errEl.style.display = 'block';
-            errEl.textContent = 'Terjadi kesalahan jaringan.';
+          if (data.moved_to_non_st > 0) {
+            void showAppNotice(`${data.moved_to_non_st} pengeluaran (${fmtRp(data.moved_total)}) dipindahkan ke Non-ST.`);
           }
+        } catch (err) {
+          showError('Terjadi kesalahan jaringan.');
         } finally {
           saveExtendBtn.disabled = false;
-          saveExtendBtn.textContent = 'Simpan Extend';
+          saveExtendBtn.textContent = idleLabel;
         }
       });
     }
