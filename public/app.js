@@ -11297,135 +11297,6 @@ function buildDateFixSuggestions(item) {
   return suggestions;
 }
 
-let dateFixSelected = null;
-let dateFixView = null;
-let dateFixYearGrid = false;
-let dateFixOnPick = null;
-
-const DATEFIX_MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-
-function normalizeDateFixView() {
-  if (!dateFixView) return;
-  while (dateFixView.month < 0) { dateFixView.month += 12; dateFixView.year -= 1; }
-  while (dateFixView.month > 11) { dateFixView.month -= 12; dateFixView.year += 1; }
-}
-
-function renderDateFixCalendar() {
-  const host = document.getElementById('date-fix-calendar');
-  if (!host || !dateFixView) return;
-  const { year, month } = dateFixView;
-  let html = '';
-
-  if (dateFixYearGrid) {
-    const start = year - 5;
-    html += `
-      <div class="date-fix-cal-head">
-        <button type="button" class="date-fix-cal-nav" data-cal-year-nav="-12" aria-label="12 tahun sebelumnya">‹</button>
-        <button type="button" class="date-fix-cal-title is-year" data-cal-title="1">${start} – ${start + 11}</button>
-        <button type="button" class="date-fix-cal-nav" data-cal-year-nav="12" aria-label="12 tahun berikutnya">›</button>
-      </div>
-      <div class="date-fix-cal-years">
-    `;
-    for (let yy = start; yy < start + 12; yy++) {
-      html += `<button type="button" class="date-fix-cal-year ${yy === year ? 'is-selected' : ''}" data-cal-year="${yy}">${yy}</button>`;
-    }
-    html += `</div>`;
-  } else {
-    html += `
-      <div class="date-fix-cal-head">
-        <button type="button" class="date-fix-cal-nav" data-cal-nav="-1" aria-label="Bulan sebelumnya">‹</button>
-        <button type="button" class="date-fix-cal-title is-month" data-cal-title="1">${DATEFIX_MONTHS[month]} ${year}</button>
-        <button type="button" class="date-fix-cal-nav" data-cal-nav="1" aria-label="Bulan berikutnya">›</button>
-      </div>
-      <div class="date-fix-cal-weekdays">
-        ${['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map(d => `<span>${d}</span>`).join('')}
-      </div>
-      <div class="date-fix-cal-grid">
-    `;
-    const firstDay = new Date(Date.UTC(year, month, 1));
-    const offset = (firstDay.getUTCDay() + 6) % 7; // Senin = 0
-    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-    const todayIso = getTodayDateStr();
-
-    // Tandai tanggal yang masuk periode ST Open agar mudah dilihat.
-    const periodIso = new Set();
-    getStagingOpenStList().forEach(st => {
-      if (!st.start_date || !st.end_date) return;
-      const cursor = new Date(`${st.start_date}T00:00:00Z`);
-      const end = new Date(`${st.end_date}T00:00:00Z`);
-      while (cursor <= end && periodIso.size < 800) {
-        periodIso.add(cursor.toISOString().slice(0, 10));
-        cursor.setUTCDate(cursor.getUTCDate() + 1);
-      }
-    });
-
-    for (let i = 0; i < offset; i++) html += '<span class="date-fix-cal-empty"></span>';
-    for (let d = 1; d <= daysInMonth; d++) {
-      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const cls = ['date-fix-cal-day'];
-      if (periodIso.has(iso)) cls.push('is-in-period');
-      if (iso === dateFixSelected) cls.push('is-selected');
-      if (iso === todayIso) cls.push('is-today');
-      html += `<button type="button" class="${cls.join(' ')}" data-cal-day="${iso}" aria-label="${d}">${d}</button>`;
-    }
-    html += `</div>`;
-    html += `<div class="date-fix-cal-legend"><span class="date-fix-cal-legend-dot"></span> Tanggal dalam periode ST Open</div>`;
-  }
-
-  html += `
-    <div class="date-fix-cal-foot">
-      <button type="button" class="date-fix-cal-today" data-cal-today="1">Hari ini</button>
-      <span class="date-fix-cal-selected">${dateFixSelected ? escapeHtml(formatFullDate(dateFixSelected)) : '-'}</span>
-    </div>
-  `;
-
-  host.innerHTML = html;
-
-  host.querySelectorAll('[data-cal-nav]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      dateFixView.month += Number(btn.dataset.calNav);
-      normalizeDateFixView();
-      renderDateFixCalendar();
-    });
-  });
-  host.querySelectorAll('[data-cal-year-nav]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      dateFixView.year += Number(btn.dataset.calYearNav);
-      renderDateFixCalendar();
-    });
-  });
-  host.querySelector('[data-cal-title]')?.addEventListener('click', () => {
-    dateFixYearGrid = !dateFixYearGrid;
-    renderDateFixCalendar();
-  });
-  host.querySelectorAll('[data-cal-year]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      dateFixView.year = Number(btn.dataset.calYear);
-      dateFixYearGrid = false;
-      renderDateFixCalendar();
-    });
-  });
-  host.querySelectorAll('[data-cal-day]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      dateFixSelected = btn.dataset.calDay;
-      const input = document.getElementById('date-fix-input');
-      if (input) input.value = dateFixSelected;
-      if (typeof dateFixOnPick === 'function') dateFixOnPick(dateFixSelected);
-      renderDateFixCalendar();
-    });
-  });
-  host.querySelector('[data-cal-today]')?.addEventListener('click', () => {
-    dateFixSelected = getTodayDateStr();
-    const input = document.getElementById('date-fix-input');
-    if (input) input.value = dateFixSelected;
-    const [yy, mm] = dateFixSelected.split('-').map(Number);
-    dateFixView = { year: yy, month: mm - 1 };
-    dateFixYearGrid = false;
-    if (typeof dateFixOnPick === 'function') dateFixOnPick(dateFixSelected);
-    renderDateFixCalendar();
-  });
-}
-
 function renderDateFixBody(item) {
   const body = document.getElementById('date-fix-body');
   const sub = document.getElementById('date-fix-sub');
@@ -11450,9 +11321,8 @@ function renderDateFixBody(item) {
         <span class="date-fix-suggest-meta">Cocok dengan ${escapeHtml(s.st.st_number)} · ${escapeHtml(fmtStagingPeriod(s.st))}</span>
       </button>
     `).join('')}
-    <label class="date-fix-label">Tanggal yang benar</label>
-    <input type="hidden" id="date-fix-input" value="${escapeHtml(initial)}">
-    <div id="date-fix-calendar" class="date-fix-calendar"></div>
+    <label class="date-fix-label" for="date-fix-input">Tanggal yang benar</label>
+    <input type="date" id="date-fix-input" class="date-fix-input" value="${escapeHtml(initial)}">
   `;
 
   const actions = document.getElementById('date-fix-actions');
@@ -11463,7 +11333,7 @@ function renderDateFixBody(item) {
     `;
   }
 
-  const input = document.getElementById('date-fix-input');
+  const input = body.querySelector('#date-fix-input');
   const hint = document.getElementById('date-fix-hint');
 
   const updateHint = () => {
@@ -11484,37 +11354,18 @@ function renderDateFixBody(item) {
     }
   };
 
-  const syncSuggestions = () => {
+  input?.addEventListener('input', () => {
     body.querySelectorAll('.date-fix-suggest').forEach(el => {
-      el.classList.toggle('is-active', el.dataset.suggestDate === input?.value);
+      el.classList.toggle('is-active', el.dataset.suggestDate === input.value);
     });
-  };
-
-  const [initYear, initMonth] = initial.split('-').map(Number);
-  dateFixSelected = initial;
-  dateFixView = { year: initYear, month: initMonth - 1 };
-  dateFixYearGrid = false;
-  dateFixOnPick = () => {
-    syncSuggestions();
     updateHint();
-  };
-  input.value = initial;
-
-  renderDateFixCalendar();
-  syncSuggestions();
-  updateHint();
+  });
 
   body.querySelectorAll('[data-suggest-date]').forEach(btn => {
     btn.addEventListener('click', () => {
       if (!input) return;
-      dateFixSelected = btn.dataset.suggestDate;
-      const [yy, mm] = dateFixSelected.split('-').map(Number);
-      dateFixView = { year: yy, month: mm - 1 };
-      dateFixYearGrid = false;
-      input.value = dateFixSelected;
-      syncSuggestions();
-      updateHint();
-      renderDateFixCalendar();
+      input.value = btn.dataset.suggestDate;
+      input.dispatchEvent(new Event('input'));
     });
   });
 
@@ -11526,6 +11377,8 @@ function renderDateFixBody(item) {
   actions?.querySelector('#date-fix-save')?.addEventListener('click', () => {
     saveExpenseDateFix(item, input?.value);
   });
+
+  updateHint();
 }
 
 function openDateFixSheet(item) {
