@@ -2174,6 +2174,9 @@ async function loadStDetail(stId) {
     // Check & update Unassigned Staging Box
     await checkUnassignedExpenses();
 
+    // Audit read-only nota di luar periode (hasil import portal BP)
+    void loadPeriodAudit(currentSt.id);
+
     // Sembunyikan tombol Deklarasikan ST jika ST sudah close atau ON_PROGRESS (belum di-unlock)
     const btnDeklarasi = document.getElementById('btn-deklarasi-action');
     if (btnDeklarasi) {
@@ -2196,6 +2199,7 @@ async function loadNonStDetail() {
   currentDays = [];
   allExpenses = [];
   window.setStSetting('st_selected_id', 'non-st');
+  hidePeriodAuditBanner();
   try {
     await checkUnassignedExpenses();
     const list = Array.isArray(unassignedExpensesList) ? unassignedExpensesList : [];
@@ -7954,6 +7958,7 @@ function setupEventListeners() {
 
   // Staging Area Handlers
   document.getElementById('btn-open-staging-modal')?.addEventListener('click', openStagingModal);
+  document.getElementById('btn-open-period-audit')?.addEventListener('click', openPeriodAuditSheet);
   document.getElementById('btn-close-staging')?.addEventListener('click', () => closeModal('modal-staging'));
   document.getElementById('btn-submit-staging-assign')?.addEventListener('click', submitStagingAssign);
   document.getElementById('btn-staging-auto-link')?.addEventListener('click', autoLinkStagingExpenses);
@@ -11885,6 +11890,91 @@ function syncStagingSelectAllState() {
   if (!selectAllCb) return;
   selectAllCb.disabled = eligibleItems.length === 0;
   selectAllCb.checked = eligibleItems.length > 0 && eligibleItems.every(i => stagingSelectedIds.has(i.id));
+}
+
+// ===== Audit read-only: nota di luar periode ST (umumnya hasil import portal BP) =====
+let periodAuditData = null;
+
+// Formatter lokal: formatDateDmy() di file ini berada di dalam scope fungsi lain.
+const periodAuditDate = (iso) => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(String(iso))) return iso || '-';
+  const [y, m, d] = String(iso).slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+};
+
+function hidePeriodAuditBanner() {
+  const banner = document.getElementById('period-audit-banner');
+  if (banner) banner.style.display = 'none';
+  periodAuditData = null;
+}
+
+async function loadPeriodAudit(stId) {
+  const banner = document.getElementById('period-audit-banner');
+  const textEl = document.getElementById('period-audit-text');
+  if (!banner || !stId || window.isViewingNonSt) {
+    hidePeriodAuditBanner();
+    return;
+  }
+  try {
+    const res = await fetch(`/api/st/${stId}/period-audit`);
+    if (!res.ok) {
+      hidePeriodAuditBanner();
+      return;
+    }
+    const data = await res.json();
+    // Abaikan hasil yang sudah basi (user pindah ST saat request berjalan)
+    if (!currentSt || Number(currentSt.id) !== Number(stId)) return;
+    if (!data.count) {
+      hidePeriodAuditBanner();
+      return;
+    }
+    periodAuditData = data;
+    if (textEl) {
+      textEl.textContent = `${data.count} nota (${fmtRp(data.total_amount)}) di luar periode ST`;
+    }
+    banner.style.display = 'block';
+  } catch {
+    hidePeriodAuditBanner();
+  }
+}
+
+function renderPeriodAuditSheet() {
+  const data = periodAuditData;
+  if (!data) return;
+  const subtitle = document.getElementById('period-audit-subtitle');
+  const summary = document.getElementById('period-audit-summary');
+  const list = document.getElementById('period-audit-list');
+  const csvLink = document.getElementById('period-audit-csv');
+
+  if (subtitle) {
+    subtitle.textContent = `${data.st.st_number} · ${periodAuditDate(data.st.start_date)} – ${periodAuditDate(data.st.end_date)}`;
+  }
+  if (summary) {
+    summary.innerHTML = `
+      <div class="period-audit-stat"><div class="lbl">Sebelum mulai</div><div class="val">${data.before_start.count} nota · ${fmtRp(data.before_start.total_amount)}</div></div>
+      <div class="period-audit-stat"><div class="lbl">Setelah akhir</div><div class="val">${data.after_end.count} nota · ${fmtRp(data.after_end.total_amount)}</div></div>`;
+  }
+  if (list) {
+    list.innerHTML = data.items.map((item) => {
+      const isBefore = item.date < data.st.start_date;
+      return `<div class="period-audit-row">
+        <span class="date">${periodAuditDate(item.date)}</span>
+        <span class="cat">${escapeHtml(item.category || '-')}${item.keterangan ? ` · ${escapeHtml(String(item.keterangan).slice(0, 40))}` : ''}</span>
+        <span class="amt">${fmtRp(item.amount)}</span>
+        <span class="pos">${isBefore ? 'sebelum' : 'sesudah'}</span>
+      </div>`;
+    }).join('');
+  }
+  if (csvLink) {
+    csvLink.href = `/api/st/${data.st.id}/period-audit?format=csv`;
+    csvLink.setAttribute('download', `Audit_Periode_${String(data.st.st_number || 'ST').replace(/[^a-zA-Z0-9._-]+/g, '_')}.csv`);
+  }
+}
+
+function openPeriodAuditSheet() {
+  if (!periodAuditData) return;
+  renderPeriodAuditSheet();
+  openModal('modal-period-audit');
 }
 
 async function checkUnassignedExpenses() {

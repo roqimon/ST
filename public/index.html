@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261211_st4" />
+  <link rel="stylesheet" href="style.css?v=20261211_st5" />
   <link rel="stylesheet" href="surat-tugas.css?v=20261210_offline1" />
 </head>
 <body>
@@ -82,6 +82,13 @@
       <span id="unassigned-badge-count">0 pengeluaran belum ditautkan</span>
       <span id="unassigned-banner-text" class="sr-only"></span>
       <button type="button" id="btn-open-staging-modal">Periksa <span aria-hidden="true">›</span></button>
+    </div>
+
+    <!-- AUDIT READ-ONLY: NOTA DI LUAR PERIODE ST (hasil import portal BP) -->
+    <div id="period-audit-banner" class="st-period-audit" style="display:none" role="status">
+      <span class="period-audit-ico" aria-hidden="true">⚖️</span>
+      <span id="period-audit-text">0 nota di luar periode ST</span>
+      <button type="button" id="btn-open-period-audit">Lihat <span aria-hidden="true">›</span></button>
     </div>
 
     <!-- Bulk Action Bar (muncul saat mode bulk select aktif setelah tekan tahan >500ms pada item/header grup) -->
@@ -1850,6 +1857,26 @@
   </div>
 </div>
 
+<!-- ==================== MODAL AUDIT PERIODE ST (READ-ONLY) ==================== -->
+<div class="modal-overlay" id="modal-period-audit" role="dialog" aria-modal="true" aria-labelledby="period-audit-title">
+  <div class="modal-sheet" style="max-height: 88vh; display: flex; flex-direction: column; padding: 14px 16px 20px;">
+    <div class="modal-handle"></div>
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:10px;">
+      <div style="min-width:0;">
+        <h3 id="period-audit-title" style="margin:0; font-size:16px; font-weight:850; color:#0f172a; letter-spacing:-0.2px;">Audit Periode ST</h3>
+        <div id="period-audit-subtitle" style="font-size:11.5px; color:#64748b; font-weight:650; margin-top:2px;"></div>
+      </div>
+      <button type="button" data-action="close-modal" data-arg="modal-period-audit" aria-label="Tutup" style="width:40px; height:40px; border-radius:50%; border:none; background:#f1f5f9; color:#475569; font-size:18px; font-weight:700; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0;">&times;</button>
+    </div>
+    <div id="period-audit-summary" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;"></div>
+    <div id="period-audit-list" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px;"></div>
+    <div style="display:flex; gap:8px; margin-top:12px;">
+      <a id="period-audit-csv" class="btn-secondary" href="#" style="flex:1; text-align:center; text-decoration:none; font-weight:800; padding:11px 12px; border-radius:12px;">Unduh CSV</a>
+      <button type="button" data-action="close-modal" data-arg="modal-period-audit" class="btn-secondary" style="flex:1; font-weight:800;">Tutup</button>
+    </div>
+  </div>
+</div>
+
 <!-- ==================== MODAL PREVIEW NOTA / LAMPIRAN ==================== -->
 <div class="modal-overlay" id="modal-nota-preview" role="dialog" aria-modal="true" aria-labelledby="nota-preview-title" style="z-index: 400;">
   <div class="modal-sheet" style="max-width: 520px; max-height: 90vh; display: flex; flex-direction: column; gap: 12px;">
@@ -1868,6 +1895,6 @@
 
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="app.js?v=20261211_st4"></script>
+<script src="app.js?v=20261211_st5"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v91-periode-guard';
+const CACHE_NAME = 'st-bp-v92-audit-periode';
 const APP_SHELL = [
   './',
   './index.html',

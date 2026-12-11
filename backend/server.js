@@ -4011,6 +4011,65 @@ app.get('/api/st/:id/export-csv', (req, res) => {
   res.send(csv);
 });
 
+// Audit read-only: nota yang tanggalnya di luar periode ST.
+// Tidak mengubah data apa pun — dipakai untuk verifikasi ke portal BP.
+app.get('/api/st/:id/period-audit', (req, res) => {
+  const userId = req.authUserId;
+  const stId = Number(req.params.id);
+  if (!Number.isInteger(stId) || stId <= 0) {
+    return res.status(400).json({ error: 'ID Surat Tugas tidak valid.' });
+  }
+  const st = db.prepare(`
+    SELECT id, st_number, title, start_date, end_date, status, raw_status
+    FROM visible_surat_tugas WHERE id = ? AND user_id = ?
+  `).get(stId, userId);
+  if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
+
+  const rows = db.prepare(`
+    SELECT id, date, category, amount, keterangan, wo_number, receipt_path, created_at
+    FROM visible_expenses
+    WHERE st_id = ? AND user_id = ? AND (date < ? OR date > ?)
+    ORDER BY date ASC, id ASC
+  `).all(stId, userId, st.start_date, st.end_date);
+
+  const beforeStart = rows.filter(r => r.date < st.start_date);
+  const afterEnd = rows.filter(r => r.date > st.end_date);
+  const totalAmount = rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const sumOf = (list) => list.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+
+  if (String(req.query.format || '').toLowerCase() === 'csv') {
+    const safe = String(st.st_number || 'ST').replace(/[^a-zA-Z0-9._-]+/g, '_');
+    let csv = `Nomor ST,${csvEscape(st.st_number)}\n`;
+    csv += `Periode,${csvEscape(st.start_date)} s/d ${csvEscape(st.end_date)}\n`;
+    csv += `Jumlah Nota Di Luar Periode,${rows.length}\n`;
+    csv += `Total Nominal,${totalAmount}\n\n`;
+    csv += `Tanggal,Kategori,Nominal,Keterangan,Nomor WO,Posisi\n`;
+    rows.forEach((r) => {
+      csv += `${csvEscape(r.date)},${csvEscape(r.category)},${Number(r.amount) || 0},${csvEscape(r.keterangan || '')},${csvEscape(r.wo_number || '-')},${r.date < st.start_date ? 'sebelum mulai' : 'setelah akhir'}\n`;
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="Audit_Periode_ST_${safe}.csv"`);
+    return res.send(csv);
+  }
+
+  res.json({
+    success: true,
+    st: {
+      id: st.id,
+      st_number: st.st_number,
+      title: st.title,
+      start_date: st.start_date,
+      end_date: st.end_date,
+      status: st.status,
+    },
+    count: rows.length,
+    total_amount: totalAmount,
+    before_start: { count: beforeStart.length, total_amount: sumOf(beforeStart) },
+    after_end: { count: afterEnd.length, total_amount: sumOf(afterEnd) },
+    items: rows,
+  });
+});
+
 // Cek kelengkapan data deklarasi (khusus ST dengan wo_required)
 app.get('/api/st/:id/check-completeness', (req, res) => {
   const userId = req.authUserId;

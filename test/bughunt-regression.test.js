@@ -212,6 +212,37 @@ test('regresi: periode ST, aturan UPD, nominal, dan flag Non-ST', async (t) => {
     expect('BUG-7', row?.date === '2027-07-04' && Number(row?.is_manual_non_st) === 0, `flag berubah: ${JSON.stringify(row)}`);
   }
 
+  // ---- AUDIT periode: read-only, owner-scoped, dan CSV ----
+  {
+    const stA = db.prepare("SELECT id FROM surat_tugas WHERE st_number = 'REG/A/1'").get().id;
+    const audit = await call('GET', `/api/st/${stA}/period-audit`);
+    expect('AUDIT-status', audit.status === 200, `audit → HTTP ${audit.status} ${JSON.stringify(audit.body)}`);
+    expect('AUDIT-count', Number(audit.body?.count) >= 1, `audit tidak menemukan nota di luar periode: ${JSON.stringify(audit.body?.count)}`);
+    expect('AUDIT-before', Number(audit.body?.before_start?.count) >= 1, `before_start salah: ${JSON.stringify(audit.body?.before_start)}`);
+    expect('AUDIT-amount', Number(audit.body?.total_amount) === 125000, `total_amount salah (harus 125000 setelah edit): ${audit.body?.total_amount}`);
+    expect('AUDIT-items', Array.isArray(audit.body?.items) && audit.body.items.every((i) => i.date < '2027-01-05'), `items tidak konsisten: ${JSON.stringify(audit.body?.items?.map((i) => i.date))}`);
+
+    // Audit tidak boleh mengubah data
+    const before = db.prepare('SELECT COUNT(*) c, SUM(amount) s FROM expenses WHERE st_id = ?').get(stA);
+    await call('GET', `/api/st/${stA}/period-audit`);
+    const after = db.prepare('SELECT COUNT(*) c, SUM(amount) s FROM expenses WHERE st_id = ?').get(stA);
+    expect('AUDIT-readonly', before.c === after.c && before.s === after.s, `audit memutasi data: ${JSON.stringify({ before, after })}`);
+
+    // ST milik user lain → 404 (bukan bocor)
+    db.prepare("INSERT INTO users (id, username, fullname) VALUES (2, 'lain', 'User Lain')").run();
+    const foreign = Number(db.prepare(`INSERT INTO surat_tugas (user_id, st_number, title, start_date, end_date, status, bp_owner_verified)
+      VALUES (2, 'REG/LAIN/1', 'ST lain', '2027-01-05', '2027-01-09', 'ACTIVE', 1)`).run().lastInsertRowid);
+    const foreignAudit = await call('GET', `/api/st/${foreign}/period-audit`);
+    expect('AUDIT-isolation', foreignAudit.status === 404, `audit ST user lain → HTTP ${foreignAudit.status}`);
+
+    // CSV bisa diunduh dan berisi baris nota
+    const csvRes = await realFetch(`${origin}/api/st/${stA}/period-audit?format=csv`, { headers });
+    const csvText = await csvRes.text();
+    expect('AUDIT-csv-status', csvRes.status === 200, `CSV audit → HTTP ${csvRes.status}`);
+    expect('AUDIT-csv-type', String(csvRes.headers.get('content-type') || '').includes('text/csv'), `content-type CSV salah: ${csvRes.headers.get('content-type')}`);
+    expect('AUDIT-csv-body', csvText.includes('2027-01-02') && csvText.includes('sebelum mulai'), `CSV tidak memuat nota: ${csvText.slice(0, 200)}`);
+  }
+
   if (failures.length > 0) {
     assert.fail(`Regresi gagal (${failures.length}):\n` + failures.map((f) => `- ${f.id}: ${f.detail}`).join('\n'));
   }
