@@ -434,9 +434,14 @@ app.post('/api/st', (req, res) => {
   }
 
   // Otomatis tautkan transaksi non-ST yang masuk dalam rentang ST ini
-  const autoLinkedCount = autoLinkUnassignedExpensesToSt(stId);
+  const autoLink = autoLinkUnassignedExpensesToSt(stId);
 
-  res.json({ success: true, st_id: stId, auto_linked_count: autoLinkedCount });
+  res.json({
+    success: true,
+    st_id: stId,
+    auto_linked_count: autoLink.linked,
+    auto_link_skipped: autoLink.skipped,
+  });
 });
 
 // ===== Periode ST: tanggal resmi (BP) vs perpanjangan lokal =====
@@ -502,6 +507,44 @@ function validateStPeriodTarget(st, newEndDate) {
       body: {
         error: `Tanggal akhir baru (${formatDateDMY(newEndDate)}) tidak boleh lebih awal dari tanggal mulai (${formatDateDMY(st.start_date)}).`,
         code: 'BEFORE_START',
+      },
+    };
+  }
+  return null;
+}
+
+// Satu sumber kebenaran untuk batas periode ST.
+// Dipakai POST/PUT/split/assign-to-st supaya tidak ada pintu yang lolos.
+function stPeriodViolation(st, date) {
+  if (!st || !date) return null;
+  const period = {
+    id: st.id,
+    st_number: st.st_number,
+    start_date: st.start_date,
+    end_date: st.end_date,
+  };
+  const periodText = `${formatDateDMY(st.start_date)} s/d ${formatDateDMY(st.end_date)}`;
+  if (st.start_date && date < st.start_date) {
+    return {
+      status: 409,
+      body: {
+        error: `Tanggal ${formatDateDMY(date)} berada sebelum tanggal mulai ST ${st.st_number} (${periodText}).`,
+        code: 'BEFORE_START',
+        date,
+        st: period,
+      },
+    };
+  }
+  if (st.end_date && date > st.end_date) {
+    return {
+      status: 409,
+      body: {
+        error: `Tanggal ${formatDateDMY(date)} di luar periode ST ${st.st_number} (${periodText}).`,
+        code: 'OUT_OF_PERIOD',
+        needs_extend: true,
+        max_out_date: date,
+        date,
+        st: period,
       },
     };
   }
@@ -615,7 +658,7 @@ app.post('/api/st/:id/extend', (req, res) => {
     return res.status(500).json({ error: 'Gagal memperbarui rentang tanggal Surat Tugas.' });
   }
 
-  const autoLinkedCount = autoLinkUnassignedExpensesToSt(st.id);
+  const autoLink = autoLinkUnassignedExpensesToSt(st.id);
   const updatedSt = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(st.id, userId);
 
   res.json({
@@ -626,7 +669,8 @@ app.post('/api/st/:id/extend', (req, res) => {
     moved_to_non_st: impact.expense_count,
     moved_total: impact.expense_total,
     removed_plan_days: impact.removed_plan_days,
-    auto_linked_count: autoLinkedCount,
+    auto_linked_count: autoLink.linked,
+    auto_link_skipped: autoLink.skipped,
   });
 });
 
@@ -912,8 +956,9 @@ app.get('/api/pengajuan-jobs/:jobId', (req, res) => {
 
 // Fungsi otomatis tautkan transaksi non-ST (st_id IS NULL) ke ST aktif yang sesuai periodenya
 function autoLinkUnassignedExpensesToSt(stId) {
+  const result = { linked: 0, skipped: [] };
   const st = db.prepare('SELECT * FROM visible_surat_tugas WHERE id = ?').get(stId);
-  if (!st || st.status !== 'ACTIVE') return 0;
+  if (!st || st.status !== 'ACTIVE') return result;
 
   // Dapatkan seluruh daily plans untuk ST ini
   const plans = db.prepare('SELECT id, date, wo_number FROM daily_plans WHERE st_id = ?').all(stId);
@@ -932,6 +977,20 @@ function autoLinkUnassignedExpensesToSt(stId) {
 
   let count = 0;
   for (const exp of unassigned) {
+    // Nota UPD tidak boleh menembus batas 1 UPD/hari pada ST ber-WO
+    if (isUpdCategory(exp.category)) {
+      const rule = resolveUpdRule(st.user_id, exp.date, { stId, excludeId: exp.id });
+      if (!rule.allowed) {
+        result.skipped.push({ id: exp.id, date: exp.date, reason: 'upd-duplicate' });
+        continue;
+      }
+    }
+    // Tanggal yang sudah dideklarasikan di ST lain tidak boleh ikut tertaut
+    const declaredConflict = findDeclaredDateConflict(st.user_id, [exp.date], stId);
+    if (declaredConflict) {
+      result.skipped.push({ id: exp.id, date: exp.date, reason: 'declared-date', st_number: declaredConflict.st_number });
+      continue;
+    }
     let plan = planMap.get(exp.date);
     if (!plan) {
       insertPlan.run(stId, exp.date);
@@ -942,7 +1001,8 @@ function autoLinkUnassignedExpensesToSt(stId) {
     updateExp.run(stId, plan ? plan.id : null, fallbackWo, exp.id);
     count++;
   }
-  return count;
+  result.linked = count;
+  return result;
 }
 function isStFinishedBackend(st) {
   if (!st) return false;
@@ -1394,6 +1454,8 @@ async function executeUserSync(userId, syncOptions = {}) {
 
     let woCount = 0;
     let stCount = 0;
+    let autoLinkedTotal = 0;
+    const autoLinkSkipped = [];
     const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
     db.exec('BEGIN IMMEDIATE;');
@@ -1455,7 +1517,9 @@ async function executeUserSync(userId, syncOptions = {}) {
         } catch (e) {}
 
         // Auto-link pengeluaran non-ST yang masuk dalam rentang tanggal ST ini
-        autoLinkUnassignedExpensesToSt(stId);
+        const autoLinkInfo = autoLinkUnassignedExpensesToSt(stId);
+        autoLinkedTotal += autoLinkInfo.linked;
+        autoLinkSkipped.push(...autoLinkInfo.skipped.map((s) => ({ ...s, st_number: st.st_number })));
 
         // Simpan atau perbarui rincian pengeluaran hasil sync dari portal BP
         if (Array.isArray(st.expenses) && st.expenses.length > 0) {
@@ -1671,13 +1735,15 @@ async function executeUserSync(userId, syncOptions = {}) {
     }
     const newWoCountAfter = Number(db.prepare('SELECT COUNT(*) AS cnt FROM work_orders WHERE user_id = ?').get(userId)?.cnt || 0);
     const addedWoCount = Math.max(0, newWoCountAfter - existingWoCount);
-    if (newSts.length > 0 || statusChanges.length > 0 || newPengajuan.length > 0 || pengajuanStatusChanges.length > 0 || addedWoCount > 0) {
+    if (newSts.length > 0 || statusChanges.length > 0 || newPengajuan.length > 0 || pengajuanStatusChanges.length > 0 || addedWoCount > 0 || autoLinkedTotal > 0) {
       broadcastUserEvent(userId, 'sync_update', {
         newSts,
         statusChanges,
         newPengajuan,
         pengajuanStatusChanges,
         addedWoCount,
+        autoLinkedCount: autoLinkedTotal,
+        autoLinkSkippedCount: autoLinkSkipped.length,
         fastOnly: Boolean(syncOptions.fastOnly),
         ts: Date.now(),
       });
@@ -1690,6 +1756,8 @@ async function executeUserSync(userId, syncOptions = {}) {
       synced_st_count: stCount,
       synced_pengajuan_count: pengajuanCount,
       employee: updatedUser,
+      auto_linked_count: autoLinkedTotal,
+      auto_link_skipped: autoLinkSkipped,
       message: `Berhasil menyinkronkan ${stCount} Surat Tugas, ${pengajuanCount} Pengajuan ST & ${woCount} Work Order dari portal Bina Pertiwi.`,
       work_orders: updatedWos,
       surat_tugas: updatedSts,
@@ -3048,11 +3116,16 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   }
 
   const parsedAmount = Number(amount);
-  if (amount === undefined || amount === null || amount === '' || !Number.isFinite(parsedAmount) || parsedAmount < 0) {
+  if (amount === undefined || amount === null || amount === '' || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
     cleanupTempUpload();
-    return res.status(400).json({ error: 'Nominal pengeluaran tidak valid atau bernilai negatif.' });
+    return res.status(400).json({ error: 'Nominal pengeluaran harus lebih dari Rp 0.' });
   }
   const cleanAmount = Math.round(parsedAmount);
+  const cleanYear = Number(cleanDate.slice(0, 4));
+  if (cleanYear < 2000 || cleanYear > 2100) {
+    cleanupTempUpload();
+    return res.status(400).json({ error: 'Tahun tanggal tidak wajar (2000–2100).' });
+  }
 
   const rawStId = st_id !== undefined && st_id !== null ? String(st_id).trim() : '';
   const explicitNonSt = is_non_st === true || is_non_st === 'true' || is_non_st === '1' || is_non_st === 1
@@ -3068,7 +3141,7 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
       cleanupTempUpload();
       return res.status(400).json({ error: 'ID Surat Tugas tidak valid.' });
     }
-    const ownedSt = db.prepare('SELECT id, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(requestedStId, userId);
+    const ownedSt = db.prepare('SELECT id, st_number, start_date, end_date, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(requestedStId, userId);
     if (!ownedSt) {
       cleanupTempUpload();
       return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
@@ -3076,6 +3149,11 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
     if (isStFinishedBackend(ownedSt)) {
       cleanupTempUpload();
       return res.status(400).json({ error: 'Surat Tugas sudah selesai dan tidak dapat ditambah pengeluaran.' });
+    }
+    const periodIssue = stPeriodViolation(ownedSt, cleanDate);
+    if (periodIssue) {
+      cleanupTempUpload();
+      return res.status(periodIssue.status).json(periodIssue.body);
     }
     const declaredConflict = findDeclaredDateConflict(userId, [cleanDate]);
     if (declaredConflict) {
@@ -3192,6 +3270,11 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
         cleanupTempUpload();
         return res.status(400).json({ error: `Tanggal pada baris ke-${i + 1} tidak valid.` });
       }
+      const rowYear = Number(String(item.date).slice(0, 4));
+      if (rowYear < 2000 || rowYear > 2100) {
+        cleanupTempUpload();
+        return res.status(400).json({ error: `Tahun pada baris ke-${i + 1} tidak wajar (2000–2100).` });
+      }
       if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
         cleanupTempUpload();
         return res.status(400).json({ error: `Nominal pada baris ke-${i + 1} harus lebih dari 0.` });
@@ -3199,8 +3282,9 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
     }
 
     const parsedStId = (st_id && st_id !== 'null' && st_id !== 'undefined' && st_id !== '') ? parseInt(st_id, 10) : null;
+    let ownedSt = null;
     if (parsedStId) {
-      const ownedSt = db.prepare('SELECT id, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
+      ownedSt = db.prepare('SELECT id, st_number, start_date, end_date, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(parsedStId, userId);
       if (!ownedSt) {
         cleanupTempUpload();
         return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
@@ -3208,6 +3292,25 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
       if (isStFinishedBackend(ownedSt)) {
         cleanupTempUpload();
         return res.status(400).json({ error: 'Surat Tugas sudah selesai dan tidak dapat ditambah pengeluaran.' });
+      }
+
+      // Semua baris ber-ST wajib berada di dalam periode (atomik: tolak semua bila ada yang lolos)
+      const periodRows = [];
+      splits.forEach((item, index) => {
+        const isNonStRow = item.st_id === null || item.is_non_st === true || item.is_non_st === '1' || item.is_non_st === 1;
+        if (isNonStRow) return;
+        const issue = stPeriodViolation(ownedSt, item.date);
+        if (issue) periodRows.push({ index: index + 1, date: item.date, code: issue.body.code });
+      });
+      if (periodRows.length > 0) {
+        cleanupTempUpload();
+        return res.status(409).json({
+          error: `Ada ${periodRows.length} baris di luar periode ST ${ownedSt.st_number} (${formatDateDMY(ownedSt.start_date)} s/d ${formatDateDMY(ownedSt.end_date)}). Perbaiki tanggal atau bebaskan baris tersebut sebagai Non-ST.`,
+          code: 'OUT_OF_PERIOD',
+          needs_extend: true,
+          rows: periodRows,
+          st: { id: ownedSt.id, st_number: ownedSt.st_number, start_date: ownedSt.start_date, end_date: ownedSt.end_date },
+        });
       }
     }
 
@@ -3352,6 +3455,22 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
           declaredConflict,
         });
       }
+    }
+
+    // Aturan UPD tetap berlaku saat menautkan nota, bukan hanya saat input baru.
+    // Tanpa ini, nota UPD Non-ST bisa dipakai menembus batas 1 UPD/hari pada ST ber-WO.
+    const updDatesInRequest = new Set();
+    for (const exp of expensesToLink) {
+      if (!isUpdCategory(exp.category)) continue;
+      const rule = resolveUpdRule(userId, exp.date, { stId: parsedStId, excludeId: exp.id });
+      const duplicateInRequest = rule.wo_required && updDatesInRequest.has(exp.date);
+      if (!rule.allowed || duplicateInRequest) {
+        return res.status(400).json(buildUpdBlockedPayload({
+          ...rule,
+          existing_count: rule.existing_count + (duplicateInRequest ? 1 : 0),
+        }));
+      }
+      updDatesInRequest.add(exp.date);
     }
 
     // Hitung pengeluaran yang di luar periode ST saat ini.
@@ -3513,7 +3632,7 @@ app.patch('/api/expenses/:id/date', (req, res) => {
       }
     }
 
-    db.prepare('UPDATE expenses SET date = ?, is_manual_non_st = 1 WHERE id = ? AND user_id = ?')
+    db.prepare('UPDATE expenses SET date = ? WHERE id = ? AND user_id = ?')
       .run(date, expenseId, userId);
 
     res.json({ success: true, expense_id: expenseId, date });
@@ -3649,9 +3768,9 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   let cleanAmount = existing.amount;
   if (amount !== undefined && amount !== null && amount !== '') {
     const parsedAmt = Number(amount);
-    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+    if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
       cleanupTempUpload();
-      return res.status(400).json({ error: 'Nominal pengeluaran tidak valid atau bernilai negatif.' });
+      return res.status(400).json({ error: 'Nominal pengeluaran harus lebih dari Rp 0.' });
     }
     cleanAmount = Math.round(parsedAmt);
   }
@@ -3665,6 +3784,11 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   if (!isValidIsoDate(newDate)) {
     cleanupTempUpload();
     return res.status(400).json({ error: 'Format tanggal tidak valid (gunakan YYYY-MM-DD).' });
+  }
+  const newYear = Number(newDate.slice(0, 4));
+  if (newYear < 2000 || newYear > 2100) {
+    cleanupTempUpload();
+    return res.status(400).json({ error: 'Tahun tanggal tidak wajar (2000–2100).' });
   }
 
   // Evaluasi st_id: bisa dipindahkan ke ST lain atau dilepas ke non-ST (null)
@@ -3683,7 +3807,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
   }
 
   if (targetStId) {
-    const targetSt = db.prepare('SELECT id, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(targetStId, userId);
+    const targetSt = db.prepare('SELECT id, st_number, start_date, end_date, status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(targetStId, userId);
     if (!targetSt) {
       cleanupTempUpload();
       return res.status(404).json({ error: 'Surat Tugas tujuan tidak ditemukan' });
@@ -3691,6 +3815,17 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     if (isStFinishedBackend(targetSt)) {
       cleanupTempUpload();
       return res.status(400).json({ error: 'Surat Tugas tujuan sudah selesai dan tidak dapat diubah.' });
+    }
+    // Periode hanya divalidasi saat tanggal/ST berubah: nota lama (mis. import portal)
+    // tetap boleh diperbaiki keterangannya tanpa dipaksa pindah ke Non-ST.
+    const dateChanged = newDate !== existing.date;
+    const stChanged = Number(targetStId) !== Number(existing.st_id);
+    if (dateChanged || stChanged) {
+      const periodIssue = stPeriodViolation(targetSt, newDate);
+      if (periodIssue) {
+        cleanupTempUpload();
+        return res.status(periodIssue.status).json(periodIssue.body);
+      }
     }
     const declaredConflict = findDeclaredDateConflict(userId, [newDate]);
     if (declaredConflict) {
@@ -3901,7 +4036,7 @@ app.get('/api/st/:id/check-completeness', (req, res) => {
 app.post('/api/st/:id/declare', jobSubmitLimiter, (req, res) => {
   const userId = req.authUserId;
   const stId = Number(req.params.id);
-  const st = db.prepare('SELECT id, status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
+  const st = db.prepare('SELECT id, st_number, start_date, end_date, status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(stId, userId);
   if (!st) return res.status(404).json({ error: 'Surat Tugas tidak ditemukan.' });
 
   const stStatus = (st.status || '').toUpperCase();
@@ -3943,7 +4078,16 @@ app.post('/api/st/:id/declare', jobSubmitLimiter, (req, res) => {
   const autoSubmit = Boolean(req.body?.autoSubmit);
   try {
     const jobInfo = enqueueDeclarationJob(stId, userId, autoSubmit);
-    res.json({ success: true, ...jobInfo });
+    // Peringatan (non-blocking): nota hasil import portal boleh berada di luar periode,
+    // tapi user perlu tahu apa yang ikut terkirim saat deklarasi.
+    const outOfPeriod = db.prepare(`
+      SELECT COUNT(*) AS cnt FROM visible_expenses
+      WHERE st_id = ? AND user_id = ? AND (date < ? OR date > ?)
+    `).get(stId, userId, st.start_date, st.end_date);
+    const periodWarnings = Number(outOfPeriod?.cnt || 0) > 0
+      ? { out_of_period_count: Number(outOfPeriod.cnt), start_date: st.start_date, end_date: st.end_date }
+      : null;
+    res.json({ success: true, ...jobInfo, ...(periodWarnings ? { period_warnings: periodWarnings } : {}) });
   } catch (err) {
     res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memasukkan job deklarasi ke antrean.' });
   }

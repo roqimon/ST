@@ -829,6 +829,39 @@ async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fiel
   const res = await fetch(endpoint, { method: 'POST', body: fd });
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
+    const periodCode = errData.code === 'OUT_OF_PERIOD' || errData.code === 'BEFORE_START';
+    if (periodCode && fields && (fields.st_id || fields.splits_json)) {
+      const saveAsNonSt = await showAppConfirm({
+        title: 'Tanggal di Luar Periode ST',
+        message: `${errData.error || 'Tanggal berada di luar periode ST.'}\n\nSimpan nota ini sebagai Non-ST?`,
+        tone: 'warning',
+        confirmText: 'Simpan Non-ST',
+        cancelText: 'Batal'
+      });
+      if (saveAsNonSt) {
+        const retryFields = { ...fields, st_id: '', is_non_st: 'true' };
+        if (retryFields.splits_json) {
+          try {
+            retryFields.splits_json = JSON.stringify(
+              JSON.parse(retryFields.splits_json).map((row) => ({ ...row, st_id: null, is_non_st: true, daily_plan_id: null }))
+            );
+          } catch {}
+        }
+        const retryFd = new FormData();
+        Object.keys(retryFields).forEach((k) => {
+          if (retryFields[k] !== undefined && retryFields[k] !== null) retryFd.append(k, String(retryFields[k]));
+        });
+        if (receiptFile) retryFd.append('receipt', await compressReceiptImage(receiptFile));
+        const retryRes = await fetch(endpoint, { method: 'POST', body: retryFd });
+        if (!retryRes.ok) {
+          const retryErr = await retryRes.json().catch(() => ({}));
+          throw new Error(retryErr.error || 'Gagal menyimpan pengeluaran sebagai Non-ST.');
+        }
+        const retryBody = await retryRes.json().catch(() => ({ success: true }));
+        showRealtimeToast('📎 Nota disimpan sebagai Non-ST karena di luar periode ST.', 'info');
+        return { queued: false, data: retryBody, savedAsNonSt: true };
+      }
+    }
     throw new Error(errData.error || 'Gagal menyimpan pengeluaran.');
   }
   const savedData = await res.json().catch(() => ({ success: true }));
@@ -1306,6 +1339,8 @@ async function handleRealtimeEvent(event, info, sessionId) {
       showRealtimeToast(`📝 ${info.newPengajuan.length} Pengajuan ST baru tersinkron`, 'info');
     } else if (info.addedWoCount > 0) {
       showRealtimeToast(`🔧 ${info.addedWoCount} Work Order baru tersinkron`, 'info');
+    } else if (Number(info.autoLinkedCount) > 0) {
+      showRealtimeToast(`📎 ${info.autoLinkedCount} nota Non-ST ditautkan otomatis ke ST`, 'info');
     }
   }
 }
@@ -2068,8 +2103,11 @@ async function loadStDetail(stId) {
           // Segarkan kartu ST, daftar hari, pengeluaran, dan kotak Non-ST tanpa perlu refresh manual
           if (typeof loadStDetail === 'function') await loadStDetail(currentSt.id);
           void refreshLocalCacheFromServer();
-          if (data.moved_to_non_st > 0) {
-            void showAppNotice(`${data.moved_to_non_st} pengeluaran (${fmtRp(data.moved_total)}) dipindahkan ke Non-ST.`);
+          if (data.moved_to_non_st > 0 || Number(data.auto_linked_count) > 0) {
+            const parts = [];
+            if (data.moved_to_non_st > 0) parts.push(`${data.moved_to_non_st} pengeluaran (${fmtRp(data.moved_total)}) dipindahkan ke Non-ST.`);
+            if (Number(data.auto_linked_count) > 0) parts.push(`${data.auto_linked_count} nota Non-ST ikut ditautkan ke ST ini.`);
+            void showAppNotice(parts.join(' '));
           }
         } catch (err) {
           showError('Terjadi kesalahan jaringan.');
@@ -7390,19 +7428,46 @@ function setupEventListeners() {
         formData.append('receipt', await compressReceiptImage(editExpSelectedFile));
       }
 
-      const res = await fetch(`/api/expenses/${activeEditingExpenseId}`, {
+      let res = await fetch(`/api/expenses/${activeEditingExpenseId}`, {
         method: 'PUT',
         body: formData
       });
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        await showAppAlert({
-          title: 'Gagal Menyimpan',
-          message: errJson.error || res.statusText || 'Terjadi kesalahan saat memperbarui pengeluaran.',
-          tone: 'danger'
-        });
-        return;
+        const periodCode = errJson.code === 'OUT_OF_PERIOD' || errJson.code === 'BEFORE_START';
+        if (periodCode && formData.get('st_id')) {
+          const saveAsNonSt = await showAppConfirm({
+            title: 'Tanggal di Luar Periode ST',
+            message: `${errJson.error || 'Tanggal berada di luar periode ST.'}\n\nSimpan perubahan ini sebagai Non-ST?`,
+            tone: 'warning',
+            confirmText: 'Jadikan Non-ST',
+            cancelText: 'Batal'
+          });
+          if (saveAsNonSt) {
+            formData.delete('st_id');
+            formData.append('st_id', '');
+            res = await fetch(`/api/expenses/${activeEditingExpenseId}`, { method: 'PUT', body: formData });
+            if (!res.ok) {
+              const retryErr = await res.json().catch(() => ({}));
+              await showAppAlert({
+                title: 'Gagal Menyimpan',
+                message: retryErr.error || 'Tidak dapat menyimpan sebagai Non-ST.',
+                tone: 'danger'
+              });
+              return;
+            }
+            showRealtimeToast('📎 Nota dipindahkan ke Non-ST.', 'info');
+          }
+        }
+        if (!res.ok) {
+          await showAppAlert({
+            title: 'Gagal Menyimpan',
+            message: errJson.error || res.statusText || 'Terjadi kesalahan saat memperbarui pengeluaran.',
+            tone: 'danger'
+          });
+          return;
+        }
       }
 
       const okBody = await res.json().catch(() => ({}));
@@ -7716,6 +7781,10 @@ function setupEventListeners() {
         statusEl.textContent = data.error || 'Gagal memulai deklarasi.';
         okBtn.style.display = 'inline-block';
         return;
+      }
+
+      if (data.period_warnings?.out_of_period_count) {
+        showRealtimeToast(`⚠️ ${data.period_warnings.out_of_period_count} nota di luar periode ST ikut terdeklarasi.`, 'warn');
       }
 
       const renderJobScreenshot = (shotPath, title, borderColor, titleColor) => {
