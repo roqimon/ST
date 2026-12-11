@@ -11167,7 +11167,7 @@ function renderDateFixCalendar() {
     html += `
       <div class="date-fix-cal-head">
         <button type="button" class="date-fix-cal-nav" data-cal-year-nav="-12" aria-label="12 tahun sebelumnya">‹</button>
-        <button type="button" class="date-fix-cal-title" data-cal-title="1">${start} – ${start + 11}</button>
+        <button type="button" class="date-fix-cal-title is-year" data-cal-title="1">${start} – ${start + 11}</button>
         <button type="button" class="date-fix-cal-nav" data-cal-year-nav="12" aria-label="12 tahun berikutnya">›</button>
       </div>
       <div class="date-fix-cal-years">
@@ -11180,7 +11180,7 @@ function renderDateFixCalendar() {
     html += `
       <div class="date-fix-cal-head">
         <button type="button" class="date-fix-cal-nav" data-cal-nav="-1" aria-label="Bulan sebelumnya">‹</button>
-        <button type="button" class="date-fix-cal-title" data-cal-title="1">${DATEFIX_MONTHS[month]} ${year}</button>
+        <button type="button" class="date-fix-cal-title is-month" data-cal-title="1">${DATEFIX_MONTHS[month]} ${year}</button>
         <button type="button" class="date-fix-cal-nav" data-cal-nav="1" aria-label="Bulan berikutnya">›</button>
       </div>
       <div class="date-fix-cal-weekdays">
@@ -11192,15 +11192,30 @@ function renderDateFixCalendar() {
     const offset = (firstDay.getUTCDay() + 6) % 7; // Senin = 0
     const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     const todayIso = getTodayDateStr();
+
+    // Tandai tanggal yang masuk periode ST Open agar mudah dilihat.
+    const periodIso = new Set();
+    getStagingOpenStList().forEach(st => {
+      if (!st.start_date || !st.end_date) return;
+      const cursor = new Date(`${st.start_date}T00:00:00Z`);
+      const end = new Date(`${st.end_date}T00:00:00Z`);
+      while (cursor <= end && periodIso.size < 800) {
+        periodIso.add(cursor.toISOString().slice(0, 10));
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+    });
+
     for (let i = 0; i < offset; i++) html += '<span class="date-fix-cal-empty"></span>';
     for (let d = 1; d <= daysInMonth; d++) {
       const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const cls = ['date-fix-cal-day'];
+      if (periodIso.has(iso)) cls.push('is-in-period');
       if (iso === dateFixSelected) cls.push('is-selected');
       if (iso === todayIso) cls.push('is-today');
       html += `<button type="button" class="${cls.join(' ')}" data-cal-day="${iso}" aria-label="${d}">${d}</button>`;
     }
     html += `</div>`;
+    html += `<div class="date-fix-cal-legend"><span class="date-fix-cal-legend-dot"></span> Tanggal dalam periode ST Open</div>`;
   }
 
   html += `
