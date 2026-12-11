@@ -2924,7 +2924,7 @@ function renderStHierarchy() {
         }
         row.title = isOfflineItem
           ? 'Klik untuk melihat/mengelola pengeluaran tertunda di HP'
-          : (isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Ketuk untuk edit, ubah tanggal, atau hapus pengeluaran');
+          : (isBulkSelectMode ? 'Klik untuk memilih/membatalkan' : 'Klik untuk mengedit atau menghapus pengeluaran ini');
         if (!isOfflineItem) {
           attachLongPressBulkSelect(row, exp.id);
         }
@@ -2946,7 +2946,7 @@ function renderStHierarchy() {
             renderStHierarchy();
             return;
           }
-          openExpenseActionSheet(exp);
+          openEditExpenseModal(exp);
         };
 
         const icon = catIcons[exp.category] || '🧾';
@@ -2975,15 +2975,8 @@ function renderStHierarchy() {
           </div>
           <div class="tx-right">
             <div class="tx-amount-row"><div class="tx-val">${fmtRp(exp.amount)}</div><div>${receiptHtml}</div></div>
-            ${isBulkSelectMode ? '' : `<button type="button" class="tx-edit-btn" data-stop-prop="1" data-edit-expense="1" aria-label="Aksi pengeluaran" title="Edit pengeluaran">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-            </button>`}
           </div>
         `;
-        row.querySelector('[data-edit-expense]')?.addEventListener('click', (e) => {
-          e.stopPropagation();
-          openExpenseActionSheet(exp);
-        });
         txList.appendChild(row);
       });
 
@@ -3092,7 +3085,7 @@ function renderNonStHierarchy(list) {
           openOfflineOutboxModal(exp._offlineQueueId);
           return;
         }
-        openExpenseActionSheet(exp);
+        if (typeof openEditExpenseModal === "function") openEditExpenseModal(exp);
       };
       const icon = (typeof catIcons !== "undefined" && catIcons[exp.category]) ? catIcons[exp.category] : "🧾";
       const receiptHtml = exp.receipt_path
@@ -3114,15 +3107,8 @@ function renderNonStHierarchy(list) {
         </div>
         <div class="tx-right">
           <div class="tx-amount-row"><div class="tx-val">${fmtRp(exp.amount || 0)}</div><div>${receiptHtml}</div></div>
-          <button type="button" class="tx-edit-btn" data-stop-prop="1" data-edit-expense="1" aria-label="Aksi pengeluaran" title="Edit pengeluaran">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          </button>
         </div>
       `;
-      row.querySelector('[data-edit-expense]')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openExpenseActionSheet(exp);
-      });
       txList.appendChild(row);
     });
 
@@ -7512,7 +7498,6 @@ function setupEventListeners() {
   document.getElementById('staging-st-picker-btn')?.addEventListener('click', openStagingStPicker);
   document.getElementById('btn-close-staging-picker')?.addEventListener('click', () => closeModal('modal-staging-st-picker'));
   document.getElementById('btn-close-date-fix')?.addEventListener('click', () => closeModal('modal-date-fix'));
-  document.getElementById('btn-close-exp-actions')?.addEventListener('click', () => closeModal('modal-exp-actions'));
 
   // Sync WO & ST Bina Pertiwi Handlers (Read-only akun; ganti akun satu pintu di menu Pengaturan)
   const btnSyncBp = document.getElementById('btn-sync-bp');
@@ -11129,145 +11114,6 @@ async function autoLinkStagingExpenses() {
 }
 
 let dateFixItem = null;
-
-const EXP_ACTION_ICONS = {
-  edit: '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-  calendar: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16" rx="3"/><path d="M8 3v3M16 3v3M3 9.5h18"/></svg>',
-  link: '<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>',
-  receipt: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg>',
-  trash: '<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>'
-};
-
-function openExpenseActionSheet(exp) {
-  if (!exp) return;
-  const modal = document.getElementById('modal-exp-actions');
-  const list = document.getElementById('exp-actions-list');
-  const titleEl = document.getElementById('exp-actions-title');
-  const subEl = document.getElementById('exp-actions-sub');
-  const iconEl = document.getElementById('exp-actions-icon');
-  const amountEl = document.getElementById('exp-actions-amount');
-  if (!modal || !list) return;
-
-  const isOffline = Boolean(exp._offlineQueueId);
-  const isUnassigned = !isOffline && !exp.st_id;
-  const catLabel = displayCategory(exp.category) || exp.category || 'Pengeluaran';
-
-  if (iconEl) iconEl.innerHTML = stExpenseIcon(exp.category);
-  if (titleEl) titleEl.textContent = `${catLabel}${exp.wo_number ? ` · ${exp.wo_number}` : ''}`;
-  if (subEl) {
-    const meta = getExpenseDetailText(exp);
-    subEl.textContent = `${formatFullDate(exp.date)}${meta ? ` · ${meta}` : ''}`;
-  }
-  if (amountEl) {
-    amountEl.innerHTML = `<strong>${fmtRp(exp.amount || 0)}</strong><span>${escapeHtml(isUnassigned ? 'Non-ST · belum ditautkan' : (exp.st_id ? 'Tertaut ke ST' : 'Menunggu unggah'))}</span>`;
-  }
-
-  const actions = [];
-  if (!isOffline) {
-    actions.push({
-      id: 'edit', title: 'Edit Pengeluaran', desc: 'Ubah nominal, kategori, WO, atau tanggal',
-      icon: EXP_ACTION_ICONS.edit, handler: () => { closeModal('modal-exp-actions'); openEditExpenseModal(exp); }
-    });
-  }
-  if (!isOffline) {
-    actions.push({
-      id: 'date', title: 'Ubah Tanggal', desc: 'Perbaiki tanggal nota yang salah terbaca',
-      icon: EXP_ACTION_ICONS.calendar, handler: () => {
-        closeModal('modal-exp-actions');
-        if (isUnassigned) {
-          openDateFixSheet(exp);
-        } else {
-          openEditExpenseModal(exp);
-          setTimeout(() => document.getElementById('btn-edit-exp-open-date')?.click(), 260);
-        }
-      }
-    });
-  }
-  if (isUnassigned) {
-    actions.push({
-      id: 'link', title: 'Tautkan ke Surat Tugas', desc: 'Pindahkan nota ini ke ST yang cocok',
-      icon: EXP_ACTION_ICONS.link, handler: async () => {
-        closeModal('modal-exp-actions');
-        await openStagingModal();
-        stagingSelectedIds.add(exp.id);
-        renderStagingItems();
-        updateStagingSum();
-      }
-    });
-  }
-  if (exp.receipt_path) {
-    actions.push({
-      id: 'receipt', title: 'Lihat Nota', desc: 'Buka foto struk pengeluaran',
-      icon: EXP_ACTION_ICONS.receipt, handler: () => {
-        closeModal('modal-exp-actions');
-        window.open(authUploadUrl(exp.receipt_path), '_blank', 'noopener');
-      }
-    });
-  }
-  if (!isOffline) {
-    actions.push({
-      id: 'delete', title: 'Hapus Pengeluaran', desc: 'Hilangkan permanen dari daftar',
-      icon: EXP_ACTION_ICONS.trash, danger: true, handler: () => deleteExpenseQuick(exp)
-    });
-  }
-
-  list.innerHTML = actions.map(a => `
-    <button type="button" class="exp-action-item ${a.danger ? 'is-danger' : ''}" data-exp-action="${a.id}">
-      <span class="exp-action-icon" aria-hidden="true">${a.icon}</span>
-      <span class="exp-action-copy">
-        <span class="exp-action-title">${escapeHtml(a.title)}</span>
-        <span class="exp-action-desc">${escapeHtml(a.desc)}</span>
-      </span>
-      <span class="exp-action-chevron" aria-hidden="true">›</span>
-    </button>
-  `).join('');
-
-  actions.forEach(a => {
-    list.querySelector(`[data-exp-action="${a.id}"]`)?.addEventListener('click', a.handler);
-  });
-
-  openModal('modal-exp-actions');
-}
-
-async function deleteExpenseQuick(exp) {
-  if (!exp?.id) return;
-  const confirmed = await showAppConfirm({
-    title: 'Hapus Pengeluaran?',
-    message: `${displayCategory(exp.category) || 'Pengeluaran'} ${fmtRp(exp.amount || 0)} akan dihapus permanen.`,
-    meta: 'Tindakan ini tidak dapat dibatalkan.',
-    tone: 'danger',
-    confirmText: 'Hapus',
-    cancelText: 'Batal',
-    danger: true
-  });
-  if (!confirmed) return;
-
-  try {
-    const res = await fetch(`/api/expenses/${exp.id}`, { method: 'DELETE' });
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => ({}));
-      await showAppAlert({
-        title: 'Gagal Menghapus',
-        message: errJson.error || 'Tidak dapat menghapus pengeluaran ini.',
-        tone: 'danger'
-      });
-      return;
-    }
-    closeModal('modal-exp-actions');
-    await refreshActiveViewAfterExpenseChange();
-    if (document.getElementById('review-inline-section')?.style.display !== 'none') {
-      await renderReviewModal?.();
-    }
-    showRealtimeToast('Pengeluaran dihapus', 'success');
-  } catch (err) {
-    console.error('Error delete expense from sheet:', err);
-    await showAppAlert({
-      title: 'Koneksi Bermasalah',
-      message: 'Terjadi kesalahan koneksi saat menghapus pengeluaran.',
-      tone: 'danger'
-    });
-  }
-}
 
 function getOpenStsForDate(dateStr) {
   if (!dateStr) return [];

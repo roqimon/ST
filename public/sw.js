@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v83-native-date-revert';
+const CACHE_NAME = 'st-bp-v84-restore-row-edit';
 const APP_SHELL = [
   './',
   './index.html',
