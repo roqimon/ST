@@ -404,6 +404,7 @@
       ok: false,
       status: res.status,
       transient: isTransientStatus(res.status),
+      code: errData.code || '',
       error: errData.error || `Gagal mengirim data (HTTP ${res.status}).`,
     };
   }
@@ -495,6 +496,8 @@
         notifyListeners({ type: 'outbox-updated' });
         const valErr = new Error(result.error);
         valErr.isValidationError = true;
+        valErr.code = result.code || '';
+        valErr.status = result.status;
         throw valErr;
       }
 

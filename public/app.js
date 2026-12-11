@@ -799,6 +799,31 @@ async function refreshActiveViewAfterExpenseChange() {
   await renderOfflineSyncBanner();
 }
 
+const PERIOD_ERROR_CODES = new Set(['OUT_OF_PERIOD', 'BEFORE_START']);
+
+// Nota yang ditolak karena di luar periode ST bisa langsung disimpan sebagai Non-ST.
+function buildNonStRetryFields(fields) {
+  const retry = { ...(fields || {}), st_id: '', is_non_st: 'true' };
+  if (retry.splits_json) {
+    try {
+      retry.splits_json = JSON.stringify(
+        JSON.parse(retry.splits_json).map((row) => ({ ...row, st_id: null, is_non_st: true, daily_plan_id: null }))
+      );
+    } catch {}
+  }
+  return retry;
+}
+
+async function confirmPeriodSaveAsNonSt(errorMessage) {
+  return showAppConfirm({
+    title: 'Tanggal di Luar Periode ST',
+    message: `${errorMessage || 'Tanggal berada di luar periode ST.'}\n\nSimpan nota ini sebagai Non-ST?`,
+    tone: 'warning',
+    confirmText: 'Simpan Non-ST',
+    cancelText: 'Batal'
+  });
+}
+
 async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
   if (fields && fields.date) {
     try {
@@ -812,11 +837,27 @@ async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fiel
     }
   }
   if (window.stOffline) {
-    const result = await window.stOffline.submitExpense({ endpoint, fields, receiptFile, meta });
-    if (result.queued) {
-      showRealtimeToast('📡 Disimpan di HP (menunggu sinyal). Otomatis diunggah saat online.', 'info');
+    try {
+      const result = await window.stOffline.submitExpense({ endpoint, fields, receiptFile, meta });
+      if (result.queued) {
+        showRealtimeToast('📡 Disimpan di HP (menunggu sinyal). Otomatis diunggah saat online.', 'info');
+      }
+      return result;
+    } catch (err) {
+      if (PERIOD_ERROR_CODES.has(err?.code) && fields && (fields.st_id || fields.splits_json)) {
+        if (await confirmPeriodSaveAsNonSt(err.message)) {
+          const result = await window.stOffline.submitExpense({
+            endpoint,
+            fields: buildNonStRetryFields(fields),
+            receiptFile,
+            meta
+          });
+          showRealtimeToast('📎 Nota disimpan sebagai Non-ST karena di luar periode ST.', 'info');
+          return result;
+        }
+      }
+      throw err;
     }
-    return result;
   }
 
   const fd = new FormData();
@@ -829,24 +870,9 @@ async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fiel
   const res = await fetch(endpoint, { method: 'POST', body: fd });
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
-    const periodCode = errData.code === 'OUT_OF_PERIOD' || errData.code === 'BEFORE_START';
-    if (periodCode && fields && (fields.st_id || fields.splits_json)) {
-      const saveAsNonSt = await showAppConfirm({
-        title: 'Tanggal di Luar Periode ST',
-        message: `${errData.error || 'Tanggal berada di luar periode ST.'}\n\nSimpan nota ini sebagai Non-ST?`,
-        tone: 'warning',
-        confirmText: 'Simpan Non-ST',
-        cancelText: 'Batal'
-      });
-      if (saveAsNonSt) {
-        const retryFields = { ...fields, st_id: '', is_non_st: 'true' };
-        if (retryFields.splits_json) {
-          try {
-            retryFields.splits_json = JSON.stringify(
-              JSON.parse(retryFields.splits_json).map((row) => ({ ...row, st_id: null, is_non_st: true, daily_plan_id: null }))
-            );
-          } catch {}
-        }
+    if (PERIOD_ERROR_CODES.has(errData.code) && fields && (fields.st_id || fields.splits_json)) {
+      if (await confirmPeriodSaveAsNonSt(errData.error)) {
+        const retryFields = buildNonStRetryFields(fields);
         const retryFd = new FormData();
         Object.keys(retryFields).forEach((k) => {
           if (retryFields[k] !== undefined && retryFields[k] !== null) retryFd.append(k, String(retryFields[k]));
