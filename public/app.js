@@ -487,12 +487,19 @@ window.compressReceiptImage = compressReceiptImage;
       if (logoutBtn) {
         logoutBtn.style.display = 'flex';
         logoutBtn.title = `Keluar dari akun ${u.username} & login akun lain`;
-        logoutBtn.onclick = () => {
+        logoutBtn.onclick = async () => {
           const latestUser = window.getStUser() || u;
           const label = latestUser.fullname && latestUser.fullname !== latestUser.username
             ? `${latestUser.fullname} (${latestUser.nrp || latestUser.username})`
             : (latestUser.nrp || latestUser.username);
-          if (confirm(`Keluar dari akun ${label} dan login dengan akun lain?`)) {
+          const confirmed = await showAppConfirm({
+            title: 'Ganti Akun?',
+            message: `Keluar dari akun ${label} dan login dengan akun lain?`,
+            tone: 'info',
+            confirmText: 'Keluar',
+            cancelText: 'Batal'
+          });
+          if (confirmed) {
             window.logoutStUser();
           }
         };
@@ -655,7 +662,13 @@ async function openOfflineOutboxModal(focusQueueId = null) {
   try {
     items = await window.stOffline.getOutboxItems();
   } catch (err) {
-    if (err.name !== 'AbortError') alert('Antrean lokal terkunci. Sambungkan perangkat untuk membukanya.');
+    if (err.name !== 'AbortError') {
+      await showAppAlert({
+        title: 'Antrean Terkunci',
+        message: 'Antrean lokal terkunci. Sambungkan perangkat untuk membukanya.',
+        tone: 'warning'
+      });
+    }
     return;
   }
   const objectUrls = [];
@@ -757,7 +770,15 @@ async function openOfflineOutboxModal(focusQueueId = null) {
   });
   modal.querySelectorAll('[data-del-id]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('Hapus pengeluaran tertunda ini dari HP?')) return;
+      const confirmed = await showAppConfirm({
+        title: 'Hapus Pengeluaran?',
+        message: 'Pengeluaran tertunda ini akan dihapus dari HP dan tidak dapat dikembalikan.',
+        tone: 'danger',
+        confirmText: 'Hapus',
+        cancelText: 'Batal',
+        danger: true
+      });
+      if (!confirmed) return;
       await window.stOffline.removeOutboxItem(btn.dataset.delId);
       closeOutboxModal();
       await refreshActiveViewAfterExpenseChange();
@@ -2672,7 +2693,16 @@ function attachLongPressBulkSelect(row, expId) {
 window.executeBulkDelete = async function() {
   const ids = Array.from(selectedExpenseIds);
   if (ids.length === 0) return;
-  if (!confirm(`Hapus ${ids.length} pengeluaran terpilih? Tindakan ini tidak dapat dibatalkan.`)) return;
+  const confirmed = await showAppConfirm({
+    title: 'Hapus Pengeluaran?',
+    message: `${ids.length} pengeluaran terpilih akan dihapus permanen.`,
+    meta: 'Tindakan ini tidak dapat dibatalkan.',
+    tone: 'danger',
+    confirmText: 'Hapus',
+    cancelText: 'Batal',
+    danger: true
+  });
+  if (!confirmed) return;
 
   const delBtn = document.getElementById('btn-bulk-delete-selected');
   if (delBtn) delBtn.disabled = true;
@@ -2697,7 +2727,11 @@ window.executeBulkDelete = async function() {
       renderStHierarchy();
     }
   } catch (err) {
-    alert(`Error: ${err.message}`);
+    await showAppAlert({
+      title: 'Gagal Menghapus',
+      message: err.message || 'Terjadi kesalahan saat menghapus pengeluaran.',
+      tone: 'danger'
+    });
   } finally {
     if (delBtn) delBtn.disabled = false;
   }
@@ -3393,7 +3427,11 @@ function openEditExpenseModal(expOrId) {
         null
       );
   if (!exp) {
-    alert('Data pengeluaran tidak ditemukan.');
+    void showAppAlert({
+      title: 'Data Tidak Ditemukan',
+      message: 'Data pengeluaran tidak ditemukan. Muat ulang daftar lalu coba lagi.',
+      tone: 'warning'
+    });
     return;
   }
   activeEditingExpenseId = exp.id;
@@ -4158,9 +4196,16 @@ async function parseVoiceInput(text, alternatives = []) {
     return;
   }
 
-  if (!window.getStSession()?.aiEnabled || !navigator.onLine || !confirm(
-    'Kirim transkrip suara ke layanan AI yang dikonfigurasi perusahaan? Anda dapat melanjutkan dengan hasil pembacaan lokal.'
-  )) {
+  const aiConsent = (!window.getStSession()?.aiEnabled || !navigator.onLine)
+    ? false
+    : await showAppConfirm({
+        title: 'Kirim ke Layanan AI?',
+        message: 'Transkrip suara akan dikirim ke layanan AI yang dikonfigurasi perusahaan. Anda tetap dapat melanjutkan dengan hasil pembacaan lokal.',
+        tone: 'info',
+        confirmText: 'Kirim & Proses AI',
+        cancelText: 'Pakai Lokal'
+      });
+  if (!aiConsent) {
     renderVoiceParseResult(localExpense, 'local');
     return;
   }
@@ -4796,7 +4841,7 @@ function setupEventListeners() {
     const day = currentDays.find(d => d.date === dateVal);
     
     if (!currentSt) {
-      alert('Pilih Surat Tugas tujuan terlebih dahulu.');
+      void showAppNotice('Pilih Surat Tugas tujuan terlebih dahulu.');
       return;
     }
 
@@ -4850,7 +4895,7 @@ function setupEventListeners() {
   document.getElementById('btn-quick-save')?.addEventListener('click', async () => {
     const text = quickInput.value.trim();
     if (!text) {
-      alert('Masukkan nominal pengeluaran.');
+      void showAppNotice('Masukkan nominal pengeluaran.');
       quickInput.focus();
       return;
     }
@@ -4865,7 +4910,7 @@ function setupEventListeners() {
     // Jika shortcut UPD (upd / ups / upd full)
     if (parsed.isUpdShortcut) {
       if (!currentSt) {
-        alert('Pilih Surat Tugas tujuan terlebih dahulu.');
+        void showAppNotice('Pilih Surat Tugas tujuan terlebih dahulu.');
         return;
       }
       try {
@@ -4909,19 +4954,26 @@ function setupEventListeners() {
     }
 
     if (!selectedQuickCategory) {
-      alert('Pilih ikon kategori di atas terlebih dahulu.');
+      void showAppNotice('Pilih ikon kategori di atas terlebih dahulu.');
       return;
     }
 
     const quickAmount = parseAmountShorthand(text) || parsed.amount;
     if (!quickAmount || quickAmount <= 0) {
-      alert('Nominal belum terdeteksi. Masukkan angka nominal pengeluaran.');
+      void showAppNotice('Nominal belum terdeteksi. Masukkan angka nominal pengeluaran.');
       quickInput.focus();
       return;
     }
 
     if (selectedQuickCategory !== 'Upah Perjalanan Dinas' && !quickSelectedFile) {
-      if (!confirm('Foto nota belum dilampirkan. Tetap simpan tanpa nota?')) {
+      const saveWithoutReceipt = await showAppConfirm({
+        title: 'Simpan Tanpa Nota?',
+        message: 'Foto nota belum dilampirkan untuk pengeluaran ini.',
+        tone: 'warning',
+        confirmText: 'Tetap Simpan',
+        cancelText: 'Lampirkan Nota'
+      });
+      if (!saveWithoutReceipt) {
         return;
       }
     }
@@ -4958,7 +5010,7 @@ function setupEventListeners() {
         }
       });
     } catch (err) {
-      alert(err?.message || 'Gagal menyimpan pengeluaran.');
+      void showAppNotice(err?.message || 'Gagal menyimpan pengeluaran.');
       return;
     }
     quickInput.value = '';
@@ -4983,7 +5035,7 @@ function setupEventListeners() {
     const keterangan = (document.getElementById('voice-edit-notes')?.value || parsedVoiceExpense?.keterangan || '').trim();
 
     if (amount <= 0) {
-      alert('Nominal harus lebih dari 0.');
+      void showAppNotice('Nominal harus lebih dari 0.');
       document.getElementById('voice-edit-amount')?.focus();
       return;
     }
@@ -5025,7 +5077,7 @@ function setupEventListeners() {
       closeModal('modal-voice');
       await refreshActiveViewAfterExpenseChange();
     } catch (err) {
-      alert('Gagal menyimpan: ' + (err?.message || 'Terjadi kesalahan.'));
+      void showAppNotice('Gagal menyimpan: ' + (err?.message || 'Terjadi kesalahan.'));
     } finally {
       if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = prevText; }
     }
@@ -5141,9 +5193,16 @@ function setupEventListeners() {
     if (!activeSession?.aiEnabled && navigator.onLine) {
       activeSession = await window.refreshStSessionMeta?.() || window.getStSession();
     }
-    if (!activeSession?.aiEnabled || !confirm(
-      'Kirim gambar nota ke layanan AI yang dikonfigurasi perusahaan? Anda juga dapat mengisi data secara manual.'
-    )) {
+    const imageAiConsent = (!activeSession?.aiEnabled || !navigator.onLine)
+      ? false
+      : await showAppConfirm({
+          title: 'Scan Nota dengan AI?',
+          message: 'Gambar nota akan dikirim ke layanan AI yang dikonfigurasi perusahaan. Anda juga dapat mengisi data secara manual.',
+          tone: 'info',
+          confirmText: 'Scan dengan AI',
+          cancelText: 'Isi Manual'
+        });
+    if (!imageAiConsent) {
       setStatus('Nota terpasang. Silakan isi data secara manual.');
       return;
     }
@@ -5352,7 +5411,7 @@ function setupEventListeners() {
     const saveBtn = document.getElementById('btn-save-camera');
     const amount = parseAmountShorthand(document.getElementById('camera-amount-input').value);
     if (!amount || parseInt(amount) <= 0) {
-      alert('Masukkan nominal pengeluaran terlebih dahulu.');
+      void showAppNotice('Masukkan nominal pengeluaran terlebih dahulu.');
       document.getElementById('camera-amount-input')?.focus();
       return;
     }
@@ -5403,7 +5462,7 @@ function setupEventListeners() {
       closeModal('modal-camera');
       await refreshActiveViewAfterExpenseChange();
     } catch (err) {
-      alert(err?.message || 'Gagal menyimpan pengeluaran.');
+      void showAppNotice(err?.message || 'Gagal menyimpan pengeluaran.');
     } finally {
       if (saveBtn) {
         saveBtn.disabled = false;
@@ -5492,13 +5551,13 @@ function setupEventListeners() {
 
   document.getElementById('btn-save-manual').onclick = async () => {
     if (!selectedManualCategory) {
-      alert('Pilih kategori terlebih dahulu.');
+      void showAppNotice('Pilih kategori terlebih dahulu.');
       return;
     }
 
     const amount = parseAmountShorthand(document.getElementById('manual-amount').value);
     if (!amount || parseInt(amount) <= 0) {
-      alert('Masukkan nominal yang valid');
+      void showAppNotice('Masukkan nominal yang valid');
       return;
     }
 
@@ -5507,7 +5566,7 @@ function setupEventListeners() {
     const notesVal = document.getElementById('manual-notes').value.trim();
 
     if (!woVal && !notesVal) {
-      alert('Keterangan wajib diisi jika belum ada WO.');
+      void showAppNotice('Keterangan wajib diisi jika belum ada WO.');
       return;
     }
 
@@ -5549,7 +5608,7 @@ function setupEventListeners() {
       closeModal('modal-manual');
       await refreshActiveViewAfterExpenseChange();
     } catch (err) {
-      alert('Gagal menyimpan: ' + (err?.message || 'Terjadi kesalahan.'));
+      void showAppNotice('Gagal menyimpan: ' + (err?.message || 'Terjadi kesalahan.'));
     } finally {
       if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Simpan'; }
     }
@@ -5848,12 +5907,12 @@ function setupEventListeners() {
   });
 
   async function downloadStCsv(st) {
-    if (!st || !st.id) return alert('Belum ada ST yang terbuka');
+    if (!st || !st.id) { void showAppNotice('Belum ada ST yang terbuka'); return; }
     try {
       const res = await fetch(`/api/st/${st.id}/export-csv`);
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        alert(errText || `Gagal mengekspor CSV (HTTP ${res.status})`);
+        void showAppNotice(errText || `Gagal mengekspor CSV (HTTP ${res.status})`);
         return;
       }
       const blob = await res.blob();
@@ -5870,7 +5929,7 @@ function setupEventListeners() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      alert('Gagal mengekspor CSV: ' + (err.message || err));
+      void showAppNotice('Gagal mengekspor CSV: ' + (err.message || err));
     }
   }
 
@@ -5991,7 +6050,7 @@ function setupEventListeners() {
     if (!activeEditingDayId) return;
     const updVal = parseInt(document.getElementById('input-wo-upd').value, 10);
     if (!Number.isFinite(updVal) || updVal < 0) {
-      alert('Nominal UPD harian tidak valid.');
+      void showAppNotice('Nominal UPD harian tidak valid.');
       return;
     }
 
@@ -6016,7 +6075,7 @@ function setupEventListeners() {
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        alert('Gagal update WO harian: ' + (errJson.error || res.statusText));
+        void showAppNotice('Gagal update WO harian: ' + (errJson.error || res.statusText));
         return;
       }
 
@@ -6024,7 +6083,7 @@ function setupEventListeners() {
       await loadStDetail(currentSt.id);
     } catch (err) {
       console.error('Error save edit wo:', err);
-      alert('Terjadi kesalahan koneksi saat menyimpan WO.');
+      void showAppNotice('Terjadi kesalahan koneksi saat menyimpan WO.');
     } finally {
       if (saveBtn) {
         saveBtn.disabled = false;
@@ -6152,11 +6211,11 @@ function setupEventListeners() {
     const checkedBoxes = document.querySelectorAll('.split-day-box:checked');
 
     if (totalAmount <= 0) {
-      alert(mode === 'bulk' ? 'Masukkan nominal per hari' : 'Masukkan nominal total kuitansi asli');
+      void showAppNotice(mode === 'bulk' ? 'Masukkan nominal per hari' : 'Masukkan nominal total kuitansi asli');
       return;
     }
     if (checkedBoxes.length === 0) {
-      alert('Pilih minimal 1 tanggal pembebanan');
+      void showAppNotice('Pilih minimal 1 tanggal pembebanan');
       return;
     }
 
@@ -6211,7 +6270,7 @@ function setupEventListeners() {
       closeModal('modal-camera');
       await refreshActiveViewAfterExpenseChange();
     } catch (err) {
-      alert(err?.message || 'Gagal menyimpan pengeluaran.');
+      void showAppNotice(err?.message || 'Gagal menyimpan pengeluaran.');
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }
@@ -6605,10 +6664,19 @@ function setupEventListeners() {
     if (bulkDeleteBtn) {
       bulkDeleteBtn.onclick = async () => {
         if (reviewSelectedIds.size === 0) {
-          alert('Pilih minimal 1 item untuk dihapus.');
+          void showAppNotice('Pilih minimal 1 item untuk dihapus.');
           return;
         }
-        if (!confirm(`Hapus ${reviewSelectedIds.size} item pengeluaran terpilih?`)) return;
+        const deleteConfirmed = await showAppConfirm({
+          title: 'Hapus Item?',
+          message: `${reviewSelectedIds.size} item pengeluaran terpilih akan dihapus.`,
+          meta: 'Tindakan ini tidak dapat dibatalkan.',
+          tone: 'danger',
+          confirmText: 'Hapus',
+          cancelText: 'Batal',
+          danger: true
+        });
+        if (!deleteConfirmed) return;
         bulkDeleteBtn.disabled = true;
         bulkDeleteBtn.textContent = 'Menghapus...';
         try {
@@ -6642,7 +6710,7 @@ function setupEventListeners() {
             await checkUnassignedExpenses();
           }
         } catch (err) {
-          alert('Gagal menghapus beberapa item.');
+          void showAppNotice('Gagal menghapus beberapa item.');
         } finally {
           bulkDeleteBtn.disabled = false;
         }
@@ -6672,7 +6740,7 @@ function setupEventListeners() {
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
-            alert(errData.error || 'Gagal menyimpan jadwal harian.');
+            void showAppNotice(errData.error || 'Gagal menyimpan jadwal harian.');
             return;
           }
           closeModal('modal-review-wo-picker');
@@ -7080,7 +7148,7 @@ function setupEventListeners() {
 
   async function ensureStOutboxClearedBeforeDeclare(stId) {
     if (navigator.onLine === false) {
-      alert('Deklarasi ST membutuhkan koneksi internet. Pengeluaran yang sudah dicatat tetap aman tersimpan di HP dan akan otomatis diunggah saat sinyal kembali.');
+      void showAppNotice('Deklarasi ST membutuhkan koneksi internet. Pengeluaran yang sudah dicatat tetap aman tersimpan di HP dan akan otomatis diunggah saat sinyal kembali.');
       return false;
     }
     if (!window.stOffline || !stId) return true;
@@ -7092,7 +7160,7 @@ function setupEventListeners() {
     await refreshActiveViewAfterExpenseChange();
     const pendingAfter = await window.stOffline.getPendingForSt(stId);
     if (pendingAfter.length > 0) {
-      alert(`Masih ada ${pendingAfter.length} pengeluaran ST ini yang belum terunggah ke server. Periksa antrean terlebih dahulu sebelum deklarasi.`);
+      void showAppNotice(`Masih ada ${pendingAfter.length} pengeluaran ST ini yang belum terunggah ke server. Periksa antrean terlebih dahulu sebelum deklarasi.`);
       openOfflineOutboxModal();
       return false;
     }
@@ -9313,7 +9381,11 @@ async function checkPengajuanEligibilityUI() {
     const data = res.ok ? await res.json() : null;
     if (data && data.allowed === false) {
       applyPengajuanEligibilityState(data);
-      alert(`⚠️ Tidak Bisa Ajukan ST di BP Net!\n\n${data.reason || 'Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP (>= 2 ST).'}`);
+      void showAppAlert({
+        title: 'Tidak Bisa Ajukan ST di BP Net',
+        message: data.reason || 'Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP (>= 2 ST).',
+        tone: 'warning'
+      });
     }
   } catch {}
 }
@@ -9440,7 +9512,15 @@ window.editPengajuanDraft = function(id) {
 };
 
 window.deletePengajuanDraft = async function(id) {
-  if (!confirm('Hapus draft pengajuan ST ini?')) return;
+  const confirmed = await showAppConfirm({
+    title: 'Hapus Draft Pengajuan?',
+    message: 'Draft pengajuan ST ini akan dihapus permanen.',
+    tone: 'danger',
+    confirmText: 'Hapus',
+    cancelText: 'Batal',
+    danger: true
+  });
+  if (!confirmed) return;
   try {
     const res = await fetch(`/api/pengajuan-st/${id}`, { method: 'DELETE' });
     const data = await res.json();
@@ -9449,7 +9529,7 @@ window.deletePengajuanDraft = async function(id) {
     renderStPickerList(cachedStPickerList);
     showRealtimeToast('🗑️ Draft pengajuan dihapus', 'info');
   } catch (err) {
-    alert(err.message);
+    void showAppNotice(err.message);
   }
 };
 
@@ -10726,6 +10806,11 @@ function showAppAlert(optionsOrMessage, title = 'Informasi', tone = 'info') {
   return showAppDialog({ ...(optionsOrMessage || {}), showCancel: false });
 }
 
+// Pintasan notifikasi modern untuk konteks sinkron (tanpa await).
+function showAppNotice(message, title = 'Perhatian', tone = 'warning') {
+  return showAppAlert({ title, message, tone });
+}
+
 function showAppConfirm(optionsOrMessage, title = 'Konfirmasi') {
   if (typeof optionsOrMessage === 'string') {
     return showAppDialog({ title, message: optionsOrMessage, tone: 'info', showCancel: true });
@@ -10735,6 +10820,7 @@ function showAppConfirm(optionsOrMessage, title = 'Konfirmasi') {
 
 window.showAppAlert = showAppAlert;
 window.showAppConfirm = showAppConfirm;
+window.showAppNotice = showAppNotice;
 
 // ==================== UNASSIGNED STAGING LOGIC (KOTAK TAMPUNG & SMART SUGGESTION) ====================
 let unassignedExpensesList = [];
@@ -11066,7 +11152,7 @@ function renderStagingExtendCallout() {
         <strong>${extendableCount} pengeluaran</strong> (s/d ${escapeHtml(formatShortDate(bestExtendDate))}) melewati akhir periode ST saat ini (${escapeHtml(formatShortDate(stagingTargetSt.end_date))}).
       </div>
       <div class="staging-extend-actions">
-        <button type="button" class="staging-extend-btn" data-staging-extend-date="${escapeHtml(bestExtendDate)}">Extend ST s/d ${escapeHtml(formatShortDate(bestExtendDate))}</button>
+        <button type="button" class="staging-extend-btn" data-staging-extend-date="${escapeHtml(bestExtendDate)}">Extend &amp; Tautkan s/d ${escapeHtml(formatShortDate(bestExtendDate))}</button>
         <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-open-calendar="1">Pilih Tanggal</button>
       </div>
     `;
@@ -11095,6 +11181,26 @@ function renderStagingExtendCallout() {
   callout.innerHTML = `<div class="staging-extend-copy">${escapeHtml(conflictMsg)}</div>`;
 }
 
+function getLinkableIdsAfterExtend(targetEndDate) {
+  const st = stagingTargetSt;
+  if (!st || !targetEndDate) return [];
+  const openSts = getStagingOpenStList();
+  const ids = [];
+  unassignedExpensesList.forEach(item => {
+    const numericId = Number(item?.id);
+    if (item?._offlineQueueId || !Number.isInteger(numericId) || numericId <= 0) return;
+    if (!item.date || (st.start_date && item.date < st.start_date) || item.date > targetEndDate) return;
+    if (window.getDeclaredDateInfo?.(item.date)) return;
+    const matchedOther = openSts.find(s =>
+      Number(s.id) !== Number(st.id) && s.start_date && s.end_date &&
+      item.date >= s.start_date && item.date <= s.end_date
+    );
+    if (matchedOther) return;
+    ids.push(numericId);
+  });
+  return ids;
+}
+
 async function extendStFromStaging(targetEndDate) {
   if (!stagingTargetSt || !targetEndDate) return;
   if (navigator.onLine === false) {
@@ -11106,17 +11212,20 @@ async function extendStFromStaging(targetEndDate) {
     return;
   }
 
-  const affectedCount = unassignedExpensesList.filter(i => {
-    const state = getStagingItemState(i);
-    return state.reason === 'after-end' && i.date <= targetEndDate;
-  }).length;
+  const targetSt = stagingTargetSt;
+  const linkableIds = getLinkableIdsAfterExtend(targetEndDate);
+  const linkableTotal = unassignedExpensesList
+    .filter(item => linkableIds.includes(Number(item.id)))
+    .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
   const confirmed = await showAppConfirm({
-    title: 'Extend Tanggal ST?',
-    message: `Perpanjang periode ${stagingTargetSt.st_number} agar ${affectedCount} pengeluaran Non-ST dapat ditautkan.`,
-    meta: `Akhir ST: ${formatFullDate(stagingTargetSt.end_date)} → ${formatFullDate(targetEndDate)}`,
+    title: linkableIds.length > 0 ? 'Extend & Tautkan?' : 'Extend Tanggal ST?',
+    message: linkableIds.length > 0
+      ? `${linkableIds.length} pengeluaran Non-ST akan ditautkan ke ${targetSt.st_number} sekaligus periode ST diperpanjang.`
+      : `Perpanjang periode ${targetSt.st_number} tanpa menautkan pengeluaran.`,
+    meta: `Akhir ST: ${formatFullDate(targetSt.end_date)} → ${formatFullDate(targetEndDate)}${linkableIds.length > 0 ? ` · Total ${fmtRp(linkableTotal)}` : ''}`,
     tone: 'info',
-    confirmText: 'Extend Sekarang',
+    confirmText: linkableIds.length > 0 ? 'Extend & Tautkan' : 'Extend Sekarang',
     cancelText: 'Batal'
   });
   if (!confirmed) return;
@@ -11124,42 +11233,65 @@ async function extendStFromStaging(targetEndDate) {
   const extendBtn = document.querySelector('#staging-extend-callout [data-staging-extend-date]');
   if (extendBtn) {
     extendBtn.disabled = true;
-    extendBtn.textContent = 'Memperpanjang...';
+    extendBtn.textContent = linkableIds.length > 0 ? 'Menautkan...' : 'Memperpanjang...';
   }
 
   try {
-    const res = await fetch(`/api/st/${stagingTargetSt.id}/extend`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ new_end_date: targetEndDate })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      await showAppAlert({
-        title: 'Gagal Extend ST',
-        message: data.error || 'Tidak dapat memperpanjang tanggal ST.',
-        tone: 'danger'
+    let data = null;
+    let ok = false;
+
+    if (linkableIds.length > 0) {
+      // Satu permintaan atomik: extend periode + tautkan pengeluaran.
+      const res = await fetch('/api/expenses/assign-to-st', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ st_id: targetSt.id, expense_ids: linkableIds, extend_to: targetEndDate })
       });
-      return;
-    }
-
-    if (data.st) {
-      stagingTargetSt = data.st;
-      const idx = Array.isArray(cachedStPickerList)
-        ? cachedStPickerList.findIndex(s => Number(s.id) === Number(data.st.id))
-        : -1;
-      if (idx !== -1) cachedStPickerList[idx] = { ...cachedStPickerList[idx], ...data.st };
-      if (currentSt && Number(currentSt.id) === Number(data.st.id)) {
-        await loadStDetail(currentSt.id);
+      data = await res.json().catch(() => ({}));
+      ok = res.ok && data.success;
+      if (!ok) {
+        await showAppAlert({
+          title: data.code === 'EXTEND_OVERLAP' ? 'Periode Bertabrakan' : 'Gagal Extend ST',
+          message: data.error || 'Tidak dapat memperpanjang tanggal ST.',
+          tone: 'danger'
+        });
+        return;
       }
+    } else {
+      // Tidak ada nota yang bisa ditautkan — cukup extend periode saja.
+      const res = await fetch(`/api/st/${targetSt.id}/extend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_end_date: targetEndDate })
+      });
+      data = await res.json().catch(() => ({}));
+      ok = res.ok;
+      if (!ok) {
+        await showAppAlert({
+          title: 'Gagal Extend ST',
+          message: data.error || 'Tidak dapat memperpanjang tanggal ST.',
+          tone: 'danger'
+        });
+        return;
+      }
+      if (data.st) stagingTargetSt = data.st;
     }
 
+    const linkedCount = Number(data?.count) || 0;
     await checkUnassignedExpenses();
-    await loadStagingTargetSt(stagingTargetSt.id);
+    await loadStagingTargetSt(targetSt.id);
+    if (currentSt && Number(currentSt.id) === Number(targetSt.id)) {
+      await loadStDetail(currentSt.id);
+    }
     if (window.isViewingNonSt) {
       await loadNonStDetail();
     }
-    showRealtimeToast(`Periode ${stagingTargetSt.st_number} diperpanjang s/d ${formatShortDate(targetEndDate)}`, 'success');
+    showRealtimeToast(
+      linkedCount > 0
+        ? `ST diperpanjang s/d ${formatShortDate(targetEndDate)} · ${linkedCount} nota ditautkan`
+        : `Periode ${targetSt.st_number} diperpanjang s/d ${formatShortDate(targetEndDate)}`,
+      'success'
+    );
   } catch (err) {
     console.error('Error extend ST from staging:', err);
     await showAppAlert({
@@ -11453,17 +11585,42 @@ async function submitStagingAssign() {
     submitBtn.textContent = 'Menautkan...';
   }
   try {
-    const res = await fetch('/api/expenses/assign-to-st', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        st_id: stagingTargetSt.id,
-        expense_ids: eligibleIds
-      })
-    });
-    const result = await res.json().catch(() => ({}));
-    if (res.ok && result.success) {
-      const linkedCount = result.count || eligibleIds.length;
+    const doAssign = async (ids, extendTo) => {
+      const res = await fetch('/api/expenses/assign-to-st', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          st_id: stagingTargetSt.id,
+          expense_ids: ids,
+          ...(extendTo ? { extend_to: extendTo } : {})
+        })
+      });
+      const result = await res.json().catch(() => ({}));
+      return { ok: res.ok, result };
+    };
+
+    let assign = await doAssign(eligibleIds);
+
+    // Nota di luar periode: tawarkan extend + tautkan sekali jalan (tanpa dead-end error).
+    if (!assign.ok && assign.result?.code === 'OUT_OF_PERIOD' && assign.result.max_out_date) {
+      const linkableIds = getLinkableIdsAfterExtend(assign.result.max_out_date);
+      if (linkableIds.length > eligibleIds.length) {
+        const confirmedExtend = await showAppConfirm({
+          title: 'Extend & Tautkan?',
+          message: `${linkableIds.length} nota dapat ditautkan jika periode ${stagingTargetSt.st_number} diperpanjang s/d ${formatFullDate(assign.result.max_out_date)}.`,
+          meta: `Akhir ST saat ini: ${formatFullDate(assign.result.st?.end_date || stagingTargetSt.end_date)}`,
+          tone: 'warning',
+          confirmText: 'Extend & Tautkan',
+          cancelText: 'Batal'
+        });
+        if (confirmedExtend) {
+          assign = await doAssign(linkableIds, assign.result.max_out_date);
+        }
+      }
+    }
+
+    if (assign.ok && assign.result.success) {
+      const linkedCount = assign.result.count || eligibleIds.length;
       const targetStNumber = stagingTargetSt.st_number;
       closeModal('modal-staging');
       await checkUnassignedExpenses();
@@ -11476,7 +11633,7 @@ async function submitStagingAssign() {
     } else {
       await showAppAlert({
         title: 'Gagal Menautkan',
-        message: result.error || 'Terjadi kesalahan saat menautkan pengeluaran ke ST.',
+        message: assign.result?.error || 'Terjadi kesalahan saat menautkan pengeluaran ke ST.',
         tone: 'danger'
       });
     }
@@ -12149,7 +12306,15 @@ function renderLemburReadyCards() {
       const draftId = Number(btn.dataset.draftId);
       const workDate = btn.dataset.date;
       if (!draftId || !workDate) return;
-      if (!confirm(`Batalkan draft untuk tanggal ${formatIsoShortId(workDate)}?`)) return;
+      const cancelDraft = await showAppConfirm({
+        title: 'Batalkan Draft?',
+        message: `Draft lembur untuk tanggal ${formatIsoShortId(workDate)} akan dibatalkan.`,
+        tone: 'danger',
+        confirmText: 'Batalkan Draft',
+        cancelText: 'Kembali',
+        danger: true
+      });
+      if (!cancelDraft) return;
       try {
         const res = await fetch(`/api/lembur/${draftId}/items/${encodeURIComponent(workDate)}`, { method: 'DELETE' });
         const data = await res.json().catch(() => ({}));
@@ -12293,7 +12458,15 @@ function renderLemburRequestsList() {
 
   el.querySelectorAll('.btn-lembur-del-req').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('Batalkan dan hapus draft pengajuan lembur ini?')) return;
+      const deleteLemburDraft = await showAppConfirm({
+        title: 'Hapus Draft Lembur?',
+        message: 'Draft pengajuan lembur ini akan dibatalkan dan dihapus.',
+        tone: 'danger',
+        confirmText: 'Hapus',
+        cancelText: 'Batal',
+        danger: true
+      });
+      if (!deleteLemburDraft) return;
       await fetch(`/api/lembur/${btn.dataset.id}`, { method: 'DELETE' });
       if (document.getElementById('lembur-edit-id').value === String(btn.dataset.id)) {
         document.getElementById('lembur-edit-id').value = '';
@@ -12661,7 +12834,15 @@ document.getElementById('btn-lembur-copy-wo-all')?.addEventListener('click', () 
 document.getElementById('btn-lembur-cancel-active-draft')?.addEventListener('click', async () => {
   const editId = document.getElementById('lembur-edit-id')?.value;
   if (!editId) return;
-  if (!confirm(`Batalkan dan hapus Draft #${editId}?`)) return;
+  const cancelActiveDraft = await showAppConfirm({
+    title: 'Hapus Draft?',
+    message: `Draft #${editId} akan dibatalkan dan dihapus.`,
+    tone: 'danger',
+    confirmText: 'Hapus',
+    cancelText: 'Batal',
+    danger: true
+  });
+  if (!cancelActiveDraft) return;
   try {
     const res = await fetch(`/api/lembur/${editId}`, { method: 'DELETE' });
     const data = await res.json().catch(() => ({}));

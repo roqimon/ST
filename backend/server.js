@@ -3130,11 +3130,13 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
   }
 });
 
-// Bulk assign / link unassigned expenses to ST
+// Bulk assign / link unassigned expenses to ST.
+// Mendukung `extend_to` untuk memperpanjang tanggal akhir ST secara atomik
+// sekaligus menautkan pengeluaran yang tadinya berada di luar periode.
 app.post('/api/expenses/assign-to-st', (req, res) => {
   try {
     const userId = req.authUserId;
-    const { st_id, expense_ids } = req.body || {};
+    const { st_id, expense_ids, extend_to } = req.body || {};
     const parsedStId = parseInt(String(st_id ?? ''), 10);
     const normalizedIds = Array.isArray(expense_ids)
       ? Array.from(new Set(expense_ids.map((id) => parseInt(String(id), 10)).filter((id) => Number.isInteger(id) && id > 0)))
@@ -3150,9 +3152,81 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
       return res.status(400).json({ error: 'Surat Tugas sudah selesai dan tidak dapat ditautkan pengeluaran baru.' });
     }
 
-    const plans = db.prepare('SELECT id, date FROM daily_plans WHERE st_id = ?').all(parsedStId);
-    const planMap = new Map();
-    plans.forEach(p => planMap.set(p.date, p.id));
+    const getExp = db.prepare('SELECT * FROM visible_expenses WHERE id = ? AND user_id = ?');
+    const expensesToLink = [];
+    for (const expId of normalizedIds) {
+      const exp = getExp.get(expId, userId);
+      if (exp) expensesToLink.push(exp);
+    }
+    if (expensesToLink.length === 0) {
+      return res.status(404).json({ error: 'Pengeluaran yang dipilih tidak ditemukan atau tidak tersedia untuk ditautkan.' });
+    }
+
+    for (const exp of expensesToLink) {
+      const declaredConflict = findDeclaredDateConflict(userId, [exp.date]);
+      if (declaredConflict) {
+        return res.status(400).json({
+          error: `Pengeluaran tanggal ${formatDateDMY(exp.date)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}) dan tidak dapat ditautkan atau dideklarasikan ke ST.`,
+          declaredConflict,
+        });
+      }
+    }
+
+    // Hitung pengeluaran yang di luar periode ST saat ini.
+    const periodText = `${formatDateDMY(st.start_date)} s/d ${formatDateDMY(st.end_date)}`;
+    const outOfPeriod = expensesToLink.filter(exp =>
+      (st.start_date && exp.date < st.start_date) || (st.end_date && exp.date > st.end_date)
+    );
+    const beforeStart = outOfPeriod.find(exp => st.start_date && exp.date < st.start_date);
+    if (beforeStart) {
+      return res.status(400).json({
+        error: `Tanggal pengeluaran ${formatDateDMY(beforeStart.date)} berada sebelum tanggal mulai ST ${st.st_number} (${periodText}).`,
+        code: 'BEFORE_START',
+        st: { id: st.id, st_number: st.st_number, start_date: st.start_date, end_date: st.end_date },
+      });
+    }
+
+    let newEndDate = st.end_date;
+    if (outOfPeriod.length > 0) {
+      const maxOutDate = outOfPeriod.map(exp => exp.date).sort().pop();
+
+      if (!extend_to) {
+        return res.status(409).json({
+          error: `Tanggal pengeluaran ${formatDateDMY(maxOutDate)} di luar periode ST ${st.st_number} (${periodText}). Perpanjang tanggal ST untuk menautkan nota ini.`,
+          code: 'OUT_OF_PERIOD',
+          needs_extend: true,
+          max_out_date: maxOutDate,
+          out_of_period_count: outOfPeriod.length,
+          st: { id: st.id, st_number: st.st_number, start_date: st.start_date, end_date: st.end_date },
+        });
+      }
+
+      if (!isValidIsoDate(extend_to)) {
+        return res.status(400).json({ error: 'Tanggal extend (extend_to) tidak valid (gunakan YYYY-MM-DD).' });
+      }
+      if (extend_to < maxOutDate) {
+        return res.status(400).json({
+          error: `Tanggal extend ${formatDateDMY(extend_to)} belum mencakup pengeluaran terakhir tanggal ${formatDateDMY(maxOutDate)}.`,
+          code: 'EXTEND_TOO_SHORT',
+          max_out_date: maxOutDate,
+        });
+      }
+      if (extend_to < st.start_date) {
+        return res.status(400).json({
+          error: `Tanggal extend tidak boleh lebih awal dari tanggal mulai ST (${formatDateDMY(st.start_date)}).`,
+        });
+      }
+
+      const overlap = checkDateOverlap(st.user_id, st.start_date, extend_to, st.id);
+      if (overlap) {
+        return res.status(409).json({
+          error: `Tidak dapat memperpanjang ST ke ${formatDateDMY(extend_to)} karena bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
+          code: 'EXTEND_OVERLAP',
+          overlap,
+        });
+      }
+      newEndDate = extend_to;
+    }
 
     const insertDailyPlan = db.prepare(`
       INSERT OR IGNORE INTO daily_plans (st_id, date, upd_amount)
@@ -3163,52 +3237,43 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
       SET st_id = ?, daily_plan_id = ?, is_manual_non_st = 0
       WHERE id = ? AND user_id = ?
     `);
-    const getExp = db.prepare('SELECT * FROM visible_expenses WHERE id = ? AND user_id = ?');
 
     let updatedCount = 0;
+    let extendedTo = null;
+
     db.exec('BEGIN IMMEDIATE;');
     try {
-      for (const expId of normalizedIds) {
-        const exp = getExp.get(expId, userId);
-        if (!exp) continue;
-
-        const declaredConflict = findDeclaredDateConflict(userId, [exp.date]);
-        if (declaredConflict) {
-          db.exec('ROLLBACK;');
-          return res.status(400).json({
-            error: `Pengeluaran tanggal ${formatDateDMY(exp.date)} sudah pernah dideklarasikan di ST ${declaredConflict.st_number} (${declaredConflict.status}) dan tidak dapat ditautkan atau dideklarasikan ke ST.`,
-            declaredConflict,
-          });
+      if (newEndDate && st.end_date && newEndDate > st.end_date) {
+        db.prepare('UPDATE surat_tugas SET end_date = ? WHERE id = ? AND user_id = ?').run(newEndDate, st.id, userId);
+        const cursor = new Date(`${st.end_date}T00:00:00Z`);
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+        const endCursor = new Date(`${newEndDate}T00:00:00Z`);
+        while (cursor <= endCursor) {
+          insertDailyPlan.run(st.id, cursor.toISOString().slice(0, 10));
+          cursor.setUTCDate(cursor.getUTCDate() + 1);
         }
+        extendedTo = newEndDate;
+      }
 
+      const planMap = new Map();
+      db.prepare('SELECT id, date FROM daily_plans WHERE st_id = ?').all(st.id)
+        .forEach(p => planMap.set(p.date, p.id));
+
+      for (const exp of expensesToLink) {
         let planId = planMap.get(exp.date);
-        if (!planId && st.start_date && st.end_date && exp.date >= st.start_date && exp.date <= st.end_date) {
-          insertDailyPlan.run(parsedStId, exp.date);
-          const createdPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(parsedStId, exp.date);
+        if (!planId) {
+          insertDailyPlan.run(st.id, exp.date);
+          const createdPlan = db.prepare('SELECT id FROM daily_plans WHERE st_id = ? AND date = ?').get(st.id, exp.date);
           if (createdPlan) {
             planId = createdPlan.id;
             planMap.set(exp.date, planId);
           }
         }
-
         if (!planId) {
-          db.exec('ROLLBACK;');
-          const periodText = `${formatDateDMY(st.start_date)} s/d ${formatDateDMY(st.end_date)}`;
-          const errorMsg = (st.start_date && exp.date < st.start_date)
-            ? `Tanggal pengeluaran ${formatDateDMY(exp.date)} berada sebelum tanggal mulai ST ${st.st_number} (${periodText}).`
-            : `Tanggal pengeluaran ${formatDateDMY(exp.date)} di luar periode ST ${st.st_number} (${periodText}). Silakan Extend Tanggal ST terlebih dahulu.`;
-          return res.status(400).json({
-            error: errorMsg,
-          });
+          throw new Error(`Gagal menyiapkan jadwal harian untuk tanggal ${exp.date}.`);
         }
-
-        updateExp.run(parsedStId, planId, expId, userId);
+        updateExp.run(st.id, planId, exp.id, userId);
         updatedCount++;
-      }
-
-      if (updatedCount === 0) {
-        db.exec('ROLLBACK;');
-        return res.status(404).json({ error: 'Pengeluaran yang dipilih tidak ditemukan atau tidak tersedia untuk ditautkan.' });
       }
 
       db.exec('COMMIT;');
@@ -3217,8 +3282,9 @@ app.post('/api/expenses/assign-to-st', (req, res) => {
       throw txErr;
     }
 
-    res.json({ success: true, count: updatedCount });
+    res.json({ success: true, count: updatedCount, extended_to: extendedTo });
   } catch (err) {
+    console.error('assign-to-st error:', err);
     res.status(500).json({ error: 'Gagal menautkan pengeluaran ke Surat Tugas.' });
   }
 });

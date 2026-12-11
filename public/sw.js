@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v76-staging-ui';
+const CACHE_NAME = 'st-bp-v77-modern-dialog-extend-link';
 const APP_SHELL = [
   './',
   './index.html',
