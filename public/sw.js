@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v79-date-fix-sheet';
+const CACHE_NAME = 'st-bp-v80-modern-calendar';
 const APP_SHELL = [
   './',
   './index.html',

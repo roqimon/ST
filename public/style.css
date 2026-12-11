@@ -5959,3 +5959,25 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
 .date-fix-actions { padding-top: 10px; margin-top: 2px; }
 .date-fix-body { padding-bottom: 2px; }
 .date-fix-hint { margin-top: 6px; }
+
+/* ===== Kalender modern (Perbaiki Tanggal) ===== */
+.date-fix-calendar { border: 1px solid #e2e8f0; border-radius: 16px; background: #ffffff; padding: 10px; }
+.date-fix-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.date-fix-cal-nav { width: 34px; height: 34px; flex: 0 0 34px; border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 10px; font-size: 18px; line-height: 1; color: #334155; cursor: pointer; }
+.date-fix-cal-nav:active { background: #eef2f7; }
+.date-fix-cal-title { flex: 1; border: 0; background: transparent; font-size: 13.5px; font-weight: 800; color: #0f172a; cursor: pointer; padding: 6px; border-radius: 10px; }
+.date-fix-cal-title:active { background: #f1f5f9; }
+.date-fix-cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 2px; }
+.date-fix-cal-weekdays span { text-align: center; font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.3px; }
+.date-fix-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.date-fix-cal-empty { height: 36px; }
+.date-fix-cal-day { height: 36px; border: 0; background: transparent; border-radius: 10px; font-size: 13px; font-weight: 650; color: #0f172a; cursor: pointer; font-variant-numeric: tabular-nums; }
+.date-fix-cal-day:active { background: #f1f5f9; }
+.date-fix-cal-day.is-today { box-shadow: inset 0 0 0 1.5px #bfdbfe; color: #0067c9; }
+.date-fix-cal-day.is-selected { background: #0067c9; color: #ffffff; box-shadow: 0 4px 10px rgba(0, 103, 201, 0.25); }
+.date-fix-cal-years { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.date-fix-cal-year { height: 38px; border: 1px solid #e2e8f0; background: #ffffff; border-radius: 10px; font-size: 12.5px; font-weight: 700; color: #334155; cursor: pointer; }
+.date-fix-cal-year.is-selected { background: #0067c9; border-color: #0067c9; color: #ffffff; }
+.date-fix-cal-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e2e8f0; gap: 8px; }
+.date-fix-cal-today { border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; font-size: 11px; font-weight: 800; padding: 5px 10px; border-radius: 999px; cursor: pointer; }
+.date-fix-cal-selected { font-size: 11px; font-weight: 700; color: #475569; font-variant-numeric: tabular-nums; }
