@@ -1,15 +1,42 @@
-// Outline icons used only by the Surat Tugas expense ledger.
+// Ikon kategori: emoji, satu sumber untuk tombol kategori, daftar pengeluaran,
+// dan grup di menu Surat Tugas.
+const catIcons = {
+  'Fuel': '⛽️',
+  'Hotel': '🏨',
+  'Taxi': '🚕',
+  'Ticket': '🎫',
+  'Tiket': '🎫',
+  'Airport Tax': '📦',
+  'Upah Perjalanan Dinas': '💼',
+  'UPD': '💼',
+  'Tol': '🛣️',
+  'Parkir': '🅿️',
+  'Laundry': '🧺',
+  'Cuci Mobil': '🚗',
+  'Makan': '🍽️'
+};
+
+// Resolusi berbasis kata kunci supaya varian label ikut dapat ikon yang benar
+// ("BBM / Pertalite / Pertamax", "Taxi / Grab / Gojek", "Makan Siang").
+function stCatIconKey(category) {
+  const s = String(category || '').toLowerCase().trim();
+  if (!s) return '';
+  if (s.includes('perjalanan dinas') || s === 'upd' || s.startsWith('upd')) return 'Upah Perjalanan Dinas';
+  if (s.includes('bbm') || s.includes('fuel') || s.includes('pertalite') || s.includes('pertamax') || s.includes('solar') || s.includes('bensin')) return 'Fuel';
+  if (s.includes('hotel') || s.includes('penginapan') || s.includes('losmen')) return 'Hotel';
+  if (s.includes('cuci mobil') || s.includes('car wash')) return 'Cuci Mobil';
+  if (s.includes('taxi') || s.includes('taksi') || s.includes('grab') || s.includes('gojek') || s.includes('ojek')) return 'Taxi';
+  if (s.includes('tol')) return 'Tol';
+  if (s.includes('parkir')) return 'Parkir';
+  if (s.includes('laundry') || s.includes('cuci baju')) return 'Laundry';
+  if (s.includes('makan') || s.includes('sarapan') || s.includes('konsumsi') || s.includes('restoran')) return 'Makan';
+  if (s.includes('airport') || s.includes('bandara') || s.includes('pesawat') || s.includes('flight')) return 'Airport Tax';
+  if (s.includes('tiket') || s.includes('ticket')) return 'Ticket';
+  return '';
+}
+
 function stExpenseIcon(category) {
-  const raw=String(category || '').toLowerCase();
-  const key=raw.includes('perjalanan dinas') ? 'upd' : (raw==='tiket' ? 'ticket' : raw);
-  const shapes={
-    upd:'<rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V4h8v3M3 12h18"/>',
-    hotel:'<path d="M3 20V5m18 15V9M3 16h18M3 10h18v6M6 10V7h5v3m2 0V7h5v3"/>',
-    fuel:'<path d="M4 21V4h10v17M4 11h10M2 21h14m-2-14 4 3v7a2 2 0 0 0 4 0V9l-3-3"/>',
-    taxi:'<path d="m5 7 2-4h10l2 4M3 17V9l2-2h14l2 2v8H3Zm2 0v4m14-4v4M6 12h2m8 0h2"/>',
-    ticket:'<path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4V6Z"/><path d="M15 6v12"/>'
-  };
-  return '<svg viewBox="0 0 24 24">'+(shapes[key] || shapes.ticket)+'</svg>';
+  return catIcons[stCatIconKey(category)] || catIcons[category] || '🧾';
 }
 // ST Deklarasi Mobile PWA - CashFlow Style Logic with ST-Level Hierarchy
 function authUploadUrl(rawUrl) {
@@ -1059,20 +1086,6 @@ function getTodayDateStr() {
   return `${year}-${month}-${day}`;
 }
 
-const catIcons = {
-  'Fuel': '⛽',
-  'Hotel': '🏨',
-  'Taxi': '🚕',
-  'Ticket': '🎫',
-  'Tiket': '🎫',
-  'Airport Tax': '📦',
-  'Upah Perjalanan Dinas': '💼',
-  'UPD': '💼',
-  'Tol': '🛣️',
-  'Parkir': '🅿️',
-  'Laundry': '🧺',
-  'Cuci Mobil': '🚗'
-};
 const displayCategory = (cat) => (cat === 'Upah Perjalanan Dinas' ? 'UPD' : (cat || 'Lainnya'));
 
 function getUpdDailyRate() {
@@ -3322,7 +3335,7 @@ function renderStHierarchy() {
 
         const icon = catIcons[exp.category] || '🧾';
         const receiptHtml = exp.receipt_path
-          ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
+          ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><span aria-hidden="true">📷</span><span>Nota</span></a>`
           : (exp._hasLocalReceipt
               ? '<span class="tag-nota" title="Foto nota tersimpan aman di HP">📷 Di HP</span>'
               : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>');
@@ -3460,7 +3473,7 @@ function renderNonStHierarchy(list) {
       };
       const icon = (typeof catIcons !== "undefined" && catIcons[exp.category]) ? catIcons[exp.category] : "🧾";
       const receiptHtml = exp.receipt_path
-        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m5 17 5-5 3.2 3 2.2-2 3.6 4"/></svg><span>Nota</span></a>`
+        ? `<a href="${authUploadUrl(exp.receipt_path)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1" class="tag-nota" title="Lihat nota" aria-label="Lihat nota"><span aria-hidden="true">📷</span><span>Nota</span></a>`
         : (exp._hasLocalReceipt
             ? '<span class="tag-nota" title="Foto nota tersimpan aman di HP">📷 Di HP</span>'
             : '<span style="font-size:10px; color:var(--muted);">Tanpa Nota</span>');
@@ -6912,7 +6925,7 @@ function setupEventListeners() {
         card.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
             <strong style="font-size:13.5px; color:#0f172a;">
-              <span>${catIcons[cat] || '🏷️'} ${escapeHtml(displayCategory(cat))}</span>
+              <span>${stExpenseIcon(cat)} ${escapeHtml(displayCategory(cat))}</span>
               <span style="font-size:11px; font-weight:600; color:#64748b;">(${filteredExps.length} item)</span>
             </strong>
             <div style="display:flex; align-items:center; gap:8px;">
