@@ -176,6 +176,31 @@ test('security headers, encrypted bp_cookies, date validation, rate limits, xlsx
   assert.equal(xlsxBuf.subarray(0, 4).toString('binary'), 'PK\x03\x04');
   assert.ok(xlsxBuf.includes(Buffer.from('xl/worksheets/sheet1.xml')));
 
+  // 7b. Protected /uploads/ receipt endpoint requires session cookie
+  const png1x1 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=',
+    'base64'
+  );
+  const expForm = new FormData();
+  expForm.append('st_id', String(stJson.st_id));
+  expForm.append('date', '2026-12-10');
+  expForm.append('category', 'Hotel');
+  expForm.append('amount', '150000');
+  expForm.append('keterangan', 'Hotel Uji Nota');
+  expForm.append('receipt', new Blob([png1x1], { type: 'image/png' }), 'nota-uji.png');
+  const expCreateRes = await realFetch(`${origin}/api/expenses`, {
+    method: 'POST',
+    headers: { Cookie: cookieHeader, 'X-ST-Session': loginData.session.id },
+    body: expForm,
+  });
+  assert.equal(expCreateRes.status, 200);
+  const expListRes = await realFetch(`${origin}/api/expenses?st_id=${stJson.st_id}`, { headers: sessionHeaders });
+  const expList = await expListRes.json();
+  const uploadedExp = expList.find((e) => e.receipt_path && e.receipt_path.startsWith('/uploads/'));
+  assert.ok(uploadedExp, 'Uploaded expense must have /uploads/ receipt_path');
+  assert.equal((await realFetch(`${origin}${uploadedExp.receipt_path}`)).status, 401);
+  assert.equal((await realFetch(`${origin}${uploadedExp.receipt_path}`, { headers: { Cookie: cookieHeader } })).status, 200);
+
   // 8. Declared dates batch lookup
   db.prepare("UPDATE surat_tugas SET status = 'DECLARED' WHERE id = ?").run(stJson.st_id);
   const declaredMap = getDeclaredDatesMap(1);
@@ -203,7 +228,7 @@ test('security headers, encrypted bp_cookies, date validation, rate limits, xlsx
   const backupFiles = await fs.readdir(backupOutDir);
   assert.equal(backupFiles.length, 1);
 
-  // 11. Playwright UI check under strict CSP (no CSP violations, delegated events work)
+  // 11. Playwright UI check under strict CSP (no CSP violations, delegated events work, nota preview opens in-app)
   if (process.env.ST_TEST_BROWSER === '1') {
     const { chromium } = await import('playwright');
     const browser = await chromium.launch({ headless: true });
@@ -234,6 +259,23 @@ test('security headers, encrypted bp_cookies, date validation, rate limits, xlsx
       await page.locator('#tab-st-deklarasi').click();
       await page.locator('.deklarasi-sub-chip[data-sub="declared"]').click();
       await page.waitForSelector('[data-action="select-active-st"]');
+      await page.locator('[data-action="select-active-st"]').first().click();
+
+      // Clicking nota link opens in-app #modal-nota-preview via authenticated fetch (blob:)
+      await page.waitForSelector('a.tag-nota');
+      await page.locator('a.tag-nota').first().click();
+      await page.waitForSelector('#modal-nota-preview.open #nota-preview-body img[src^="blob:"]');
+      assert.equal(new URL(page.url()).pathname, '/');
+      await page.locator('#modal-nota-preview [data-action="close-modal"]').first().click();
+      await page.waitForFunction(() => !document.getElementById('modal-nota-preview')?.classList.contains('open'));
+
+      // Opening edit modal also loads receipt image via blob:, and clicking "Lihat Nota" opens preview above it
+      await page.locator('.tx-item').first().click();
+      await page.waitForSelector('#modal-edit-expense.open #edit-exp-img-preview[src^="blob:"]');
+      await page.locator('#edit-exp-current-nota a').click();
+      await page.waitForSelector('#modal-nota-preview.open #nota-preview-body img[src^="blob:"]');
+      await page.locator('#modal-nota-preview [data-action="close-modal"]').first().click();
+      await page.locator('#btn-cancel-edit-expense').click();
 
       cspViolations.push(...(await page.evaluate(() => window.__cspViolations || [])));
       assert.deepEqual(cspViolations, [], `CSP violations detected: ${cspViolations.join(', ')}`);
