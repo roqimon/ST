@@ -42,16 +42,44 @@ test('hasil baca mengisi total + mode total, kategori, dan tanggal', () => {
   assert.match(body, /Nominal Total Nota/, 'label nominal harus ikut berubah');
   assert.match(body, /fillSplitTotal\(total\)/);
   assert.match(body, /setSplitCat\(category\)/);
-  assert.match(body, /__setSplitDates\?\.\(\[date\]\)/);
+  assert.match(body, /buildStayDates\(date, nights\)/, 'nota N malam harus jadi N tanggal');
+  assert.match(body, /__setSplitDates\?\.\(picked\)/);
   assert.match(body, /__gotoSplitMonth\?\.\(date\)/);
+});
+
+test('nota N malam: tanggal = check-in + (N-1) hari, bukan N+1', () => {
+  const body = sliceBetween(appJs, 'const buildStayDates = (startIso, nights)', 'const analyzeReceiptWithAI =');
+  assert.match(body, /for \(let i = 0; i < count; i\+\+\)/, 'jumlah tanggal = jumlah malam');
+  assert.match(body, /new Date\(Date\.UTC\(y, m - 1, d \+ i\)\)/, 'tanggal berurutan dari check-in');
+});
+
+test('pembagian total tidak menghilangkan sisa pembulatan', () => {
+  const body = sliceBetween(appJs, "const splitAmounts = (() => {", 'const splits = [];');
+  assert.match(body, /Math\.floor\(totalAmount \/ count\)/);
+  assert.match(body, /base \+ \(idx < rest \? 1 : 0\)/, 'sisa ditaruh di tanggal awal supaya jumlah tetap sama');
 });
 
 test('kegagalan AI memberi pesan yang jelas, bukan diam', () => {
   const body = sliceBetween(appJs, 'const analyzeSplitReceipt = async (file', 'const setSplitMode = (mode)');
   assert.match(body, /kurang jelas/);
   assert.match(body, /nominal belum terbaca/);
-  assert.match(body, /Koneksi ke layanan AI gagal/);
+  assert.match(body, /Koneksi ke layanan pembacaan gagal/);
   assert.match(body, /aiEnabled === false/, 'sesi tanpa AI harus berhenti dengan pesan');
+});
+
+test('tidak ada tulisan AI pada teks yang dilihat user', () => {
+  const lines = appJs.split('\n').filter((line) => !/astra/i.test(line));
+  const offenders = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+    const strings = line.match(/'[^'\n]*'|`[^`\n]*`/g) || [];
+    for (const text of strings) {
+      if (/(?<![A-Za-z0-9_])AI(?![A-Za-z0-9_])/.test(text)) offenders.push(text);
+    }
+  }
+  assert.deepEqual(offenders, [], 'teks UI tidak boleh memuat kata AI');
+  assert.ok(!appJs.includes('🤖'), 'emoji robot tidak dipakai lagi di UI');
 });
 
 test('hook tanggal Bulk hanya menerima ISO yang sah', () => {

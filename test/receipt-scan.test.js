@@ -187,4 +187,40 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
     body: JSON.stringify({ images: [tinyJpeg] }),
   });
   assert.equal(noConsent.status, 400);
+
+  // 9. Nota hotel: jumlah malam dihitung dari check-out, bukan dari angka model.
+  //    20-11-2026 s/d 23-11-2026 = 3 malam (bukan 4 hari kalender).
+  AI_REPLY.receiptDate = '20-11-2026';
+  AI_REPLY.checkOut = '23-11-2026';
+  AI_REPLY.nights = 4; // model salah hitung; server harus menang
+  AI_REPLY.category = 'Hotel';
+  AI_REPLY.total = '1.500.000';
+  const hotel = await scanWith();
+  assert.equal(hotel.checkOut, '2026-11-23');
+  assert.equal(hotel.nights, 3, 'malam = selisih tanggal, bukan angka dari model');
+
+  // 10. Tanpa check-out tapi jumlah malam tercetak: pakai angka nota.
+  AI_REPLY.receiptDate = '26-11-2026';
+  AI_REPLY.checkOut = null;
+  AI_REPLY.nights = 2;
+  AI_REPLY.total = '800.000';
+  const twoNights = await scanWith();
+  assert.equal(twoNights.nights, 2);
+  assert.equal(twoNights.checkOut, null);
+
+  // 11. Nota biasa (bukan penginapan) tidak boleh punya malam.
+  AI_REPLY.receiptDate = '25-11-2026';
+  AI_REPLY.checkOut = null;
+  AI_REPLY.nights = null;
+  AI_REPLY.category = 'Upah Perjalanan Dinas';
+  const daily = await scanWith();
+  assert.equal(daily.nights, null);
+
+  // 12. Rentang ngawur ditolak: check-out sebelum check-in, atau terlalu panjang.
+  AI_REPLY.receiptDate = '26-11-2026';
+  AI_REPLY.checkOut = '20-11-2026';
+  AI_REPLY.nights = null;
+  assert.equal((await scanWith()).nights, null, 'check-out sebelum check-in tidak dianggap durasi');
+  AI_REPLY.checkOut = '30-03-2027';
+  assert.equal((await scanWith()).nights, null, 'rentang > 60 malam ditolak');
 });

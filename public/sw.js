@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v110-orientasi-server';
+const CACHE_NAME = 'st-bp-v111-bersih';
 const APP_SHELL = [
   './',
   './index.html',

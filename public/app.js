@@ -4631,10 +4631,10 @@ function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '') {
     badgeEl.style.display = 'inline-block';
     badgeEl.classList.remove('is-ai', 'is-local');
     if (sourceMode === 'ai') {
-      badgeEl.textContent = '✨ AI Koreksi';
+      badgeEl.textContent = '✨ Dirapikan';
       badgeEl.classList.add('is-ai');
     } else if (sourceMode === 'ai-loading') {
-      badgeEl.textContent = '✨ Kroscek AI...';
+      badgeEl.textContent = '✨ Memeriksa...';
       badgeEl.classList.add('is-ai');
     } else {
       badgeEl.textContent = '⚡ Lokal';
@@ -4708,10 +4708,10 @@ async function parseVoiceInput(text, alternatives = []) {
   const aiConsent = (!window.getStSession()?.aiEnabled || !navigator.onLine)
     ? false
     : await showAppConfirm({
-        title: 'Kirim ke Layanan AI?',
-        message: 'Transkrip suara akan dikirim ke layanan AI yang dikonfigurasi perusahaan. Anda tetap dapat melanjutkan dengan hasil pembacaan lokal.',
+        title: 'Kirim untuk diperiksa?',
+        message: 'Transkrip suara akan dikirim ke layanan pemeriksaan yang dikonfigurasi perusahaan. Anda tetap dapat melanjutkan dengan hasil pembacaan lokal.',
         tone: 'info',
-        confirmText: 'Kirim & Proses AI',
+        confirmText: 'Kirim & Proses',
         cancelText: 'Pakai Lokal'
       });
   if (!aiConsent) {
@@ -4720,7 +4720,7 @@ async function parseVoiceInput(text, alternatives = []) {
   }
 
   // Kalimat kompleks / nominal atau kategori kurang jelas -> kroscek & revisi dengan AI
-  renderVoiceParseResult(localExpense, 'ai-loading', 'Sedang mengkroscek kalimat dengan AI...');
+  renderVoiceParseResult(localExpense, 'ai-loading', 'Sedang memeriksa kalimat...');
   try {
     const voiceFetch = window.stOffline
       ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 8000)
@@ -4735,7 +4735,7 @@ async function parseVoiceInput(text, alternatives = []) {
         consent: true,
       })
     });
-    if (!res.ok) throw new Error('AI voice parse HTTP ' + res.status);
+    if (!res.ok) throw new Error('Pemeriksaan suara HTTP ' + res.status);
     const aiData = await res.json();
     if (aiData && aiData.success) {
       const revisedExpense = {
@@ -4752,7 +4752,7 @@ async function parseVoiceInput(text, alternatives = []) {
     console.warn('[VoiceParse] Fallback ke lokal:', err.message);
   }
 
-  renderVoiceParseResult(localExpense, 'local', 'AI tidak tersedia — silakan cek/lengkapi data sebelum simpan.');
+  renderVoiceParseResult(localExpense, 'local', 'Pemeriksaan otomatis tidak tersedia — silakan cek/lengkapi data sebelum simpan.');
 }
 
 // ==================== EVENT LISTENERS ====================
@@ -5757,12 +5757,29 @@ function setupEventListeners() {
 
   const normalizeReceiptScan = (parsed) => {
     const total = Number(parsed?.total);
+    const nights = Number(parsed?.nights);
     return {
       total: Number.isFinite(total) && total > 0 ? Math.round(total) : null,
       hasAmount: parsed?.hasAmount !== false,
       category: RECEIPT_AI_CATEGORIES.includes(parsed?.category) ? parsed.category : null,
       date: parsed?.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate) ? parsed.receiptDate : null,
+      // Nota penginapan/sewa: jumlah malam untuk memecah total ke tiap tanggal.
+      nights: Number.isSafeInteger(nights) && nights > 1 && nights <= 60 ? nights : null,
     };
+  };
+
+  // Tanggal pembebanan untuk nota N malam: check-in + (N-1) hari berikutnya.
+  // 2 malam mulai 20 Nov -> 20 & 21 Nov (checkout 22 Nov tidak ikut dibebani).
+  const buildStayDates = (startIso, nights) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(startIso || ''))) return [];
+    const count = Math.max(1, Math.min(60, Number(nights) || 1));
+    const [y, m, d] = startIso.split('-').map(Number);
+    const dates = [];
+    for (let i = 0; i < count; i++) {
+      const dt = new Date(Date.UTC(y, m - 1, d + i));
+      dates.push(`${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`);
+    }
+    return dates;
   };
 
   const analyzeReceiptWithAI = async (file, sourceName, scanSeq) => {
@@ -5807,11 +5824,11 @@ function setupEventListeners() {
       activeSession = await window.refreshStSessionMeta?.() || window.getStSession();
     }
     if (activeSession && activeSession.aiEnabled === false) {
-      setStatus(`${docIcon} Layanan AI sedang nonaktif. Silakan isi manual.`);
+      setStatus(`${docIcon} Pembacaan otomatis sedang nonaktif. Silakan isi manual.`);
       return;
     }
 
-    setStatus(isPdfFile ? '🤖 Menyiapkan halaman PDF untuk dibaca AI...' : '🤖 Membaca nota dengan AI...', 'loading');
+    setStatus(isPdfFile ? '🔍 Menyiapkan halaman PDF...' : '🔍 Membaca nota...', 'loading');
     amountInput?.classList.add('ai-scanning');
 
     // Tampilkan halaman PDF yang dirender sebagai preview supaya user tahu
@@ -5852,7 +5869,7 @@ function setupEventListeners() {
       // sering ada di halaman akhir).
       let pdfFiles = null;
       if (isPdfFile) {
-        setStatus('🤖 Membaca PDF nota dengan AI...', 'loading');
+        setStatus('🔍 Membaca PDF nota...', 'loading');
         for (const width of [2200, 1600, 1100]) {
           try {
             pdfFiles = await window.ReceiptPdfRender.receiptPageFiles(file, { maxWidth: width, quality: 0.92 });
@@ -5897,11 +5914,11 @@ function setupEventListeners() {
           }
           if (scanSeq !== cameraScanSeq) return;
           if (!scanFiles?.length) continue;
-          setStatus('🤖 Mencoba membaca ulang PDF dengan resolusi lebih tinggi...', 'loading');
+          setStatus('🔍 Mencoba membaca ulang PDF dengan resolusi lebih tinggi...', 'loading');
         } else if (isPdfFile && attempt > 0) {
-          setStatus('🤖 Mencoba membaca ulang PDF dengan resolusi lebih tinggi...', 'loading');
+          setStatus('🔍 Mencoba membaca ulang PDF dengan resolusi lebih tinggi...', 'loading');
         } else if (!isPdfFile && attempt > 0) {
-          setStatus('🤖 Mencoba membaca ulang nota dengan resolusi lebih tinggi...', 'loading');
+          setStatus('🔍 Mencoba membaca ulang nota dengan resolusi lebih tinggi...', 'loading');
         }
 
         const base64List = [];
@@ -5976,7 +5993,7 @@ function setupEventListeners() {
       const isNetworkError = /failed to fetch|network|load failed|offline|timeout|abort|terlalu lama/i.test(rawMsg);
       const fallbackMsg = isPdfFile ? `PDF tidak terbaca (${sourceName})` : `Nota tidak terbaca (${sourceName})`;
       const reason = isNetworkError
-        ? 'Koneksi ke layanan AI gagal / sinyal hilang'
+        ? 'Koneksi ke layanan pembacaan gagal / sinyal hilang'
         : (rawMsg || fallbackMsg);
       setStatus(`${docIcon} ${reason}. Silakan isi manual.`);
     } finally {
@@ -6867,11 +6884,11 @@ function setupEventListeners() {
       activeSession = await window.refreshStSessionMeta?.() || window.getStSession();
     }
     if (activeSession && activeSession.aiEnabled === false) {
-      setSplitAiStatus('🤖 Layanan AI sedang nonaktif. Isi nominal, kategori, dan tanggal manual.');
+      setSplitAiStatus('🔍 Pembacaan otomatis sedang nonaktif. Isi nominal, kategori, dan tanggal manual.');
       return;
     }
 
-    setSplitAiStatus(isPdfFile ? '🤖 Membaca PDF nota dengan AI...' : '🤖 Membaca nota dengan AI...', 'loading');
+    setSplitAiStatus(isPdfFile ? '🔍 Membaca PDF nota...' : '🔍 Membaca nota...', 'loading');
     try {
       let fileList = [file];
       if (isPdfFile) {
@@ -6906,7 +6923,8 @@ function setupEventListeners() {
 
       const parsed = await requestReceiptScan(base64List);
       if (scanSeq !== splitScanSeq) return;
-      const { total, category, date } = normalizeReceiptScan(parsed);
+      const { total, category, date, nights } = normalizeReceiptScan(parsed);
+      let statusHasOutsideNotice = false;
 
       if (total) {
         // Nota memuat total kuitansi, jadi mode "total" yang membagi rata ke
@@ -6918,8 +6936,23 @@ function setupEventListeners() {
       }
       if (category) setSplitCat(category);
       if (date) {
+        // Nota N malam: bebani check-in + (N-1) hari berikutnya, lalu total
+        // dibagi N oleh updateSplitCalc. WO tiap tanggal diambil dari hari ST
+        // yang bersangkutan (renderWoCards), jadi ikut menyesuaikan.
+        const stayDates = buildStayDates(date, nights);
+        const picked = stayDates.length ? stayDates : [date];
         window.__gotoSplitMonth?.(date);
-        window.__setSplitDates?.([date]);
+        window.__setSplitDates?.(picked);
+        const stDateSet = new Set((currentDays || []).map((d) => d.date));
+        const outside = picked.filter((iso) => !stDateSet.has(iso));
+        if (outside.length) {
+          // Tetap boleh disimpan sebagai Non-ST, tapi user harus tahu sebelum menekan Simpan.
+          statusHasOutsideNotice = true;
+          setSplitAiStatus(
+            `✨ Terbaca: Rp ${(total || 0).toLocaleString('id-ID')} • ${category || '-'} • ${formatShortDate(date)}${nights > 1 ? ` • ${nights} malam` : ''} — ⚠️ ${outside.length} tanggal di luar periode ST (otomatis Non-ST).`,
+            'success'
+          );
+        }
       }
 
       if (!total && !category && !date) {
@@ -6931,13 +6964,16 @@ function setupEventListeners() {
         setSplitAiStatus(`✨ Terbaca: ${readParts.join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
         return;
       }
-      const summary = [`Rp ${total.toLocaleString('id-ID')}`, category, date ? formatShortDate(date) : null].filter(Boolean);
-      setSplitAiStatus(`✨ Terbaca: ${summary.join(' • ')} — total dibagi ke tanggal yang dipilih.`, 'success');
+      const stayLabel = nights > 1 ? `${nights} malam` : null;
+      const summary = [`Rp ${total.toLocaleString('id-ID')}`, category, date ? formatShortDate(date) : null, stayLabel].filter(Boolean);
+      const perDayLabel = nights > 1 ? ` — dibagi ${nights} malam${total % nights ? ' (sisa pembulatan di hari awal)' : ''}` : ' — total dibagi ke tanggal yang dipilih';
+      // Status "di luar periode ST" sudah lebih informatif; jangan ditimpa.
+      if (!statusHasOutsideNotice) setSplitAiStatus(`✨ Terbaca: ${summary.join(' • ')}${perDayLabel}.`, 'success');
     } catch (err) {
       if (scanSeq !== splitScanSeq) return;
       const rawMsg = String(err?.message || '');
       const isNetworkError = /failed to fetch|network|load failed|offline|timeout|abort|terlalu lama/i.test(rawMsg);
-      const reason = isNetworkError ? 'Koneksi ke layanan AI gagal / sinyal hilang' : (rawMsg || 'Nota tidak terbaca');
+      const reason = isNetworkError ? 'Koneksi ke layanan pembacaan gagal / sinyal hilang' : (rawMsg || 'Nota tidak terbaca');
       setSplitAiStatus(`📷 ${reason}. Silakan isi manual.`);
     }
   };
@@ -7086,26 +7122,37 @@ function setupEventListeners() {
       return;
     }
 
-    const perDay = mode === 'bulk' ? totalAmount : Math.round(totalAmount / checkedBoxes.length);
+    // Mode total: sisa pembulatan ditaruh di tanggal paling awal supaya jumlah
+    // seluruh baris tetap sama dengan total nota (800.000 / 3 tidak boleh jadi
+    // 799.998). Mode bulk: nominal per hari memang sama rata.
+    const splitAmounts = (() => {
+      const rows = Array.from(checkedBoxes);
+      const count = rows.length;
+      if (mode === 'bulk') return rows.map(() => totalAmount);
+      const base = Math.floor(totalAmount / count);
+      const rest = totalAmount - base * count;
+      return rows.map((_, idx) => base + (idx < rest ? 1 : 0));
+    })();
     const splits = [];
 
-    checkedBoxes.forEach(cb => {
+    checkedBoxes.forEach((cb, idx) => {
       const isNonSt = cb.dataset.nonSt === '1';
       const rawDayId = cb.dataset.dayId;
       const dayId = isNonSt ? null : parseInt(rawDayId);
       const day = isNonSt ? null : currentDays.find(d => d.id === dayId);
       const customWoInp = document.querySelector(`input[data-split-wo-for="${rawDayId}"]`);
       const assignedWo = customWoInp ? customWoInp.value.trim() : (day ? (day.wo_number || '') : '');
+      const amount = splitAmounts[idx];
 
       splits.push({
         st_id: isNonSt ? null : currentSt.id,
         is_non_st: isNonSt,
         daily_plan_id: day ? day.id : null,
         date: cb.dataset.date,
-        amount: perDay,
+        amount,
         wo_number: assignedWo,
         keterangan: cat === 'Upah Perjalanan Dinas'
-          ? (perDay >= 100000 ? 'UPD FULL' : 'UPD')
+          ? (amount >= 100000 ? 'UPD FULL' : 'UPD')
           : cat
       });
     });
@@ -11030,8 +11077,14 @@ function renderSplitDaysList() {
       if (mode === 'bulk') {
         perDayEl.textContent = `Total: ${fmtRp(totalAmount * checkedBoxes.length)}`;
       } else {
-        const perDay = checkedBoxes.length > 0 ? Math.round(totalAmount / checkedBoxes.length) : 0;
-        perDayEl.textContent = `${fmtRp(perDay)} / hari`;
+        const count = checkedBoxes.length;
+        const base = count > 0 ? Math.floor(totalAmount / count) : 0;
+        const rest = count > 0 ? totalAmount - base * count : 0;
+        // Sisa pembulatan dibebankan ke tanggal awal, jadi tampilkan rentang
+        // nominal saat tidak habis dibagi (mis. 800.000 / 3).
+        perDayEl.textContent = count === 0
+          ? `${fmtRp(0)} / hari`
+          : (rest > 0 ? `${fmtRp(base)}–${fmtRp(base + 1)} / hari` : `${fmtRp(base)} / hari`);
       }
     }
   };

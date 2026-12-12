@@ -277,7 +277,7 @@ const aiEndpointLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 30,
   keyFn: (req) => `ai:${req.authUserId}`,
-  message: 'Batas pemindaian AI tercapai sementara. Coba lagi dalam beberapa menit.',
+  message: 'Batas pemindaian tercapai sementara. Coba lagi dalam beberapa menit.',
 });
 
 const jobSubmitLimiter = createRateLimiter({
@@ -3068,11 +3068,27 @@ function normalizeReceiptDate(raw) {
   return null;
 }
 
+// Jumlah malam dari nota penginapan/sewa. Dihitung di server, bukan dipercaya
+// dari model: 20-11-2026 s/d 23-11-2026 = 3 malam, bukan 4 hari kalender.
+function normalizeReceiptNights(rawNights, checkIn, checkOut) {
+  const span = (from, to) => {
+    if (!isValidIsoDate(from) || !isValidIsoDate(to)) return 0;
+    const a = Date.UTC(...from.split('-').map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))));
+    const b = Date.UTC(...to.split('-').map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))));
+    return Math.round((b - a) / 86400000);
+  };
+  const fromDates = span(checkIn, checkOut);
+  if (fromDates > 1 && fromDates <= 60) return fromDates;
+  const printed = Number(rawNights);
+  if (Number.isSafeInteger(printed) && printed > 1 && printed <= 60) return printed;
+  return null;
+}
+
 // Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
 app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
-    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan AI eksternal dinonaktifkan.' });
-    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman nota ke layanan AI diperlukan.' });
+    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan otomatis dinonaktifkan.' });
+    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman nota ke layanan pemeriksaan diperlukan.' });
     const apiKey = resolveDeepseekApiKey();
     if (!apiKey) {
       return res.status(503).json({ error: 'API key scan nota belum dikonfigurasi di server.' });
@@ -3122,8 +3138,13 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Untuk tiket/invoice: tanggal transaksi = Tanggal Pemesanan / tanggal pembelian / tanggal cetak (bukan jadwal keberangkatan atau masa berlaku).',
       '- KECUALI bila dokumen tidak mencantumkan tanggal pemesanan sama sekali (mis. E-Tiket check-in ferizy): pakai tanggal perjalanan / "Jadwal Yang Dipilih" / "Jadwal Masuk Pelabuhan (Check In)" sebagai receiptDate.',
       'ATURAN NOMINAL TIDAK ADA: set "hasAmount": false bila dokumen memang tidak mencantumkan harga sama sekali (contoh: E-Tiket/boarding pass/check-in yang hanya berisi kode booking dan jadwal). Set "hasAmount": true bila ada angka pembayaran apa pun.',
+      'ATURAN DURASI MENGINAP/SEWA (hotel, penginapan, homestay, losmen, wisma, rental/sewa mobil):',
+      '- Bila nota mencantumkan dua tanggal (Check In / Check Out, atau Tanggal Mulai / Tanggal Selesai), tulis tanggal selesai ke "checkOut" (YYYY-MM-DD).',
+      '- Jumlah malam = selisih checkOut - checkIn dalam hari. Contoh: 20-11-2026 s/d 23-11-2026 = 3 malam (BUKAN 4). Tulis ke "nights".',
+      '- Bila hanya tertulis jumlah malam (mis. "2 malam", "3 nights"), tulis angkanya ke "nights" dan biarkan "checkOut" null.',
+      '- Untuk nota selain penginapan/sewa (struk kasir, tiket, BBM), set "nights": null dan "checkOut": null.',
       'ATURAN ORIENTASI: foto nota bisa terkirim terbalik atau miring. Bila teks tidak tegak, putar dulu secara mental, lalu baca nominal dan tanggal dari orientasi yang benar.',
-      'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
+      'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null", "checkOut": "YYYY-MM-DD atau null", "nights": null}'
     ].join('\n');
 
     const callVision = async (suffix = '') => {
@@ -3193,6 +3214,8 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
     const merchant = typeof parsed?.merchant === 'string' ? parsed.merchant.trim().slice(0, 100) : '';
     const category = normalizeReceiptCategory(parsed?.category, merchant);
     const receiptDate = normalizeReceiptDate(parsed?.receiptDate);
+    const checkOut = normalizeReceiptDate(parsed?.checkOut);
+    const nights = normalizeReceiptNights(parsed?.nights, receiptDate, checkOut);
 
     return res.json({
       success: true,
@@ -3203,6 +3226,10 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       category,
       merchant,
       receiptDate,
+      // Nota penginapan/sewa: jumlah malam dipakai UI untuk memecah total ke
+      // tanggal check-in s/d malam terakhir.
+      checkOut,
+      nights,
     });
   } catch {
     console.warn('[ReceiptScan] Gagal memproses respons penyedia AI.');
@@ -3213,11 +3240,11 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
 // Parse & Kroscek Transkrip Suara Pengeluaran menggunakan DeepSeek
 app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
   try {
-    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan AI eksternal dinonaktifkan.' });
-    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman transkrip ke layanan AI diperlukan.' });
+    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan otomatis dinonaktifkan.' });
+    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman transkrip ke layanan pemeriksaan diperlukan.' });
     const apiKey = resolveDeepseekApiKey();
     if (!apiKey) {
-      return res.status(503).json({ error: 'API key AI belum dikonfigurasi di server.' });
+      return res.status(503).json({ error: 'Kunci layanan pemeriksaan belum dikonfigurasi di server.' });
     }
 
     const rawInput = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
@@ -3279,7 +3306,7 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
 
     if (!aiRes.ok) {
       console.warn(`[VoiceParse] Upstream HTTP ${aiRes.status}`);
-      return res.status(502).json({ error: 'Gagal memproses suara dengan AI.' });
+      return res.status(502).json({ error: 'Gagal memproses suara.' });
     }
 
     const data = await aiRes.json();
@@ -3287,7 +3314,7 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
     const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     const jsonMatch = stripped.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      return res.status(422).json({ error: 'AI tidak mengembalikan format JSON yang valid.' });
+      return res.status(422).json({ error: 'Layanan tidak mengembalikan format yang valid.' });
     }
 
     const parsed = JSON.parse(jsonMatch[0]);
@@ -3312,7 +3339,7 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
     });
   } catch {
     console.warn('[VoiceParse] Gagal memproses respons penyedia AI.');
-    return res.status(500).json({ error: 'Gagal memproses suara dengan AI.' });
+    return res.status(500).json({ error: 'Gagal memproses suara.' });
   }
 });
 
