@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import path from 'path';
 import fs from 'fs';
 import { authenticateBP, extractAuthenticatedBitrixUserId } from './bp-sync.js';
+import { ensureReceiptUpright } from './receipt-orientation.js';
 
 const BASE_URL = 'https://apps.binapertiwi.co.id';
 
@@ -476,6 +477,10 @@ export async function runBitrixAutofill({ st, dailyPlans, expenses, cookies, use
       if (mapping.prefix !== 'upd' && exp.receipt_path) {
         const absReceipt = path.join(uploadsDir, path.basename(exp.receipt_path));
         if (fs.existsSync(absReceipt)) {
+          // Deklarasi = titik unggah ke BP NET: di sini posisi nota dipastikan
+          // tegak dan EXIF-nya dibakar, karena viewer BP belum tentu menghormati
+          // EXIF. Tidak realtime — job ini memang berjalan di latar belakang.
+          await ensureReceiptUpright(absReceipt).catch(() => {});
           await page.locator(`#${mapping.prefix}File_${idx}`).setInputFiles(absReceipt).catch(() => {});
         }
       }

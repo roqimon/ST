@@ -13,7 +13,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { detectReceiptOrientation, isOrientationOcrAvailable } from '../backend/receipt-orientation.js';
+import { detectReceiptOrientation, measureTextAxis, ensureReceiptUpright, isOrientationOcrAvailable } from '../backend/receipt-orientation.js';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const UPLOADS = path.join(ROOT, 'uploads');
@@ -39,7 +39,7 @@ for (const name of files) {
     console.log(`  SKIP  ${name} (bukan gambar yang bisa dibaca)`);
     continue;
   }
-  const result = await detectReceiptOrientation(buffer, { axis: 'unknown', strict: true });
+  const result = await detectReceiptOrientation(buffer, { axis: await measureTextAxis(buffer), strict: true });
   const scores = result.scores.map((s) => `${s.deg}:${s.mean}/${s.words}`).join(' ');
   const label = result.rotation ? `PUTAR ${result.rotation}°` : 'tegak';
   console.log(`${label.padEnd(12)} ${name}  [${meta.width}x${meta.height} exif=${meta.orientation || 1}] ${scores}`);
@@ -57,9 +57,11 @@ if (dryRun) {
 await fs.mkdir(BACKUP, { recursive: true });
 for (const item of plan) {
   await fs.copyFile(item.file, path.join(BACKUP, item.name));
-  const rotated = await sharp(item.file).rotate(item.rotation).jpeg({ quality: 88 }).toBuffer();
-  await fs.writeFile(item.file, rotated);
+  // Jalur yang sama dengan runtime (view nota & upload deklarasi): EXIF dibakar,
+  // putaran divalidasi ulang, penanda ditulis supaya tidak diproses dua kali.
+  const applied = await ensureReceiptUpright(item.file);
   const meta = await sharp(item.file).metadata();
-  console.log(`  OK  ${item.name} -> ${meta.width}x${meta.height} (putar ${item.rotation}°)`);
+  console.log(`  OK  ${item.name} -> ${meta.width}x${meta.height} ` +
+    `(putar ${applied.rotation}°, exif=${applied.exifBaked ? 'dibakar' : 'tetap'}, ${applied.skipped || 'ok'})`);
 }
 console.log(`\nSelesai. Cadangan berkas asli: ${BACKUP}`);

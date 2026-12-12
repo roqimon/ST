@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
-import { detectReceiptOrientation, isOrientationOcrAvailable } from '../backend/receipt-orientation.js';
+import { detectReceiptOrientation, ensureReceiptUpright, isOrientationOcrAvailable } from '../backend/receipt-orientation.js';
 
 // Nota sintetis: teks mendatar seperti struk, dirender lewat SVG (sharp).
 // Dipakai untuk menguji deteksi orientasi tanpa gambar pengguna.
@@ -81,6 +81,84 @@ test('deteksi orientasi nota: sumbu diabaikan bila tidak ada hasil layak', async
 test('deteksi orientasi nota: tidak melempar untuk data rusak', async () => {
   const result = await detectReceiptOrientation(Buffer.from('bukan gambar'), { axis: 'horizontal' });
   assert.equal(result.rotation, 0);
+});
+
+test('ensureReceiptUpright: memutar berkas di disk sekali saja (idempotent)', async (t) => {
+  if (!(await isOrientationOcrAvailable())) {
+    t.skip('tesseract tidak terpasang di mesin ini');
+    return;
+  }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'st-upright-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'nota-miring.jpg');
+  await fs.writeFile(file, await makeReceipt(90));
+
+  const before = await sharp(file).metadata();
+  const first = await ensureReceiptUpright(file);
+  const after = await sharp(file).metadata();
+
+  assert.equal(first.changed, true, `harus diputar (skor: ${JSON.stringify(first.scores)})`);
+  assert.equal(first.rotation, 270);
+  // 1200x900 diputar 90° -> 900x1200
+  assert.equal(after.width, before.height);
+  assert.equal(after.height, before.width);
+
+  // Panggilan kedua tidak boleh memutar lagi (penanda mtime+size).
+  const second = await ensureReceiptUpright(file);
+  const third = await sharp(file).metadata();
+  assert.equal(second.changed, false);
+  assert.equal(second.cached, true);
+  assert.equal(third.width, after.width, 'dimensi tidak boleh berubah pada panggilan kedua');
+});
+
+test('ensureReceiptUpright: EXIF orientation dibakar ke pixel', async (t) => {
+  if (!(await isOrientationOcrAvailable())) {
+    t.skip('tesseract tidak terpasang di mesin ini');
+    return;
+  }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'st-upright-exif-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'nota-exif.jpg');
+  // Foto kamera HP yang sebenarnya: pixel tersimpan MIRING (diputar 270°)
+  // dengan EXIF 6 yang memberi tahu "putar 90° searah jarum jam saat tampil".
+  const base = await makeReceipt(0);
+  const withExif = await sharp(base)
+    .rotate(270)
+    .withMetadata({ orientation: 6 })
+    .jpeg({ quality: 92 })
+    .toBuffer();
+  await fs.writeFile(file, withExif);
+
+  const before = await sharp(file).metadata();
+  assert.equal(before.orientation, 6);
+
+  const result = await ensureReceiptUpright(file);
+  const after = await sharp(file).metadata();
+
+  assert.equal(result.exifBaked, true);
+  assert.equal(result.rotation, 0, 'EXIF sudah benar: tidak perlu putar tambahan');
+  assert.ok(!after.orientation || after.orientation === 1, 'EXIF harus hilang setelah dibakar');
+  assert.equal(after.width, before.height, 'dimensi ditukar karena rotasi EXIF 90°');
+});
+
+test('ensureReceiptUpright: foto tegak & bukan gambar dilewati', async (t) => {
+  if (!(await isOrientationOcrAvailable())) {
+    t.skip('tesseract tidak terpasang di mesin ini');
+    return;
+  }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'st-upright-skip-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  const upright = path.join(dir, 'nota-tegak.jpg');
+  await fs.writeFile(upright, await makeReceipt(0));
+  const result = await ensureReceiptUpright(upright);
+  assert.equal(result.changed, false);
+  assert.equal(result.rotation, 0);
+
+  const pdf = path.join(dir, 'nota.pdf');
+  await fs.writeFile(pdf, 'bukan gambar');
+  assert.equal((await ensureReceiptUpright(pdf)).skipped, 'not-image');
+  assert.equal((await ensureReceiptUpright(path.join(dir, 'hilang.jpg'))).skipped, 'missing');
 });
 
 test('deteksi orientasi nota: mode strict tidak memutar foto nyaris tanpa teks', async (t) => {

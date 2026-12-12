@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v109-orientasi-nota';
+const CACHE_NAME = 'st-bp-v110-orientasi-server';
 const APP_SHELL = [
   './',
   './index.html',

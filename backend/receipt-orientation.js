@@ -115,8 +115,13 @@ export async function detectReceiptOrientation(buffer, options = {}) {
     // karena tesseract "menemukan kata" sampah. Lebih baik melewatkan nota
     // miring daripada memutar foto yang sudah benar.
     const strict = options.strict === true;
-    const floor = strict ? 55 : 25;
-    const winRatio = strict ? 1.3 : 1.15;
+    // `strict` dipakai setiap kali server MEMUTASI berkas (view nota, upload
+    // deklarasi, backfill): foto yang nyaris tanpa teks (foto dipstick oli:
+    // 0:34.9/20 vs 90:46.7/23, rasio 1.22) tidak boleh ikut diputar. Yang
+    // menentukan bukan skor mentah (nota miring yang sah bisa berskor ~46)
+    // melainkan selisih terhadap arah sebaliknya.
+    const floor = strict ? 30 : 25;
+    const winRatio = strict ? 1.35 : 1.15;
     const margin = Math.max(floor, baseScore * (strict ? 1.5 : 1.2));
     const clearlyBetter = best.deg !== 0
       && best.mean >= margin
@@ -127,4 +132,183 @@ export async function detectReceiptOrientation(buffer, options = {}) {
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+// Arah baris teks dari pixel: rasio variasi proyeksi baris vs kolom.
+// Dipakai untuk mempersempit kandidat rotasi (0/180 vs 90/270) sebelum OCR,
+// sehingga notifikasi "miring" tidak pernah menghasilkan putaran salah sumbu.
+export async function measureTextAxis(buffer, width = 200) {
+  try {
+    const { data, info } = await sharp(buffer)
+      .rotate() // terapkan EXIF dulu, sama seperti deteksi OCR
+      .greyscale()
+      .resize({ width, withoutEnlargement: true })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const w = info.width;
+    const h = info.height;
+    if (!w || !h) return 'unknown';
+    const rows = new Float64Array(h);
+    const cols = new Float64Array(w);
+    for (let y = 0; y < h; y++) {
+      const base = y * w;
+      for (let x = 0; x < w; x++) {
+        if (255 - data[base + x] > 90) { rows[y] += 1; cols[x] += 1; }
+      }
+    }
+    const variation = (arr) => {
+      let sum = 0;
+      for (let i = 0; i < arr.length; i++) sum += arr[i];
+      const mean = sum / arr.length;
+      if (mean <= 1e-6) return 0;
+      let sq = 0;
+      for (let i = 0; i < arr.length; i++) sq += (arr[i] - mean) ** 2;
+      return Math.sqrt(sq / arr.length) / mean;
+    };
+    const ratio = variation(rows) / (variation(cols) + 1e-6);
+    if (ratio < 0.6) return 'vertical';
+    if (ratio > 1.2) return 'horizontal';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+// ==================== Koreksi orientasi berkas tersimpan ====================
+// Dipakai server saat nota DILIHAT dan saat diunggah ke BP NET (deklarasi).
+// Tidak realtime: hasilnya sekali per berkas, idempotent, dan ditandai supaya
+// tidak ada OCR berulang.
+//
+// Dua hal yang dibetulkan sekaligus:
+// 1. EXIF orientation dibakar ke pixel (viewer BP NET belum tentu menghormati
+//    EXIF; browser HP biasanya iya, jadi bug hanya muncul di sisi BP).
+// 2. Foto yang pixel-nya memang terbalik/miring diputar agar teksnya tegak.
+//
+// receipt_hash di DB sengaja TIDAK diubah: itu sidik jari unggahan asli, jadi
+// unggahan ulang foto yang sama tetap terdeteksi duplikat.
+
+const IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
+const MARKER_DIR = '.orient';
+const MARKER_VERSION = 1;
+const uprightLocks = new Map();
+
+function markerPathFor(absPath) {
+  return path.join(path.dirname(absPath), MARKER_DIR, `${path.basename(absPath)}.json`);
+}
+
+async function readMarker(absPath) {
+  try {
+    const raw = await fs.readFile(markerPathFor(absPath), 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function writeMarker(absPath, data) {
+  const target = markerPathFor(absPath);
+  try {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, JSON.stringify({ version: MARKER_VERSION, ...data }));
+  } catch {
+    /* penanda gagal ditulis: hanya berarti OCR diulang lain kali */
+  }
+}
+
+async function encodeNormalized(buffer, format, rotateDeg) {
+  let pipeline = sharp(buffer).rotate();
+  if (rotateDeg) pipeline = pipeline.rotate(rotateDeg);
+  if (format === 'png') return pipeline.png({ compressionLevel: 9 }).toBuffer();
+  if (format === 'webp') return pipeline.webp({ quality: 88 }).toBuffer();
+  return pipeline.jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+}
+
+async function ensureReceiptUprightInner(absPath, options) {
+  const unchanged = { changed: false, rotation: 0, exifBaked: false, cached: false };
+  if (!absPath || !IMAGE_EXT.test(absPath)) return { ...unchanged, skipped: 'not-image' };
+
+  let stat;
+  try {
+    stat = await fs.stat(absPath);
+  } catch {
+    return { ...unchanged, skipped: 'missing' };
+  }
+
+  const marker = await readMarker(absPath);
+  if (marker && marker.version === MARKER_VERSION
+    && marker.size === stat.size && marker.mtimeMs === Math.round(stat.mtimeMs)) {
+    return { ...unchanged, cached: true, rotation: marker.rotation || 0 };
+  }
+
+  if (!(await isOrientationOcrAvailable())) return { ...unchanged, skipped: 'no-ocr' };
+
+  let buffer;
+  let meta;
+  try {
+    buffer = await fs.readFile(absPath);
+    meta = await sharp(buffer).metadata();
+  } catch {
+    return { ...unchanged, skipped: 'unreadable' };
+  }
+  if (!meta?.width || !meta?.height) return { ...unchanged, skipped: 'unreadable' };
+
+  const exifOrientation = Number(meta.orientation) || 1;
+  const axis = await measureTextAxis(buffer);
+  const detected = await detectReceiptOrientation(buffer, { axis, strict: options.strict !== false });
+  const rotation = detected.rotation || 0;
+  const exifBaked = exifOrientation !== 1;
+
+  if (!rotation && !exifBaked) {
+    await writeMarker(absPath, { size: stat.size, mtimeMs: Math.round(stat.mtimeMs), rotation: 0, exif: exifOrientation });
+    return { ...unchanged, rotation: 0, axis };
+  }
+
+  const format = meta.format === 'png' ? 'png' : meta.format === 'webp' ? 'webp' : 'jpeg';
+  let next;
+  try {
+    next = await encodeNormalized(buffer, format, rotation);
+  } catch {
+    return { ...unchanged, skipped: 'encode-failed' };
+  }
+
+  // Tulis atomik: berkas tidak pernah setengah tertulis saat sedang di-serve.
+  const tmp = `${absPath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    await fs.writeFile(tmp, next);
+    await fs.rename(tmp, absPath);
+  } catch {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    return { ...unchanged, skipped: 'write-failed' };
+  }
+
+  const after = await fs.stat(absPath).catch(() => null);
+  await writeMarker(absPath, {
+    size: after?.size ?? next.length,
+    mtimeMs: after ? Math.round(after.mtimeMs) : 0,
+    rotation,
+    exif: exifOrientation,
+  });
+
+  return { changed: true, rotation, exifBaked, axis, scores: detected.scores };
+}
+
+/**
+ * Pastikan berkas nota tersimpan dalam posisi terbaik (tegak, EXIF dibakar).
+ * Aman dipanggil berkali-kali: hasil pertama ditandai dan dilewati berikutnya.
+ * @param {string} absPath path absolut berkas di uploads/
+ * @param {{ strict?: boolean }} options
+ */
+export function ensureReceiptUpright(absPath, options = {}) {
+  const key = absPath;
+  const prev = uprightLocks.get(key) || Promise.resolve();
+  const run = prev.then(
+    () => ensureReceiptUprightInner(absPath, options),
+    () => ensureReceiptUprightInner(absPath, options)
+  );
+  const guarded = run.catch(() => ({ changed: false, rotation: 0, skipped: 'error' }));
+  uprightLocks.set(key, guarded);
+  guarded.then(() => {
+    if (uprightLocks.get(key) === guarded) uprightLocks.delete(key);
+  });
+  return run;
 }

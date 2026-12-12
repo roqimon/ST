@@ -11,7 +11,7 @@ import { readSession, createSession, revokeSession, isSessionActive, getOfflineK
 import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fetchPengajuanDetailFast, isBpOwner } from './bp-sync.js';
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
-import { detectReceiptOrientation } from './receipt-orientation.js';
+import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orientation.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -165,7 +165,7 @@ function userOwnsUploadFile(userId, relPath, normalizedUrl) {
   return Boolean(exp);
 }
 
-app.use('/uploads', (req, res) => {
+app.use('/uploads', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const session = readSession(req);
   if (!session) {
@@ -185,6 +185,17 @@ app.use('/uploads', (req, res) => {
   const isOwner = userOwnsUploadFile(session.user_id, relPath, normalizedUrl);
   if (!isOwner) {
     return res.status(403).json({ error: 'Akses ditolak. Anda tidak memiliki izin melihat file ini.' });
+  }
+  // Nota dilihat: posisikan berkas ke orientasi terbaik dulu (tegak + EXIF
+  // dibakar). Sekali per berkas, hasilnya ditandai, jadi view berikutnya tidak
+  // ada OCR lagi. Screenshot BP dilewati (selalu tegak, bukan nota).
+  // Dibatasi 8 detik: kalau OCR lambat, berkas asli tetap disajikan dan
+  // pemeriksaan diulang pada view berikutnya.
+  if (!relPath.startsWith('screenshots/')) {
+    await Promise.race([
+      ensureReceiptUpright(targetPath),
+      new Promise((resolve) => setTimeout(resolve, 8000)),
+    ]).catch(() => {});
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "sandbox");
@@ -3057,20 +3068,6 @@ function normalizeReceiptDate(raw) {
   return null;
 }
 
-// Orientasi foto nota. Model kadang membaca angka walau gambar terbalik, tapi
-// foto yang diputar 90/270 derajat hampir selalu salah baca (terbukti: tiket
-// ferizy 1.053.420 terbaca 108.350 pada rotasi 270). Nilai = derajat searah
-// jarum jam yang dibutuhkan agar teks tegak.
-function normalizeReceiptRotation(raw) {
-  const text = String(raw ?? '').trim().toLowerCase();
-  if (!text || /^(null|undefined|none|-)$/i.test(text)) return 0;
-  // "90 derajat searah jarum jam" / "-90" / "270°"
-  const num = Number(text.replace(/[^0-9.-]/g, ''));
-  if (!Number.isFinite(num)) return 0;
-  const stepped = Math.round(num / 90) * 90;
-  return ((stepped % 360) + 360) % 360;
-}
-
 // Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
 app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
@@ -3210,106 +3207,6 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   } catch {
     console.warn('[ReceiptScan] Gagal memproses respons penyedia AI.');
     return res.status(500).json({ error: 'Gagal membaca nota otomatis. Silakan isi manual.' });
-  }
-});
-
-// Deteksi orientasi foto nota. Sumber utama = OCR lokal (tesseract + sharp),
-// tanpa biaya AI dan bisa membedakan 0 vs 180 yang tidak bisa dibaca geometri.
-// Bila tesseract tidak tersedia di server, jatuh ke AI sebagai cadangan.
-app.post('/api/receipts/orientation', aiEndpointLimiter, async (req, res) => {
-  try {
-    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman nota ke layanan AI diperlukan.' });
-
-    const cleanBase64Of = (value) => typeof value === 'string'
-      ? value.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim()
-      : '';
-    const image = cleanBase64Of(req.body?.imageBase64);
-    if (!image || image.length > 4.2 * 1024 * 1024) {
-      return res.status(400).json({ error: 'Data gambar nota tidak valid atau terlalu besar.' });
-    }
-    const axis = ['horizontal', 'vertical'].includes(req.body?.axis) ? req.body.axis : 'unknown';
-
-    const local = await detectReceiptOrientation(Buffer.from(image, 'base64'), { axis });
-    if (local.available) {
-      return res.json({
-        success: true,
-        rotation: local.rotation,
-        method: 'ocr',
-        confidence: local.confidence,
-        scores: local.scores,
-      });
-    }
-
-    // Cadangan AI: hanya dipakai bila OCR lokal tidak ada di server.
-    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemeriksaan orientasi tidak tersedia.' });
-    const apiKey = resolveDeepseekApiKey();
-    if (!apiKey) return res.status(503).json({ error: 'Pemeriksaan orientasi tidak tersedia.' });
-
-    // Prompt dipilih menurut sumbu teks. Uji 3x per kasus: pertanyaan khusus
-    // "terbalik atau tidak" benar 9/9 dan tidak pernah kosong, sedangkan prompt
-    // derajat gabungan hanya 2/3 (kadang balasan kosong karena kuota token habis
-    // untuk reasoning). Sumbu vertikal/unknown tetap butuh prompt 4 pilihan.
-    const wantFlipOnly = axis === 'horizontal' || req.body?.mode === 'flip';
-    const prompt = wantFlipOnly
-      ? [
-        'Lihat foto nota/struk ini. Tentukan hanya apakah teksnya terbalik.',
-        '- Teks tegak & bisa dibaca normal (kepala huruf di atas) = 0',
-        '- Teks terbalik 180 derajat (kepala huruf di bawah) = 180',
-        'Jangan menilai dari bisa-tidaknya Anda membaca; nilai arah kepala huruf.',
-        'Balas JSON murni: {"rotation": 0}'
-      ].join('\n')
-      : [
-        'Tugas Anda HANYA menentukan orientasi foto nota/struk ini.',
-        'Lihat arah baris-baris teks pada nota, bukan bisa-tidaknya Anda membacanya.',
-        '- Baris teks mendatar, kepala huruf di atas = 0',
-        '- Baris teks mendatar, kepala huruf di bawah (terbalik) = 180',
-        '- Baris teks vertikal, kepala huruf menghadap KIRI gambar = 90 (putar 90 derajat searah jarum jam agar tegak)',
-        '- Baris teks vertikal, kepala huruf menghadap KANAN gambar = 270 (putar 270 derajat searah jarum jam agar tegak)',
-        'Balas JSON murni: {"rotation": 0}'
-      ].join('\n');
-
-    const askAi = async () => {
-      const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: DEEPSEEK_VISION_MODEL,
-          temperature: 0,
-          // 2048 bisa habis untuk reasoning pada foto yang sulit.
-          max_tokens: 4096,
-          reasoning_effort: 'low',
-          messages: [{ role: 'user', content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } }
-          ] }]
-        }),
-        signal: AbortSignal.timeout(25000),
-      });
-      if (!aiRes.ok) return { httpError: true };
-      const data = await aiRes.json();
-      const raw = data?.choices?.[0]?.message?.content || '';
-      const match = raw.match(/\{[\s\S]*\}/);
-      if (!match) return { empty: true };
-      try {
-        return { parsed: JSON.parse(match[0]) };
-      } catch {
-        return { empty: true };
-      }
-    };
-
-    let outcome = await askAi();
-    if (outcome.empty) outcome = await askAi();
-    if (outcome.httpError) return res.status(502).json({ error: 'Gagal memeriksa orientasi nota.' });
-    if (!outcome.parsed) return res.status(422).json({ error: 'Orientasi nota tidak terbaca.' });
-
-    let rotation = normalizeReceiptRotation(outcome.parsed?.rotation);
-    // Prompt flip hanya mengenal 0/180: jangan biarkan nilainya dipakai untuk
-    // foto bertulisan vertikal.
-    if (wantFlipOnly && rotation !== 0 && rotation !== 180) rotation = 0;
-
-    return res.json({ success: true, rotation, method: 'ai' });
-  } catch {
-    return res.status(500).json({ error: 'Gagal memeriksa orientasi nota.' });
   }
 });
 
