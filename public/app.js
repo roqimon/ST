@@ -5051,6 +5051,8 @@ function setupEventListeners() {
     if (galLbl) galLbl.textContent = 'Dari Galeri';
     document.getElementById('camera-file-capture').value = '';
     document.getElementById('camera-file-gallery').value = '';
+    const fileInputEl = document.getElementById('camera-file-file');
+    if (fileInputEl) fileInputEl.value = '';
   };
 
   let currentCatatMode = 'quick';
@@ -5883,7 +5885,7 @@ function setupEventListeners() {
     const galLbl = document.getElementById('btn-source-gallery-label');
     if (previewBox) previewBox.style.display = 'flex';
     if (camLbl) camLbl.textContent = 'Foto Ulang';
-    if (galLbl) galLbl.textContent = 'Ganti Galeri';
+    if (galLbl) galLbl.textContent = sourceName === 'File' ? 'Ganti File' : 'Ganti Galeri';
     document.getElementById('camera-file-name').textContent = `Bukti (${sourceName}): ${file.name}`;
 
     if (file.type.startsWith('image/')) {
@@ -5912,6 +5914,18 @@ function setupEventListeners() {
 
   document.getElementById('btn-source-gallery')?.addEventListener('click', () => {
     inputGallery?.click();
+  });
+
+  // Nota PDF / file lain: langsung ke file browser, tanpa opsi kamera.
+  const inputFile = document.getElementById('camera-file-file');
+  document.getElementById('btn-source-file')?.addEventListener('click', () => {
+    inputFile?.click();
+  });
+
+  inputFile?.addEventListener('change', () => {
+    if (inputFile.files.length > 0) {
+      handleSelectedFile(inputFile.files[0], 'File');
+    }
   });
 
   document.getElementById('btn-retake-camera')?.addEventListener('click', () => {

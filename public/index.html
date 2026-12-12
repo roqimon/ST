@@ -17,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261212_st16" />
-  <link rel="stylesheet" href="surat-tugas.css?v=20261212_st16" />
+  <link rel="stylesheet" href="style.css?v=20261212_st17" />
+  <link rel="stylesheet" href="surat-tugas.css?v=20261212_st17" />
 </head>
 <body>
 
@@ -988,7 +988,8 @@
         <div class="catat-pane is-active" id="catat-pane-quick" role="tabpanel" aria-labelledby="btn-entry-quick">
           <!-- Hidden Real Inputs -->
           <input type="file" id="camera-file-capture" accept="image/*" capture="environment" style="display:none;" />
-          <input type="file" id="camera-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+          <input type="file" id="camera-file-gallery" accept="image/*" style="display:none;" />
+          <input type="file" id="camera-file-file" accept="application/pdf" style="display:none;" />
 
           <!-- Preview Ringkas + Status Baca Nota (Tampil di atas setelah ada foto) -->
           <div id="camera-preview-box" class="quick-preview-card" style="display:none;">
@@ -1183,6 +1184,7 @@
             <span id="btn-source-gallery-label">Dari Galeri</span>
           </button>
         </div>
+        <button type="button" id="btn-source-file" class="quick-file-link">📄 Nota PDF / file lain</button>
         <div class="btn-row" style="gap:10px;">
           <button type="button" class="btn-secondary catat-action-btn" id="btn-cancel-camera">Batal</button>
           <button type="button" class="btn-primary catat-action-btn" id="btn-save-camera" style="background:var(--btn-gradient);">💾 Simpan</button>
@@ -1895,7 +1897,7 @@
 
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="receipt-pdf-render.js?v=20261212_st16"></script>
-<script src="app.js?v=20261212_st16"></script>
+<script src="receipt-pdf-render.js?v=20261212_st17"></script>
+<script src="app.js?v=20261212_st17"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v103-pdf-bands';
+const CACHE_NAME = 'st-bp-v104-source-galeri';
 const APP_SHELL = [
   './',
   './index.html',
