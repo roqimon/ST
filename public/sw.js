@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v98-pdf-nota';
+const CACHE_NAME = 'st-bp-v99-pdf-ai';
 const APP_SHELL = [
   './',
   './index.html',
@@ -8,7 +8,6 @@ const APP_SHELL = [
   './offline-expenses.js',
   './voice-parser.js',
   './app.js',
-  './receipt-pdf-text.js',
   './receipt-pdf-render.js',
   './manifest.json',
   './bp_logo.png',

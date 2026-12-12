@@ -5591,56 +5591,6 @@ function setupEventListeners() {
     hintsEl.style.display = 'flex';
   };
 
-  const guessPdfReceiptCategory = (text) => {
-    const t = String(text || '').toLowerCase();
-    if (/airport tax|wrapping|bagasi|koper/.test(t)) return 'Airport Tax';
-    if (/tiket|kapal|ferry|asdp|pesawat|kereta|boarding|pelni|bus|travel/.test(t)) return 'Ticket';
-    if (/hotel|penginapan|homestay|wisma|losmen|laundry|resort/.test(t)) return 'Hotel';
-    if (/rental|sewa mobil|sewa kendaraan|tol|e-toll|parkir|taksi|taxi|grab|gojek|maxim|bbm|bensin|pertamina|pertalite|pertamax|solar|spbu|fuel|mobil/.test(t)) return 'Taxi';
-    if (/makan|resto|warung|sarapan|siang|malam|kopi|cafe|kafe|upd/.test(t)) return 'Upah Perjalanan Dinas';
-    return '';
-  };
-
-  // Baca teks PDF langsung di perangkat (tanpa AI) untuk isi nominal otomatis.
-  const applyPdfTextPrefill = async (file, scanSeq, setStatus) => {
-    if (!window.ReceiptPdfText) return false;
-    let result = null;
-    try {
-      result = await window.ReceiptPdfText.analyze(file);
-    } catch (err) {
-      console.warn('Teks PDF gagal dibaca:', err);
-    }
-    if (scanSeq !== cameraScanSeq) return true;
-    if (result && result.encrypted) {
-      setStatus('🔒 PDF terkunci kata sandi. Silakan isi manual.');
-      return true;
-    }
-    if (!result || !result.ok || !(result.total && result.total.value > 0)) return false;
-
-    const total = Math.round(result.total.value);
-    const amountInput = document.getElementById('camera-amount-input');
-    if (!cameraUserTouched.amount && amountInput) {
-      amountInput.value = total.toLocaleString('id-ID');
-      setCameraAiPill('amount', true);
-    }
-    const guessCat = guessPdfReceiptCategory(result.title);
-    if (guessCat && !cameraUserTouched.category) {
-      setCameraCategory(guessCat);
-      setCameraAiPill('cat', true);
-    }
-    if (result.date && !cameraUserTouched.date) {
-      updateCameraDateLabel(result.date);
-      syncCameraWoForDate(result.date);
-    }
-    const parts = [
-      guessCat || null,
-      `Rp ${total.toLocaleString('id-ID')}`,
-      result.date ? formatShortDate(result.date) : null,
-    ].filter(Boolean);
-    setStatus(`✨ Terbaca dari PDF: ${parts.join(' • ')}`, 'success');
-    return true;
-  };
-
   const analyzeReceiptWithAI = async (file, sourceName, scanSeq) => {
     const statusEl = document.getElementById('camera-ai-status');
     const amountInput = document.getElementById('camera-amount-input');
@@ -5664,6 +5614,7 @@ function setupEventListeners() {
     };
 
     const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    const docIcon = isPdfFile ? '📄' : '📷';
     let aiFile = file;
     if (!file.type.startsWith('image/') && !isPdfFile) {
       setStatus('📄 File non-gambar terpasang. Silakan isi data secara manual.');
@@ -5683,13 +5634,12 @@ function setupEventListeners() {
       ? false
       : await showAppConfirm({
           title: 'Scan Nota dengan AI?',
-          message: 'Gambar nota akan dikirim ke layanan AI yang dikonfigurasi perusahaan. Anda juga dapat mengisi data secara manual.',
+          message: `${isPdfFile ? 'Halaman PDF nota' : 'Gambar nota'} akan dikirim ke layanan AI yang dikonfigurasi perusahaan. Anda juga dapat mengisi data secara manual.`,
           tone: 'info',
           confirmText: 'Scan dengan AI',
           cancelText: 'Isi Manual'
         });
     if (!imageAiConsent) {
-      if (isPdfFile && await applyPdfTextPrefill(file, scanSeq, setStatus)) return;
       setStatus('Nota terpasang. Silakan isi data secara manual.');
       return;
     }
@@ -5706,8 +5656,8 @@ function setupEventListeners() {
           if (file.size > 4.5 * 1024 * 1024) selectedCameraFile = aiFile;
         } catch (renderErr) {
           console.warn('Render halaman PDF gagal:', renderErr);
-          if (await applyPdfTextPrefill(file, scanSeq, setStatus)) return;
-          setStatus('📄 PDF terpasang, nominal belum terbaca. Silakan isi manual.');
+          if (scanSeq !== cameraScanSeq) return;
+          setStatus('📄 PDF tidak bisa dibaca otomatis. Silakan isi nominal, kategori, dan tanggal manual.');
           return;
         }
       }
@@ -5776,7 +5726,7 @@ function setupEventListeners() {
       // Biarkan Keterangan kosong default agar memakai fallback keterangan lengkap saat deklarasi jika tidak diisi manual
 
       if (!hasTotal && !hasCategory && !hasDate) {
-        setStatus(`📷 Nota kurang jelas (${sourceName}). Silakan lengkapi manual.`);
+        setStatus(`${docIcon} ${isPdfFile ? 'PDF' : 'Nota'} kurang jelas (${sourceName}). Silakan lengkapi manual.`);
       } else {
         const summaryParts = [
           parsed.category || null,
@@ -5787,7 +5737,13 @@ function setupEventListeners() {
       }
     } catch (err) {
       if (scanSeq !== cameraScanSeq) return;
-      setStatus(`📷 ${err?.message || `Nota tidak terbaca (${sourceName})`}. Silakan isi manual.`);
+      const rawMsg = String(err?.message || '');
+      const isNetworkError = /failed to fetch|network|load failed|offline|timeout|abort|terlalu lama/i.test(rawMsg);
+      const fallbackMsg = isPdfFile ? `PDF tidak terbaca (${sourceName})` : `Nota tidak terbaca (${sourceName})`;
+      const reason = isNetworkError
+        ? 'Koneksi ke layanan AI gagal / sinyal hilang'
+        : (rawMsg || fallbackMsg);
+      setStatus(`${docIcon} ${reason}. Silakan isi manual.`);
     } finally {
       if (scanSeq === cameraScanSeq) {
         amountInput?.classList.remove('ai-scanning');
@@ -5800,6 +5756,15 @@ function setupEventListeners() {
     selectedCameraFile = file;
     cameraScanSeq += 1;
     const currentSeq = cameraScanSeq;
+
+    // Berkas baru = nota baru: buang nominal/pill hasil berkas sebelumnya agar
+    // saat AI gagal, field kosong (bukan angka nota lama) yang terlihat.
+    if (!cameraUserTouched.amount) {
+      const amountEl = document.getElementById('camera-amount-input');
+      if (amountEl) amountEl.value = '';
+      setCameraAiPill('amount', false);
+    }
+    setCameraAiPill('cat', false);
 
     const previewBox = document.getElementById('camera-preview-box');
     const imgPreview = document.getElementById('camera-img-preview');
