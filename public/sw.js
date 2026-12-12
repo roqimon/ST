@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v100-pdf-ai-auto';
+const CACHE_NAME = 'st-bp-v101-pdf-multipage';
 const APP_SHELL = [
   './',
   './index.html',

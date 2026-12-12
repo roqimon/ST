@@ -2886,6 +2886,86 @@ function isValidIsoDate(str) {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
+// Model sering membalas "1.053.420" / "Rp 1.053.420,00". Number("1.053.420")
+// bernilai NaN, jadi nominal benar bisa hilang. Normalisasi pemisah dulu.
+function parseReceiptTotal(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null;
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const digits = text.replace(/[^\d.,]/g, '');
+  if (!digits || !/\d/.test(digits)) return null;
+
+  const lastDot = digits.lastIndexOf('.');
+  const lastComma = digits.lastIndexOf(',');
+  let normalized = digits;
+  if (lastDot >= 0 && lastComma >= 0) {
+    // pemisah yang muncul terakhir = desimal
+    const decimalSep = lastDot > lastComma ? '.' : ',';
+    const groupSep = decimalSep === '.' ? ',' : '.';
+    normalized = digits.split(groupSep).join('').replace(decimalSep, '.');
+  } else if (lastDot >= 0 || lastComma >= 0) {
+    const sep = lastDot >= 0 ? '.' : ',';
+    const parts = digits.split(sep);
+    const looksGrouped = parts.length > 1
+      && parts[0].length <= 3
+      && parts.slice(1).every((p) => p.length === 3);
+    normalized = looksGrouped ? parts.join('') : digits.replace(sep, '.');
+  }
+
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return Math.round(value);
+}
+
+const RECEIPT_MONTH_NAMES = {
+  jan: 1, januari: 1, feb: 2, februari: 2, mar: 3, maret: 3, apr: 4, april: 4,
+  mei: 5, may: 5, jun: 6, juni: 6, jul: 7, juli: 7, agu: 8, agt: 8, agustus: 8,
+  aug: 8, sep: 9, sept: 9, september: 9, okt: 10, oktober: 10, oct: 10,
+  nov: 11, november: 11, des: 12, desember: 12, dec: 12,
+};
+
+function buildIsoDate(year, month, day) {
+  const candidate = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return isValidIsoDate(candidate) ? candidate : null;
+}
+
+// Terima YYYY-MM-DD (boleh berisi jam), DD-MM-YYYY, DD/MM/YYYY, DD.MM.YYYY,
+// "13 Agustus 2026", dan tahun 2 digit. Format Indonesia = hari dulu.
+function normalizeReceiptDate(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text || /^(null|undefined|none|-)$/i.test(text)) return null;
+
+  const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) return buildIsoDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+
+  const dmy = text.match(/^(\d{1,2})[\/\-.\s](\d{1,2})[\/\-.\s](\d{2,4})/);
+  if (dmy) {
+    const first = Number(dmy[1]);
+    const second = Number(dmy[2]);
+    let year = Number(dmy[3]);
+    if (String(dmy[3]).length === 2) year += year > 69 ? 1900 : 2000;
+    const asDmy = buildIsoDate(year, second, first);
+    if (asDmy) return asDmy;
+    // bulan > 12 pada urutan DD-MM berarti dokumennya MM/DD (mis. 08/13/2026)
+    return buildIsoDate(year, first, second);
+  }
+
+  const named = text.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{2,4})/);
+  if (named) {
+    const month = RECEIPT_MONTH_NAMES[named[2].toLowerCase()];
+    if (month) {
+      let year = Number(named[3]);
+      if (named[3].length === 2) year += year > 69 ? 1900 : 2000;
+      return buildIsoDate(year, month, Number(named[1]));
+    }
+  }
+
+  const ymdSlash = text.match(/^(\d{4})[\/.](\d{1,2})[\/.](\d{1,2})/);
+  if (ymdSlash) return buildIsoDate(Number(ymdSlash[1]), Number(ymdSlash[2]), Number(ymdSlash[3]));
+
+  return null;
+}
+
 // Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
 app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
@@ -2896,20 +2976,30 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       return res.status(503).json({ error: 'API key scan nota belum dikonfigurasi di server.' });
     }
 
-    const { imageBase64, mimeType } = req.body || {};
-    const cleanBase64 = typeof imageBase64 === 'string'
-      ? imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim()
+    const { imageBase64, mimeType, images } = req.body || {};
+    const cleanBase64Of = (value) => typeof value === 'string'
+      ? value.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim()
       : '';
     const allowedImgTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
     const safeMime = allowedImgTypes.has(mimeType) ? mimeType : 'image/jpeg';
 
-    if (!cleanBase64 || cleanBase64.length > 1.8 * 1024 * 1024) {
+    // PDF boleh dikirim lebih dari satu halaman (halaman 1 + halaman terakhir)
+    // karena total akhir invoice sering berada di halaman terakhir.
+    const rawList = Array.isArray(images) ? images.slice(0, 3) : [];
+    let imageList = rawList.map(cleanBase64Of).filter(Boolean);
+    if (!imageList.length) {
+      const single = cleanBase64Of(imageBase64);
+      if (single) imageList = [single];
+    }
+    const totalChars = imageList.reduce((sum, item) => sum + item.length, 0);
+
+    if (!imageList.length || totalChars > 4.2 * 1024 * 1024 || imageList.some((item) => item.length > 1.8 * 1024 * 1024)) {
       return res.status(400).json({ error: 'Data gambar nota tidak valid atau terlalu besar.' });
     }
 
     const prompt = [
       'Anda adalah asisten pencatat pengeluaran perjalanan dinas Indonesia.',
-      'Analisa gambar nota/struk ini dengan teliti.',
+      'Analisa gambar nota/struk/tiket ini dengan teliti.',
       `Kategori valid (pilih persis satu): ${VALID_RECEIPT_CATEGORIES.join(', ')}.`,
       'Panduan pemetaan kategori:',
       '- Fuel: BBM, SPBU, Pertamina, Pertamax, Pertalite, Solar, Dexlite, Shell.',
@@ -2918,10 +3008,16 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Ticket: tiket kapal, ferry, ASDP, pesawat, kereta, boarding pass.',
       '- Airport Tax: airport tax, wrapping koper/bagasi.',
       '- Upah Perjalanan Dinas: makan, resto, warung, sarapan/siang/malam, UPD.',
-      'Aturan nominal: ambil TOTAL yang benar-benar dibayar (angka bulat rupiah tanpa titik/koma). JANGAN ambil uang tunai/cash, kembalian/change, volume/liter, harga satuan, atau kode SPBU/no transaksi. Jika tidak terbaca isi null.',
-      'Jika dokumen berupa invoice/nota digital atau tiket (rental mobil, tiket kapal/ferry, travel, hotel): ambil GRAND TOTAL atau TOTAL BAYAR akhir setelah potongan DP (bukan subtotal, bukan DP, bukan biaya admin, bukan PPN). Merchant = nama perusahaan/operator atau rute.',
-      'Aturan tanggal: hasilkan YYYY-MM-DD. Format Indonesia adalah DD-MM-YYYY / DD/MM/YYYY: angka PERTAMA = hari, kedua = bulan. Contoh: "13-08-2026" berarti 2026-08-13 (13 Agustus), BUKAN 2026-08-01. Periksa keempat digit TAHUN dengan teliti (2024 vs 2026); jangan menebak digit yang tidak jelas, isi null bila ragu.',
-      'Untuk tiket/invoice: tanggal transaksi = Tanggal Pemesanan / tanggal pembelian / tanggal cetak (bukan jadwal keberangkatan atau masa berlaku).',
+      'ATURAN TOTAL (paling penting): cari baris jumlah akhir yang benar-benar dibayar, lalu tulis angkanya sebagai digit saja tanpa Rp/titik/koma.',
+      '- Tiket/invoice/nota digital: pakai "Total Pembayaran" / "GRAND TOTAL" / "Total Bayar" / "Total Akhir". Angka ini SUDAH termasuk biaya administrasi dan PPN, dan sudah dipotong DP.',
+      '- JANGAN pakai Subtotal, Total Tagihan, Harga, Harga Satuan, PPN, nominal DP, atau angka lain yang lebih kecil dari total akhir.',
+      '- Contoh: Subtotal Rp1.051.200 + Biaya Administrasi Rp2.220 = Total Pembayaran Rp1.053.420, maka total = 1053420 (BUKAN 1051200).',
+      '- Struk kasir/ATM: pakai TOTAL / JUMLAH BAYAR. JANGAN pakai TUNAI/CASH, KEMBALIAN, volume/liter, harga satuan, saldo, atau nomor transaksi.',
+      '- Jika ada beberapa halaman, total akhir biasanya ada di halaman terakhir.',
+      'ATURAN TANGGAL: hasilkan YYYY-MM-DD, contoh 2026-08-13.',
+      '- Format Indonesia adalah DD-MM-YYYY / DD/MM/YYYY: angka PERTAMA = hari, kedua = bulan. "13-08-2026" berarti 2026-08-13 (13 Agustus), BUKAN 2026-08-01.',
+      '- Periksa keempat digit TAHUN dengan teliti (2024 vs 2026); jangan menebak digit yang tidak jelas.',
+      '- Untuk tiket/invoice: tanggal transaksi = Tanggal Pemesanan / tanggal pembelian / tanggal cetak (bukan jadwal keberangkatan atau masa berlaku).',
       'Balas JSON murni tanpa markdown: {"total": 0, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
     ].join('\n');
 
@@ -2941,12 +3037,12 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
             role: 'user',
             content: [
               { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: `data:${safeMime};base64,${cleanBase64}` } }
+              ...imageList.map((item) => ({ type: 'image_url', image_url: { url: `data:${safeMime};base64,${item}` } }))
             ]
           }
         ]
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(25000),
     });
 
     if (!aiRes.ok) {
@@ -2965,11 +3061,10 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
     }
     const parsed = JSON.parse(jsonMatch[0]);
 
-    const rawTotal = Number(String(parsed?.total ?? '').replace(/[^\d.-]/g, ''));
-    const total = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : null;
+    const total = parseReceiptTotal(parsed?.total);
     const merchant = typeof parsed?.merchant === 'string' ? parsed.merchant.trim().slice(0, 100) : '';
     const category = normalizeReceiptCategory(parsed?.category, merchant);
-    const receiptDate = isValidIsoDate(parsed?.receiptDate) ? parsed.receiptDate : null;
+    const receiptDate = normalizeReceiptDate(parsed?.receiptDate);
 
     return res.json({
       success: true,

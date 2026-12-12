@@ -5593,16 +5593,17 @@ function setupEventListeners() {
 
   const RECEIPT_AI_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
 
-  // Kirim satu gambar ke layanan scan nota. Melempar error agar pemanggil bisa
-  // membedakan gagal jaringan vs nota tidak terbaca.
+  // Kirim satu atau beberapa gambar (halaman PDF) ke layanan scan nota.
+  // Melempar error agar pemanggil bisa membedakan gagal jaringan vs nota tidak terbaca.
   const requestReceiptScan = async (base64Data) => {
+    const list = (Array.isArray(base64Data) ? base64Data : [base64Data]).filter(Boolean);
     const scanFetch = window.stOffline
-      ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 30000)
+      ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 45000)
       : fetch;
     const res = await scanFetch('/api/receipts/scan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ imageBase64: base64Data, mimeType: 'image/jpeg', consent: true })
+      body: JSON.stringify({ images: list, mimeType: 'image/jpeg', consent: true })
     });
     const parsed = await res.json().catch(() => ({}));
     if (!res.ok || !parsed?.success) {
@@ -5669,6 +5670,20 @@ function setupEventListeners() {
     setStatus(isPdfFile ? '🤖 Menyiapkan halaman PDF untuk dibaca AI...' : '🤖 Membaca nota dengan AI...', 'loading');
     amountInput?.classList.add('ai-scanning');
 
+    // Tampilkan halaman PDF yang dirender sebagai preview supaya user tahu
+    // halaman mana yang dibaca AI.
+    const showPdfPreview = (pageFile) => {
+      const imgPreview = document.getElementById('camera-img-preview');
+      if (!imgPreview || !pageFile) return;
+      try {
+        if (imgPreview._pdfPreviewUrl) URL.revokeObjectURL(imgPreview._pdfPreviewUrl);
+        const url = URL.createObjectURL(pageFile);
+        imgPreview._pdfPreviewUrl = url;
+        imgPreview.src = url;
+        imgPreview.style.display = 'block';
+      } catch { /* preview opsional */ }
+    };
+
     const fillAmount = (value) => {
       if (!amountInput) return;
       const current = amountInput.value.trim();
@@ -5687,41 +5702,69 @@ function setupEventListeners() {
 
     try {
       // PDF: teks kecil (tanggal pemesanan, biaya admin) baru terbaca benar
-      // pada ~1400px, jadi render langsung resolusi tinggi. Foto tetap 900px
-      // seperti sebelumnya. Percobaan kedua lebih tajam bila nominal kosong.
-      const attempts = isPdfFile
+      // pada ~1400px, jadi render resolusi tinggi. Bila perangkat kehabisan
+      // memori / render gagal, turunkan resolusi dulu sebelum menyerah.
+      // Halaman yang dikirim: halaman 1 + halaman terakhir (total invoice
+      // sering ada di halaman akhir).
+      let pdfFiles = null;
+      if (isPdfFile) {
+        setStatus('🤖 Membaca PDF nota dengan AI...', 'loading');
+        for (const width of [2200, 1600, 1100]) {
+          try {
+            pdfFiles = await window.ReceiptPdfRender.receiptPageFiles(file, { maxWidth: width, quality: 0.92 });
+            if (scanSeq !== cameraScanSeq) return;
+            if (pdfFiles?.length) break;
+          } catch (renderErr) {
+            console.warn(`Render halaman PDF gagal pada lebar ${width}:`, renderErr);
+            pdfFiles = null;
+          }
+        }
+        if (!pdfFiles?.length) {
+          if (scanSeq !== cameraScanSeq) return;
+          setStatus('📄 PDF tidak bisa dibuka di perangkat ini. Silakan isi nominal, kategori, dan tanggal manual.');
+          return;
+        }
+        showPdfPreview(pdfFiles[0]);
+        if (file.size > 4.5 * 1024 * 1024) selectedCameraFile = pdfFiles[0];
+      }
+
+      const plans = isPdfFile
         ? [
-            { renderWidth: 2200, renderQuality: 0.92, aiDimension: 1400, aiQuality: 0.82 },
-            { renderWidth: 2600, renderQuality: 0.95, aiDimension: 1600, aiQuality: 0.85 },
+            { aiDimension: 1400, aiQuality: 0.82, files: pdfFiles },
+            { aiDimension: 1600, aiQuality: 0.85, files: null, renderWidth: 2600 },
           ]
         : [
-            { renderWidth: 0, renderQuality: 0, aiDimension: 900, aiQuality: 0.72 },
-            { renderWidth: 0, renderQuality: 0, aiDimension: 1400, aiQuality: 0.82 },
+            { aiDimension: 900, aiQuality: 0.72, files: null },
+            { aiDimension: 1400, aiQuality: 0.82, files: null },
           ];
       let result = null;
 
-      for (let attempt = 0; attempt < attempts.length; attempt++) {
-        const plan = attempts[attempt];
-        let scanFile = file;
-        if (isPdfFile) {
+      for (let attempt = 0; attempt < plans.length; attempt++) {
+        const plan = plans[attempt];
+        let scanFiles = plan.files;
+
+        if (isPdfFile && !scanFiles) {
           try {
-            if (attempt === 0) setStatus('🤖 Membaca PDF nota dengan AI...', 'loading');
-            scanFile = await window.ReceiptPdfRender.firstPageFile(file, { maxWidth: plan.renderWidth, quality: plan.renderQuality });
+            scanFiles = await window.ReceiptPdfRender.receiptPageFiles(file, { maxWidth: plan.renderWidth, quality: 0.95 });
           } catch (renderErr) {
-            console.warn('Render halaman PDF gagal:', renderErr);
-            if (scanSeq !== cameraScanSeq) return;
-            setStatus('📄 PDF tidak bisa dibaca otomatis. Silakan isi nominal, kategori, dan tanggal manual.');
-            return;
+            console.warn('Render ulang PDF gagal, memakai hasil pertama:', renderErr);
+            continue;
           }
           if (scanSeq !== cameraScanSeq) return;
-          if (file.size > 4.5 * 1024 * 1024) selectedCameraFile = scanFile;
-        } else if (attempt > 0) {
+          if (!scanFiles?.length) continue;
+          setStatus('🤖 Mencoba membaca ulang PDF dengan resolusi lebih tinggi...', 'loading');
+        } else if (isPdfFile && attempt > 0) {
+          setStatus('🤖 Mencoba membaca ulang PDF dengan resolusi lebih tinggi...', 'loading');
+        } else if (!isPdfFile && attempt > 0) {
           setStatus('🤖 Mencoba membaca ulang nota dengan resolusi lebih tinggi...', 'loading');
         }
 
-        const base64Data = await compressImageForAI(scanFile, plan.aiDimension, plan.aiQuality);
-        if (scanSeq !== cameraScanSeq) return;
-        const parsed = await requestReceiptScan(base64Data);
+        const base64List = [];
+        for (const scanFile of (scanFiles || [file])) {
+          base64List.push(await compressImageForAI(scanFile, plan.aiDimension, plan.aiQuality));
+          if (scanSeq !== cameraScanSeq) return;
+        }
+        const parsed = await requestReceiptScan(base64List);
         if (scanSeq !== cameraScanSeq) return;
         result = normalizeReceiptScan(parsed);
         if (result.total) break;

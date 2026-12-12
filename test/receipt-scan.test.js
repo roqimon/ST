@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+
+function portalResponse(url, init) {
+  const loginForm = '<form name="form_auth"><input name="USER_LOGIN"><input name="USER_PASSWORD"></form>';
+  const cookie = new Headers(init.headers).get('cookie');
+  const accountId = cookie?.match(/fixture=(\d+)/)?.[1];
+  if (init.method === 'POST' && url.searchParams.get('login') === 'yes') {
+    const fields = new URLSearchParams(init.body);
+    if (fields.get('USER_LOGIN') === '00301' && fields.get('USER_PASSWORD') === 'synthetic-password') {
+      return new Response('', { status: 302, headers: { 'Set-Cookie': 'fixture=444; Path=/' } });
+    }
+    return new Response(loginForm);
+  }
+  if (!accountId) return new Response(loginForm);
+  return new Response(`<div id="user-block" data-user-id="${accountId}"></div>`);
+}
+
+// Nota ferizy asli: Total Pembayaran Rp1.053.420 (subtotal + biaya admin),
+// tanggal pemesanan 13-08-2026. Model kadang membalas dengan titik ribuan
+// dan tanggal format Indonesia — dulu keduanya dibuang (total null, tanggal null).
+const AI_REPLY = {
+  total: '1.053.420',
+  category: 'Ticket',
+  merchant: 'Ferizy / ASDP',
+  receiptDate: '13-08-2026 07:42',
+};
+
+test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-halaman dikirim', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'st-receipt-scan-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.cp(path.join(root, 'backend'), path.join(directory, 'backend'), { recursive: true });
+  await fs.cp(path.join(root, 'public'), path.join(directory, 'public'), { recursive: true });
+  await fs.cp(path.join(root, 'scripts'), path.join(directory, 'scripts'), { recursive: true });
+  await fs.symlink(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'dir');
+
+  const backend = (name) => pathToFileURL(path.join(directory, 'backend', name)).href;
+  const { db, initDatabase } = await import(backend('db.js'));
+  initDatabase();
+  db.prepare("INSERT INTO users (id, username, fullname, bp_login, bp_cookies, bp_account_id) VALUES (1, '00301', 'Akun Uji', '00301', 'fixture=444', '444')").run();
+  t.after(() => db.close());
+
+  process.env.APP_SECRET = 'test-secret-0123456789abcdef0123456789abcdef';
+  process.env.DISABLE_SCHEDULERS = '1';
+  process.env.ALLOW_EXTERNAL_AI = '1';
+  process.env.DEEPSEEK_API_KEY = 'test-key-receipt-scan';
+  process.env.DEEPSEEK_BASE_URL = 'https://ai.test.invalid';
+  process.env.NODE_ENV = 'test';
+  process.env.PORT = '0';
+
+  const realFetch = globalThis.fetch;
+  const originalListen = net.Server.prototype.listen;
+  let server;
+  t.mock.method(net.Server.prototype, 'listen', function (_port, _address, callback) {
+    server = this;
+    return originalListen.call(this, 0, '127.0.0.1', callback);
+  });
+  t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+    const url = new URL(input);
+    assert.equal(url.origin, 'https://apps.binapertiwi.co.id');
+    return portalResponse(url, init);
+  });
+
+  await import(backend('server.js'));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+  t.mock.restoreAll();
+
+  let aiRequestBody = null;
+  t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+    const url = new URL(input);
+    if (url.origin === 'https://ai.test.invalid') {
+      aiRequestBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify(AI_REPLY) }, finish_reason: 'stop' }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    assert.equal(url.origin, 'https://apps.binapertiwi.co.id');
+    return portalResponse(url, init);
+  });
+
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const loginRes = await realFetch(`${origin}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: '00301', password: 'synthetic-password' }),
+  });
+  assert.equal(loginRes.status, 200);
+  const cookieHeader = loginRes.headers.get('set-cookie').split(';')[0];
+  const loginData = await loginRes.json();
+  const headers = { Cookie: cookieHeader, 'X-ST-Session': loginData.session.id, 'Content-Type': 'application/json' };
+
+  const tinyJpeg = Buffer.from('fake-jpeg-page').toString('base64');
+
+  // 1. Dua halaman (PDF halaman 1 + terakhir)
+  const res = await realFetch(`${origin}/api/receipts/scan`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ images: [tinyJpeg, tinyJpeg], mimeType: 'image/jpeg', consent: true }),
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.total, 1053420, 'nominal bertitik harus jadi angka utuh');
+  assert.equal(body.receiptDate, '2026-08-13', 'tanggal DD-MM-YYYY harus dinormalisasi');
+  assert.equal(body.category, 'Ticket');
+  const imageParts = aiRequestBody.messages[0].content.filter((part) => part.type === 'image_url');
+  assert.equal(imageParts.length, 2, 'dua halaman harus dikirim ke AI');
+
+  // 2. Kontrak lama (imageBase64 tunggal) tetap jalan
+  const legacy = await realFetch(`${origin}/api/receipts/scan`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ imageBase64: `data:image/jpeg;base64,${tinyJpeg}`, mimeType: 'image/jpeg', consent: true }),
+  });
+  assert.equal(legacy.status, 200);
+  const legacyBody = await legacy.json();
+  assert.equal(legacyBody.total, 1053420);
+  assert.equal(legacyBody.receiptDate, '2026-08-13');
+  assert.equal(aiRequestBody.messages[0].content.filter((part) => part.type === 'image_url').length, 1);
+
+  // 3. Format AS (MM/DD) dan tahun 2 digit tetap masuk akal
+  AI_REPLY.receiptDate = '08/13/26';
+  AI_REPLY.total = 'Rp 1.053.420,00';
+  const alt = await realFetch(`${origin}/api/receipts/scan`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ imageBase64: tinyJpeg, mimeType: 'image/jpeg', consent: true }),
+  });
+  const altBody = await alt.json();
+  assert.equal(altBody.receiptDate, '2026-08-13');
+  assert.equal(altBody.total, 1053420);
+
+  // 4. Tanggal ngawur tidak boleh lolos sebagai tanggal valid
+  AI_REPLY.receiptDate = '31-02-2026';
+  const badDate = await realFetch(`${origin}/api/receipts/scan`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ imageBase64: tinyJpeg, mimeType: 'image/jpeg', consent: true }),
+  });
+  assert.equal((await badDate.json()).receiptDate, null);
+
+  // 5. Tanpa consent tetap ditolak
+  const noConsent = await realFetch(`${origin}/api/receipts/scan`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ images: [tinyJpeg] }),
+  });
+  assert.equal(noConsent.status, 400);
+});
