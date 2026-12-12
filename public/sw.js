@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v107-anti-nota-ganda';
+const CACHE_NAME = 'st-bp-v108-wib-ddmmyyyy';
 const APP_SHELL = [
   './',
   './index.html',

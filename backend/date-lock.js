@@ -67,13 +67,13 @@ export function checkDateOverlap(userId, startDate, endDate, excludeStId = null)
 }
 
 /**
- * Formats an ISO date string (YYYY-MM-DD) into dd/mm/yyyy for user-facing messages.
+ * Formats an ISO date string (YYYY-MM-DD) into DD-MM-YYYY for user-facing messages.
  */
 export function formatDateDMY(isoDate) {
   if (!isoDate || typeof isoDate !== 'string') return isoDate || '';
   const parts = isoDate.split('-');
   if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  return `${parts[2]}-${parts[1]}-${parts[0]}`;
 }
 
 /**

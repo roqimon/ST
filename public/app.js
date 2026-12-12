@@ -771,7 +771,7 @@ async function openOfflineOutboxModal(focusQueueId = null) {
                 <strong style="font-size:13px; color:#0f172a;">${fmtRp(displayAmount)}</strong>
               </div>
               <div style="font-size:11.5px; color:#475569; margin-top:2px;">
-                ${escapeHtml(meta.date || '-')}${meta.wo_number ? ' · WO ' + escapeHtml(meta.wo_number) : ''}${meta.st_number ? ' · ' + escapeHtml(meta.st_number) : (meta.is_non_st ? ' · Non-ST' : '')}
+                ${escapeHtml(formatDmy(meta.date))}${meta.wo_number ? ' · WO ' + escapeHtml(meta.wo_number) : ''}${meta.st_number ? ' · ' + escapeHtml(meta.st_number) : (meta.is_non_st ? ' · Non-ST' : '')}
               </div>
               ${meta.keterangan ? `<div style="font-size:11.5px; color:#64748b; margin-top:2px;">${escapeHtml(meta.keterangan)}</div>` : ''}
               <div style="font-size:11px; font-weight:700; color:${statusColor}; margin-top:4px;">${statusText}${item.error ? ' — ' + escapeHtml(item.error) : ''}</div>
@@ -1133,24 +1133,75 @@ function parseLocalIsoDate(dStr) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// ==================== WAKTU & TANGGAL: SELALU WIB (Asia/Jakarta) ====================
+// Semua tanggal/jam yang dilihat user memakai WIB, bukan zona HP dan bukan UTC.
+// DB menyimpan UTC (CURRENT_TIMESTAMP / toISOString), jadi timestamp dikonversi
+// saat ditampilkan; tanggal kalender (YYYY-MM-DD) tidak pernah digeser.
+const WIB_TZ = 'Asia/Jakarta';
+
+function getWibParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: WIB_TZ,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(date);
+  const out = {};
+  parts.forEach((p) => { if (p.type !== 'literal') out[p.type] = p.value; });
+  return out;
+}
+
+// Date yang field-nya = jam dinding WIB (aman untuk getMonth/getFullYear/getDate).
+function getWibNow() {
+  const p = getWibParts();
+  return new Date(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second));
+}
+
+function getWibTodayIso() {
+  const p = getWibParts();
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+// YYYY-MM-DD (atau ISO apa pun) -> DD-MM-YYYY
+function formatDmy(dStr) {
+  const s = String(dStr || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return s || '-';
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+// Timestamp UTC dari DB ('YYYY-MM-DD HH:MM:SS') -> 'DD-MM-YYYY HH:mm WIB'
+function formatWibTimestamp(raw, { withZone = true } = {}) {
+  const s = String(raw || '').trim();
+  if (!s) return '-';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return formatDmy(s);
+  let iso = s.replace(' ', 'T');
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?$/.test(iso)) iso += 'Z';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return s;
+  const p = getWibParts(d);
+  const stamp = `${p.day}-${p.month}-${p.year} ${p.hour}:${p.minute}`;
+  return withZone ? `${stamp} WIB` : stamp;
+}
+
 function formatFullDate(dStr) {
   const d = parseLocalIsoDate(dStr);
   if (!d) return dStr || '-';
-  return `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]} ${d.getFullYear()}`;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dayNames[d.getDay()]}, ${dd}-${mm}-${d.getFullYear()}`;
 }
 
 function formatShortDate(dStr) {
   const d = parseLocalIsoDate(dStr);
   if (!d) return '';
-  return `${d.getDate()} ${monthNamesShort[d.getMonth()]}`;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dd}-${mm}-${d.getFullYear()}`;
 }
 
 function getTodayDateStr() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getWibTodayIso();
 }
 
 const displayCategory = (cat) => (cat === 'Upah Perjalanan Dinas' ? 'UPD' : (cat || 'Lainnya'));
@@ -1724,7 +1775,7 @@ function renderHomeExpenseList() {
     <div ${actionAttr} style="background:${isOfflineItem ? '#fffdf5' : '#ffffff'}; border:1px ${isOfflineItem ? 'dashed #f59e0b' : 'solid var(--line)'}; border-radius:14px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; gap:10px; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
       <div style="min-width:0; flex:1;">
         <div style="font-size:13px; font-weight:750; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(exp.description || exp.category || 'Pengeluaran')}${offlineBadge}${lockedBadge}</div>
-        <div style="font-size:11px; color:var(--muted); margin-top:2px;">📅 ${escapeHtml(exp.date || '-')} • ${escapeHtml(exp.category || 'Lainnya')}${exp.wo_number ? ' • WO ' + escapeHtml(exp.wo_number) : ''}</div>
+        <div style="font-size:11px; color:var(--muted); margin-top:2px;">📅 ${escapeHtml(formatDmy(exp.date))} • ${escapeHtml(exp.category || 'Lainnya')}${exp.wo_number ? ' • WO ' + escapeHtml(exp.wo_number) : ''}</div>
       </div>
       <div style="font-size:13px; font-weight:800; color:var(--bp-orange-dark); white-space:nowrap;">${fmtRp(exp.amount || 0)}</div>
     </div>
@@ -1854,8 +1905,9 @@ async function loadStDetail(stId) {
   const stDateBadgeEl = document.getElementById('st-date-badge');
   if (stDateBadgeEl && !stDateBadgeEl.dataset.extendBound) {
     stDateBadgeEl.dataset.extendBound = '1';
-    let extendCalYear = new Date().getFullYear();
-    let extendCalMonth = new Date().getMonth();
+    const wibNow = getWibNow();
+    let extendCalYear = wibNow.getFullYear();
+    let extendCalMonth = wibNow.getMonth();
     let extendSelectedEnd = '';
     let extendOccupied = [];
     let extendPreview = null;
@@ -1928,11 +1980,7 @@ async function loadStDetail(stId) {
       }, 220);
     };
 
-    const fmtDmy = (iso) => {
-      if (!iso || typeof iso !== 'string') return '-';
-      const p = iso.split('-');
-      return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
-    };
+    const fmtDmy = (iso) => formatDmy(iso);
 
     const isOccupiedByOther = (iso) => {
       for (const r of extendOccupied) {
@@ -2382,8 +2430,7 @@ function populateDateDropdowns() {
   const chosenDate = currentVal || todayStr;
   if (quickDateInput) quickDateInput.value = chosenDate;
   if (quickDateLabel) {
-    const d = new Date(chosenDate);
-    quickDateLabel.textContent = `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+    quickDateLabel.textContent = `${dayNames[parseLocalIsoDate(chosenDate).getDay()]}, ${formatDmy(chosenDate)}`;
   }
 
   // Sinkronkan juga pilihan awal dropdown modal kamera & manual jika belum dipilih
@@ -2420,8 +2467,7 @@ function resetQuickDateToToday() {
   const quickDateLabel = document.getElementById('quick-date-label');
   if (quickDateInput) quickDateInput.value = todayStr;
   if (quickDateLabel) {
-    const d = new Date(todayStr);
-    quickDateLabel.textContent = `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+    quickDateLabel.textContent = `${dayNames[parseLocalIsoDate(todayStr).getDay()]}, ${formatDmy(todayStr)}`;
   }
   updateQuickWoTriggerLabel();
   updateQuickUpdShortcutsUI();
@@ -2555,20 +2601,20 @@ function renderInteractiveDatePicker() {
   const currentSelectedDay = currentDays.find(d => d.date === activeDate);
   const activeDeclaredInfo = window.getDeclaredDateInfo?.(activeDate);
   if (summaryDate && summaryTotal) {
-    const selD = new Date(activeDate);
+    const selD = parseLocalIsoDate(activeDate);
     if (activeDeclaredInfo) {
       const dayExps = (unassignedExpensesList || []).filter(e => e.date === activeDate);
       let totalExpense = 0;
       dayExps.forEach(e => totalExpense += (e.amount || 0));
 
-      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> <span style="font-size:10px; background:#fcf0dc; color:#96580a; border:1px solid #f5d08a; padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">🔒 Non-ST (${escapeHtml(activeDeclaredInfo.st_number || '')})</span>`;
+      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${formatDmy(activeDate)}</strong> <span style="font-size:10px; background:#fcf0dc; color:#96580a; border:1px solid #f5d08a; padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">🔒 Non-ST (${escapeHtml(activeDeclaredInfo.st_number || '')})</span>`;
       summaryTotal.textContent = fmtRp(totalExpense);
     } else if (currentSelectedDay) {
       const dayExps = allExpenses.filter(e => e.date === currentSelectedDay.date);
       let totalExpense = currentSelectedDay.upd_amount || 0;
       dayExps.forEach(e => totalExpense += e.amount);
 
-      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> ${currentSelectedDay.wo_number ? `<span style="color:var(--muted); font-size:11px;">(WO: ${escapeHtml(currentSelectedDay.wo_number)})</span>` : ''}`;
+      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${formatDmy(activeDate)}</strong> ${currentSelectedDay.wo_number ? `<span style="color:var(--muted); font-size:11px;">(WO: ${escapeHtml(currentSelectedDay.wo_number)})</span>` : ''}`;
       summaryTotal.textContent = fmtRp(totalExpense);
     } else {
       // Tanggal di luar ST (Non-ST / Staging)
@@ -2576,7 +2622,7 @@ function renderInteractiveDatePicker() {
       let totalExpense = 0;
       dayExps.forEach(e => totalExpense += (e.amount || 0));
 
-      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${selD.getDate()} ${monthNamesShort[selD.getMonth()]}</strong> <span style="font-size:10px; background:var(--bp-orange-soft); color:var(--bp-orange-dark); padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">Non-ST (Staging)</span>`;
+      summaryDate.innerHTML = `Terpilih: <strong>${dayNamesShort[selD.getDay()]}, ${formatDmy(activeDate)}</strong> <span style="font-size:10px; background:var(--bp-orange-soft); color:var(--bp-orange-dark); padding:1px 6px; border-radius:6px; font-weight:800; margin-left:4px;">Non-ST (Staging)</span>`;
       summaryTotal.textContent = fmtRp(totalExpense);
     }
   }
@@ -2736,10 +2782,9 @@ function selectQuickDate(dateStr) {
   const quickDateLabel = document.getElementById('quick-date-label');
   if (quickDateInput) quickDateInput.value = dateStr;
   
-  const d = new Date(dateStr);
   const isToday = dateStr === getTodayDateStr();
   if (quickDateLabel) {
-    quickDateLabel.textContent = `${dayNames[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+    quickDateLabel.textContent = `${dayNames[parseLocalIsoDate(dateStr).getDay()]}, ${formatDmy(dateStr)}`;
   }
 
   // Sinkronkan juga pilihan di modal kamera dan manual jika ada
@@ -3319,7 +3364,7 @@ function renderStHierarchy() {
     header.innerHTML = `
       <div class="date-header-left">
         ${chevronHtml}
-        <div class="date-badge">${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]}</div>
+        <div class="date-badge">${dayNames[d.getDay()]}, ${formatDmy(day.date)}</div>
       </div>
       <div class="date-right-box" style="display:flex; align-items:center;">
         <div class="date-total">${fmtRp(dayTotal)}</div>
@@ -3500,10 +3545,10 @@ function renderNonStHierarchy(list) {
 
     const card = document.createElement("div");
     card.className = `date-group has-tx ${isExpanded ? "expanded" : ""}`;
-    const date = new Date(dateStr + 'T00:00:00');
-    const dateLabel = Number.isNaN(date.getTime())
-      ? dateStr
-      : `${dayNames[date.getDay()]}, ${date.getDate()} ${monthNames[date.getMonth()]}`;
+    const date = parseLocalIsoDate(dateStr);
+    const dateLabel = date
+      ? `${dayNames[date.getDay()]}, ${formatDmy(dateStr)}`
+      : dateStr;
 
     const header = document.createElement("div");
     header.className = "date-group-header";
@@ -3581,8 +3626,8 @@ function updateCameraDateLabel(dateStr) {
   if (inp) inp.value = target;
 
   if (label) {
-    const d = new Date(target + 'T00:00:00');
-    label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+    const d = parseLocalIsoDate(target);
+    label.textContent = `${dayNamesShort[d.getDay()]}, ${formatDmy(target)}`;
   }
 
   const declaredInfo = window.getDeclaredDateInfo?.(target);
@@ -3689,8 +3734,8 @@ function updateManualDateLabel(dateStr) {
   if (inp) inp.value = target;
 
   if (label) {
-    const d = new Date(target + 'T00:00:00');
-    label.textContent = `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+    const d = parseLocalIsoDate(target);
+    label.textContent = `${dayNamesShort[d.getDay()]}, ${formatDmy(target)}`;
   }
 
   const declaredInfo = window.getDeclaredDateInfo?.(target);
@@ -3866,7 +3911,7 @@ function updateEditExpDateLabel(dateStr) {
   inp.value = target;
   const d = parseLocalIsoDate(target);
   label.textContent = d
-    ? `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`
+    ? `${dayNamesShort[d.getDay()]}, ${formatDmy(target)}`
     : target;
 
   syncEditUpdNotice();
@@ -4002,8 +4047,8 @@ window.openEditDayWoModal = function(dayId) {
 
   const d = parseLocalIsoDate(day.date);
   document.getElementById('modal-edit-wo-date-label').textContent = d
-    ? `Tanggal: ${dayNames[d.getDay()]}, ${d.getDate()} ${monthNames[d.getMonth()]} ${d.getFullYear()}`
-    : `Tanggal: ${day.date || '-'}`;
+    ? `Tanggal: ${dayNames[d.getDay()]}, ${formatDmy(day.date)}`
+    : `Tanggal: ${formatDmy(day.date)}`;
 
   document.getElementById('input-wo-number').value = day.wo_number || '';
   document.getElementById('input-wo-customer').value = day.customer || '';
@@ -4467,6 +4512,7 @@ function initSpeechRecognition() {
       const parser = window.STVoiceParser;
       const picked = parser
         ? parser.pickBestVoiceTranscript(finalClean, voiceLastAlternatives, {
+            todayStr: getTodayDateStr(),
             dailyRate: typeof getUpdDailyRate === 'function' ? getUpdDailyRate() : 79500,
             overnightRate: typeof getUpdOvernightRate === 'function' ? getUpdOvernightRate() : 132500
           })
@@ -7128,7 +7174,7 @@ function setupEventListeners() {
                 <div style="display:flex; align-items:center; gap:8px;">
                   ${reviewBulkMode ? `<input type="checkbox" class="review-bulk-cb" ${updChecked ? 'checked' : ''} style="width:18px; height:18px; accent-color:#ef4444; flex-shrink:0; cursor:pointer;" />` : ''}
                   <div>
-                    <div style="font-size:12px; font-weight:700; color:#0f172a;">${p.date}</div>
+                    <div style="font-size:12px; font-weight:700; color:#0f172a;">${formatDmy(p.date)}</div>
                     <div style="font-size:11px; color:#64748b;">${escapeHtml(p.job_description || (Number(p.upd_amount) === getUpdOvernightRate() ? 'Menginap' : 'Lokal'))}</div>
                   </div>
                 </div>
@@ -7398,7 +7444,7 @@ function setupEventListeners() {
         const date = btn.dataset.date;
         const currentWo = btn.dataset.wo || '';
         const dateLbl = document.getElementById('wo-picker-date-label');
-        if (dateLbl) dateLbl.textContent = `Tanggal: ${date} (Saat ini: ${currentWo || 'Tanpa WO'})`;
+        if (dateLbl) dateLbl.textContent = `Tanggal: ${formatDmy(date)} (Saat ini: ${currentWo || 'Tanpa WO'})`;
         const searchInp = document.getElementById('review-wo-picker-search');
         const listEl = document.getElementById('review-wo-picker-list');
         if (searchInp) searchInp.value = '';
@@ -7479,7 +7525,7 @@ function setupEventListeners() {
           dateInp.dispatchEvent(new Event('change'));
         }
         const dateLbl = document.getElementById('edit-exp-date-label');
-        if (dateLbl) dateLbl.textContent = date;
+        if (dateLbl) dateLbl.textContent = formatDmy(date);
         openModal('modal-edit-expense');
       };
     });
@@ -8642,8 +8688,8 @@ function renderStPickerList(sts) {
     const hasStart = isValidIsoDate(st.start_date);
     const hasEnd = isValidIsoDate(st.end_date);
     const dateRangeText = hasStart && hasEnd
-      ? `${st.start_date} s/d ${st.end_date}`
-      : (hasEnd ? `s/d ${st.end_date}` : (hasStart ? st.start_date : '-'));
+      ? `${formatDmy(st.start_date)} s/d ${formatDmy(st.end_date)}`
+      : (hasEnd ? `s/d ${formatDmy(st.end_date)}` : (hasStart ? formatDmy(st.start_date) : '-'));
     const durationText = !isDeclared && hasStart
       ? `Aktif ${Math.max(1, Math.ceil((Date.now() - new Date(st.start_date + 'T00:00:00').getTime()) / 86400000))} Hari`
       : (st.total_days ? `${st.total_days} Hari` : (isDeclared ? 'Selesai' : 'Aktif'));
@@ -8808,8 +8854,7 @@ function renderApprovalProgressBar(rawStatus, fallbackStatus = '') {
 
 function formatIsoShortId(iso) {
   if (!isValidIsoDate(iso)) return '-';
-  const d = new Date(`${iso}T00:00:00`);
-  return `${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+  return formatDmy(iso);
 }
 
 function getPengajuanDayCount(startIso, endIso) {
@@ -8959,7 +9004,7 @@ window.openPengajuanDetailSheet = function(pengajuanId) {
     item.transport_type ? { label: 'Transportasi', value: item.transport_type } : null,
     item.trip_type ? { label: 'Jenis Dinas', value: item.trip_type } : null,
     (item.synced_at || item.updated_at)
-      ? { label: 'Update Terakhir', value: String(item.synced_at || item.updated_at).replace('T', ' ').slice(0, 16) }
+      ? { label: 'Update Terakhir', value: formatWibTimestamp(item.synced_at || item.updated_at) }
       : null,
   ].filter(Boolean);
 
@@ -9158,8 +9203,8 @@ window.loadPengajuanEssDetail = async function(pengajuanId, forceRefresh = false
 };
 
 // ==================== MODULE: FORM PENGAJUAN ST ====================
-let pengajuanCalMonth = new Date().getMonth();
-let pengajuanCalYear = new Date().getFullYear();
+let pengajuanCalMonth = getWibNow().getMonth();
+let pengajuanCalYear = getWibNow().getFullYear();
 let pengajuanOccupiedRanges = [];
 let pengajuanDraftStorageKey = 'st_pengajuan_draft_v1';
 let pengajuanUpdManualOverride = false;
@@ -10137,7 +10182,7 @@ async function checkPengajuanEligibilityUI() {
 window.openPengajuanForm = async function(draftItem = null) {
   resetPengajuanFormFields(false);
   applyPengajuanEligibilityState({ allowed: true });
-  const now = new Date();
+  const now = getWibNow();
   pengajuanCalMonth = now.getMonth();
   pengajuanCalYear = now.getFullYear();
 
@@ -11569,21 +11614,6 @@ window.showAppNotice = showAppNotice;
 // ==================== ANTI NOTA GANDA ====================
 // Satu sheet dipakai dua jalur: peringatan awal setelah AI membaca nota, dan
 // penolakan server (409 DUPLICATE_RECEIPT) saat menyimpan.
-function formatDupDate(iso) {
-  const clean = String(iso || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}/.test(clean)) return clean || '-';
-  const [y, m, d] = clean.slice(0, 10).split('-').map(Number);
-  return `${d} ${monthNamesShort[m - 1] || ''} ${y}`;
-}
-
-function formatDupDateTime(raw) {
-  const clean = String(raw || '').trim().replace('T', ' ');
-  if (!/^\d{4}-\d{2}-\d{2}/.test(clean)) return clean || '-';
-  const datePart = formatDupDate(clean);
-  const timePart = clean.slice(11, 16);
-  return timePart ? `${datePart}, ${timePart}` : datePart;
-}
-
 function showDuplicateReceiptSheet(detail) {
   const backdrop = document.getElementById('modal-dup-nota');
   const info = detail || {};
@@ -11594,7 +11624,7 @@ function showDuplicateReceiptSheet(detail) {
   if (!backdrop) {
     // Fallback: tidak boleh memblokir penyimpanan hanya karena UI tidak ada.
     return Promise.resolve(window.confirm(
-      `${isFileMatch ? 'Nota ini sudah pernah diinput' : 'Nota serupa sudah ada'} (${formatDupDate(info.date)} · ${info.category || '-'} · ${fmtRp(info.amount || 0)}). Tetap simpan?`
+      `${isFileMatch ? 'Nota ini sudah pernah diinput' : 'Nota serupa sudah ada'} (${formatDmy(info.date)} · ${info.category || '-'} · ${fmtRp(info.amount || 0)}). Tetap simpan?`
     ));
   }
 
@@ -11622,12 +11652,12 @@ function showDuplicateReceiptSheet(detail) {
   }
   if (detailEl) {
     const rows = [
-      ['Tanggal', formatDupDate(info.date)],
+      ['Tanggal', formatDmy(info.date)],
       ['Kategori', info.category || '-'],
       ['Nominal', fmtRp(info.amount || 0)],
     ];
     if (info.st_number) rows.push(['Surat Tugas', info.st_number]);
-    if (info.created_at) rows.push(['Diinput', formatDupDateTime(info.created_at)]);
+    if (info.created_at) rows.push(['Diinput', formatWibTimestamp(info.created_at)]);
     rows.push(['Oleh', ownerLabel]);
     detailEl.innerHTML = rows.map(([label, value]) => `
       <div class="dup-nota-row">
@@ -11746,8 +11776,8 @@ function getStagingOpenStList() {
 
 function formatStagingCompactDate(dStr) {
   const d = parseLocalIsoDate(dStr);
-  if (!d) return dStr || '-';
-  return `${dayNamesShort[d.getDay()]}, ${d.getDate()} ${monthNamesShort[d.getMonth()]} ${d.getFullYear()}`;
+  if (!d) return formatDmy(dStr);
+  return `${dayNamesShort[d.getDay()]}, ${formatDmy(dStr)}`;
 }
 
 function fmtStagingPeriod(st) {
@@ -12306,11 +12336,7 @@ function syncStagingSelectAllState() {
 let periodAuditData = null;
 
 // Formatter lokal: formatDateDmy() di file ini berada di dalam scope fungsi lain.
-const periodAuditDate = (iso) => {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(String(iso))) return iso || '-';
-  const [y, m, d] = String(iso).slice(0, 10).split('-');
-  return `${d}/${m}/${y}`;
-};
+const periodAuditDate = (iso) => formatDmy(iso);
 
 function hidePeriodAuditBanner() {
   const banner = document.getElementById('period-audit-banner');
@@ -13129,7 +13155,7 @@ const restoreLastActivePage = () => {
 // ==================== MENU LEMBUR & ABSEN BP NET (MONTH-FIRST & INLINE UX) ====================
 const LEMBUR_MONTH_NAMES_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 let lemburMonth = (() => {
-  const now = new Date();
+  const now = getWibNow();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 })();
 let lemburSubTab = 'ready'; // 'ready' | 'all' | 'history'
