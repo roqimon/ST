@@ -520,9 +520,10 @@ window.compressReceiptImage = compressReceiptImage;
             ? `${latestUser.fullname} (${latestUser.nrp || latestUser.username})`
             : (latestUser.nrp || latestUser.username);
           const confirmed = await showAppConfirm({
-            title: 'Ganti Akun?',
-            message: `Keluar dari akun ${label} dan login dengan akun lain?`,
+            title: 'Keluar Akun',
+            message: `Keluar dari akun ${label}?`,
             tone: 'info',
+            danger: true,
             confirmText: 'Keluar',
             cancelText: 'Batal'
           });
@@ -6312,43 +6313,11 @@ function setupEventListeners() {
     if (persist) {
       try { localStorage.setItem('st_theme', preset.id); } catch {}
     }
-    const labelEl = document.getElementById('settings-theme-active-label');
-    if (labelEl) labelEl.textContent = preset.name;
-    document.querySelectorAll('#settings-theme-grid .theme-swatch-btn').forEach((btn) => {
-      const active = btn.dataset.themeId === preset.id;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    });
-  };
-
-  const renderThemePicker = () => {
-    const gridEl = document.getElementById('settings-theme-grid');
-    if (!gridEl) return;
-    const activeId = getSavedThemeId();
-    if (!gridEl.dataset.rendered) {
-      gridEl.innerHTML = THEME_PRESETS.map((preset) => {
-        const bg = preset.id === 'bp-official'
-          ? `linear-gradient(135deg, ${preset.primary} 0%, ${preset.secondary} 68%, ${preset.accentDot} 100%)`
-          : `linear-gradient(135deg, ${preset.primary} 0%, ${preset.secondary} 100%)`;
-        return `
-        <button type="button" class="theme-swatch-btn${preset.id === activeId ? ' active' : ''}" data-theme-id="${preset.id}" title="${preset.name}" aria-label="${preset.name}" aria-pressed="${preset.id === activeId ? 'true' : 'false'}" style="background:${bg};">
-          <span class="theme-swatch-check">✓</span>
-        </button>`;
-      }).join('');
-      gridEl.querySelectorAll('.theme-swatch-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          applyAppTheme(btn.dataset.themeId, true);
-        });
-      });
-      gridEl.dataset.rendered = '1';
-    }
-    applyAppTheme(activeId, false);
   };
 
   applyAppTheme(getSavedThemeId(), false);
 
   const renderSettingsPage = () => {
-    renderThemePicker();
     updateSettingsAccountCard(window.getStUser?.());
     fetch('/api/user/bp-account')
       .then((r) => (r.ok ? r.json() : null))
@@ -6368,19 +6337,6 @@ function setupEventListeners() {
     const overnightInput = document.getElementById('setting-upd-overnight');
     if (dailyInput) dailyInput.value = getUpdDailyRate().toLocaleString('id-ID');
     if (overnightInput) overnightInput.value = getUpdOvernightRate().toLocaleString('id-ID');
-
-    const stInfoEl = document.getElementById('settings-current-st-info');
-    const dlBtn = document.getElementById('btn-settings-download-st');
-    if (stInfoEl) {
-      if (currentSt && currentSt.id) {
-        const stNum = currentSt.st_number || `ST #${currentSt.id}`;
-        const stStatus = currentSt.status === 'closed' ? 'Closed' : 'Aktif';
-        stInfoEl.textContent = `ST Terbuka: ${stNum} (${stStatus})`;
-      } else {
-        stInfoEl.textContent = 'Belum ada ST yang terbuka di Rincian ST.';
-      }
-    }
-    if (dlBtn) dlBtn.disabled = !(currentSt && currentSt.id);
   };
 
   const setTopNavActive = (activeId) => {
@@ -6498,36 +6454,6 @@ function setupEventListeners() {
     }
   });
 
-  async function downloadStCsv(st) {
-    if (!st || !st.id) { void showAppNotice('Belum ada ST yang terbuka'); return; }
-    try {
-      const res = await fetch(`/api/st/${st.id}/export-csv`);
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        void showAppNotice(errText || `Gagal mengekspor CSV (HTTP ${res.status})`);
-        return;
-      }
-      const blob = await res.blob();
-      const disp = res.headers.get('Content-Disposition') || '';
-      const m = disp.match(/filename="?([^"]+)"?/i);
-      const safeNum = String(st.st_number || st.id).replace(/[\/\\]/g, '_');
-      const fileName = m ? m[1] : `Rekap_ST_${safeNum}.csv`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      void showAppNotice('Gagal mengekspor CSV: ' + (err.message || err));
-    }
-  }
-
-  document.getElementById('btn-settings-download-st')?.addEventListener('click', () => {
-    downloadStCsv(currentSt);
-  });
 
   document.querySelector('.brand-wrap')?.addEventListener('click', () => {
     showInlinePage('home');
@@ -7505,12 +7431,6 @@ function setupEventListeners() {
       container.appendChild(row);
     });
   };
-
-  // Ekspor Excel / CSV
-  document.getElementById('nav-tab-export')?.addEventListener('click', () => {
-    if (!currentSt) return;
-    downloadStCsv(currentSt);
-  });
 
   const btnCloseRekap = document.getElementById('btn-close-rekap');
   if (btnCloseRekap) btnCloseRekap.onclick = () => closeModal('modal-rekap');
