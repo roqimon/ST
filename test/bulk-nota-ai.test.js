@@ -41,7 +41,7 @@ test('hasil baca mengisi total + mode total, kategori, dan tanggal', () => {
   assert.match(body, /setSplitMode\('total'\)/, 'nota memuat total kuitansi, jadi mode total yang membagi rata');
   assert.match(body, /Nominal Total Nota/, 'label nominal harus ikut berubah');
   assert.match(body, /fillSplitTotal\(total\)/);
-  assert.match(body, /setSplitCat\(category\)/);
+  assert.match(body, /setSplitCat\(category, \{ fromScan: true \}\)/);
   assert.match(body, /const stayStart = checkIn \|\| date/, 'pembagian mulai dari check-in, bukan tanggal kwitansi');
   assert.match(body, /buildStayDates\(stayStart, nights\)/, 'nota N malam harus jadi N tanggal');
   assert.match(body, /__setSplitDates\?\.\(picked\)/);
@@ -52,6 +52,22 @@ test('nota N malam: tanggal = check-in + (N-1) hari, bukan N+1', () => {
   const body = sliceBetween(appJs, 'const buildStayDates = (startIso, nights)', 'const analyzeReceiptWithAI =');
   assert.match(body, /for \(let i = 0; i < count; i\+\+\)/, 'jumlah tanggal = jumlah malam');
   assert.match(body, /new Date\(Date\.UTC\(y, m - 1, d \+ i\)\)/, 'tanggal berurutan dari check-in');
+});
+
+test('keterangan otomatis: Catat Cepat mengisi kolom Keterangan dari nota', () => {
+  const body = sliceBetween(appJs, 'const analyzeReceiptWithAI = async (file', '// Peringatan dini: setelah AI selesai membaca');
+  assert.match(body, /const \{ total, category, date, label \} = result/, 'label harus ikut dibaca');
+  assert.match(body, /camNotesEl\.value = label/, 'kolom keterangan diisi otomatis');
+  assert.match(body, /cameraUserTouched\.notes/, 'tulisan user tidak boleh ditimpa');
+});
+
+test('keterangan otomatis: Bulk memakai label nota, bukan nama kategori', () => {
+  assert.match(appJs, /let splitAiLabel = null/);
+  const scan = sliceBetween(appJs, 'const analyzeSplitReceipt = async (file', 'const setSplitMode = (mode)');
+  assert.match(scan, /splitAiLabel = label \|\| null/);
+  assert.match(appJs, /keterangan: cat === 'Upah Perjalanan Dinas' \? 'UPD' : \(splitAiLabel \|\| cat\)/, 'keterangan baris = label nota');
+  assert.match(appJs, /\(splitAiLabel \|\| cat\)\s*\n\s*\}/, 'keterangan tiap baris split = label nota');
+  assert.match(appJs, /splitAiLabel = null/, 'label lama harus direset saat kategori diganti manual');
 });
 
 test('pembagian total tidak menghilangkan sisa pembulatan', () => {

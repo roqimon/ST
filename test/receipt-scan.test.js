@@ -257,4 +257,24 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
   const singleDay = await scanWith();
   assert.equal(singleDay.checkIn, null);
   assert.equal(singleDay.receiptDate, '2026-11-25');
+
+  // 16. Keterangan singkat (label): jenis pengeluaran menurut nota, bukan kategori.
+  AI_REPLY.label = 'Tol';
+  AI_REPLY.category = 'Taxi';
+  AI_REPLY.merchant = 'Jasa Marga';
+  AI_REPLY.receiptDate = '20-11-2026';
+  const tol = await scanWith();
+  assert.equal(tol.label, 'Tol', 'label dipakai apa adanya bila sesuai nota');
+
+  // 17. Label yang cuma mengulang kategori luas (Taxi/UPD) diganti merchant.
+  AI_REPLY.label = 'Taxi';
+  assert.equal((await scanWith()).label, 'Jasa Marga');
+
+  // 18. Label kotor dibersihkan; nominal / angka bukan keterangan.
+  AI_REPLY.label = '  "Tambal\nBan"  ';
+  assert.equal((await scanWith()).label, 'Tambal Ban');
+  AI_REPLY.label = 'Rp 50.000';
+  assert.equal((await scanWith()).label, null);
+  AI_REPLY.label = null;
+  assert.equal((await scanWith()).label, null);
 });

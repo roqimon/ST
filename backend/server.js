@@ -2981,6 +2981,29 @@ function normalizeReceiptCategory(rawCategory, merchant = '') {
   return null;
 }
 
+// Keterangan singkat dari nota ("Tol", "Parkir", "Tambal Ban"). Bukan nama
+// kategori: kategori BP hanya 6 pilihan, sementara Taxi menampung tol, parkir,
+// taksi, travel, tambal ban. Jangan pernah mengarang: kosong lebih baik.
+function normalizeReceiptLabel(raw, merchant = '', category = '') {
+  let text = String(raw ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+  if (!text || /^(null|undefined|none|-)$/i.test(text)) return null;
+  text = text.replace(/^["'`“”‘’\s]+|["'`“”‘’\s]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+  if (!text || !/[A-Za-z]/.test(text)) return null;
+  // Nominal/tanggal bukan keterangan.
+  if (/^rp?\s*[\d.,\s]+$/i.test(text) || /^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}$/.test(text)) return null;
+  const clipped = text.slice(0, 60).trim();
+  // Model kadang hanya mengulang kategori; simpan tetap boleh untuk kategori
+  // yang memang sudah spesifik (Hotel/Ticket/Fuel/Airport Tax), tapi bukan untuk
+  // Taxi/UPD yang cakupannya luas — di situ merchant lebih informatif.
+  const broadCategories = ['taxi', 'upah perjalanan dinas'];
+  if (broadCategories.includes(String(category || '').toLowerCase())
+      && clipped.toLowerCase() === String(category || '').toLowerCase()) {
+    const shortMerchant = String(merchant || '').replace(/\s{2,}/g, ' ').trim().slice(0, 60);
+    return shortMerchant || null;
+  }
+  return clipped;
+}
+
 function isValidIsoDate(str) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(str || ''))) return false;
   const [y, m, d] = str.split('-').map(Number);
@@ -3154,8 +3177,13 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Jumlah malam = selisih checkOut - checkIn dalam hari. Contoh: 20-11-2026 s/d 23-11-2026 = 3 malam (BUKAN 4). Tulis ke "nights".',
       '- Bila hanya tertulis jumlah malam (mis. "2 malam", "3 nights"), tulis angkanya ke "nights", isi "checkIn" bila tanggal mulai tercetak, dan biarkan "checkOut" null.',
       '- Untuk nota selain penginapan/sewa (struk kasir, tiket, BBM), set "checkIn": null, "nights": null dan "checkOut": null.',
+      'ATURAN KETERANGAN (label): tulis keterangan singkat 2-4 kata Bahasa Indonesia yang menjelaskan JENIS pengeluaran sesuai isi nota — bukan mengulang nama kategori, dan bukan nama merchant bila jenisnya sudah jelas.',
+      '- Contoh: nota tol -> "Tol"; karcis parkir -> "Parkir"; tambal ban -> "Tambal Ban"; cuci mobil -> "Cuci Mobil"; SPBU -> "BBM Pertalite" / "BBM Solar"; nota hotel -> "Hotel"; laundry -> "Laundry"; tiket kapal -> "Tiket Kapal"; taksi/grab/gojek -> "Taksi" / "Grab" / "Gojek"; makan/resto -> "Makan".',
+      '- Jangan mengarang nama tempat, rute, atau tujuan yang tidak tercetak di nota. Bila jenis pengeluarannya tidak jelas, pakai nama merchant yang tercetak (dipendekkan).',
+      '- Nota penginapan/sewa: label cukup "Hotel" (atau "Penginapan"/"Sewa Mobil"/"Kontrakan") tanpa jumlah malam.',
+      '- Maksimal 60 karakter, tanpa tanda kutip, tanpa nominal, tanpa tanggal.',
       'ATURAN ORIENTASI: foto nota bisa terkirim terbalik atau miring. Bila teks tidak tegak, putar dulu secara mental, lalu baca nominal dan tanggal dari orientasi yang benar.',
-      'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null", "checkIn": "YYYY-MM-DD atau null", "checkOut": "YYYY-MM-DD atau null", "nights": null}'
+      'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "label": "Keterangan singkat", "receiptDate": "YYYY-MM-DD atau null", "checkIn": "YYYY-MM-DD atau null", "checkOut": "YYYY-MM-DD atau null", "nights": null}'
     ].join('\n');
 
     const callVision = async (suffix = '') => {
@@ -3224,6 +3252,9 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
     const total = parseReceiptTotal(parsed?.total);
     const merchant = typeof parsed?.merchant === 'string' ? parsed.merchant.trim().slice(0, 100) : '';
     const category = normalizeReceiptCategory(parsed?.category, merchant);
+    // Keterangan singkat: jenis pengeluaran menurut nota, lalu diperbaiki bila
+    // isinya cuma pengulangan kategori.
+    const label = normalizeReceiptLabel(parsed?.label, merchant, category);
     const receiptDate = normalizeReceiptDate(parsed?.receiptDate);
     const checkOut = normalizeReceiptDate(parsed?.checkOut);
     const printedNights = Number(parsed?.nights);
@@ -3248,6 +3279,8 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       hasAmount: total ? true : parsed?.hasAmount !== false,
       category,
       merchant,
+      // Keterangan singkat untuk kolom Keterangan ("Tol", "Parkir", "Tambal Ban").
+      label,
       receiptDate: stayDate,
       // Nota penginapan/sewa: checkIn dipakai UI sebagai tanggal pertama pembagian.
       checkIn,

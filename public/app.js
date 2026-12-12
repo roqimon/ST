@@ -5763,6 +5763,8 @@ function setupEventListeners() {
       total: Number.isFinite(total) && total > 0 ? Math.round(total) : null,
       hasAmount: parsed?.hasAmount !== false,
       category: RECEIPT_AI_CATEGORIES.includes(parsed?.category) ? parsed.category : null,
+      // Keterangan singkat sesuai isi nota ("Tol", "Parkir", "Tambal Ban").
+      label: typeof parsed?.label === 'string' && parsed.label.trim() ? parsed.label.trim().slice(0, 60) : null,
       date: isIsoDay(parsed?.receiptDate) ? parsed.receiptDate : null,
       // Nota penginapan/sewa: malam pertama (check-in). Tanggal kwitansi bisa
       // jatuh di check-out, jadi pembagian tidak boleh mulai dari sana.
@@ -5770,6 +5772,19 @@ function setupEventListeners() {
       // Nota penginapan/sewa: jumlah malam untuk memecah total ke tiap tanggal.
       nights: Number.isSafeInteger(nights) && nights > 1 && nights <= 60 ? nights : null,
     };
+  };
+
+  // Bagian status "✨ Terbaca" tanpa duplikat: label nota sering sama dengan nama
+  // kategori (mis. "Hotel • Rp 800.000 • Hotel"). Urutan tetap, duplikat dibuang.
+  const scanStatusParts = (list) => {
+    const seen = new Set();
+    return (list || []).filter((value) => {
+      if (!value) return false;
+      const key = String(value).toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   };
 
   // Tanggal pembebanan untuk nota N malam: check-in + (N-1) hari berikutnya.
@@ -5949,10 +5964,27 @@ function setupEventListeners() {
         if (result.total) break;
       }
 
-      const { total, category, date } = result || { total: null, category: null, date: null };
+      const { total, category, date, label } = result || { total: null, category: null, date: null, label: null };
       const amountMissing = result ? result.hasAmount === false : false;
 
       if (total) fillAmount(total);
+
+      // Keterangan singkat dari nota ("Tol", "Parkir", "Tambal Ban"): isi otomatis
+      // hanya bila kolom masih kosong dan user belum mengetik. Bila sudah ada
+      // tulisan user, jangan ditimpa — tawarkan lewat chip.
+      const camNotesEl = document.getElementById('camera-notes-input');
+      if (label && camNotesEl) {
+        const currentNotes = camNotesEl.value.trim();
+        if (!currentNotes || !cameraUserTouched.notes) {
+          camNotesEl.value = label;
+          cameraUserTouched.notes = false;
+        } else if (currentNotes.toLowerCase() !== label.toLowerCase()) {
+          appendCameraAiHint(`✨ Pakai keterangan nota: ${label}`, () => {
+            camNotesEl.value = label;
+            cameraUserTouched.notes = false;
+          });
+        }
+      }
 
       if (category) {
         const currentCat = document.getElementById('camera-cat-select')?.value;
@@ -5983,12 +6015,12 @@ function setupEventListeners() {
       if (!total && !category && !date) {
         setStatus(`${docIcon} ${docLabel} kurang jelas (${sourceName}). Silakan lengkapi manual.`);
       } else if (!total && amountMissing) {
-        const readParts = [category, date ? formatShortDate(date) : null].filter(Boolean);
+        const readParts = scanStatusParts([label, category, date ? formatShortDate(date) : null]);
         setStatus(`📄 Dokumen ini tidak memuat nominal${readParts.length ? ` (terbaca: ${readParts.join(' • ')})` : ''}. Isi nominal manual.`);
       } else if (!total) {
-        setStatus(`✨ Terbaca: ${[category, date ? formatShortDate(date) : null].filter(Boolean).join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
+        setStatus(`✨ Terbaca: ${scanStatusParts([label, category, date ? formatShortDate(date) : null]).join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
       } else {
-        const summaryParts = [category, `Rp ${total.toLocaleString('id-ID')}`, date ? formatShortDate(date) : null].filter(Boolean);
+        const summaryParts = scanStatusParts([label, category, `Rp ${total.toLocaleString('id-ID')}`, date ? formatShortDate(date) : null]);
         setStatus(`✨ Terbaca: ${summaryParts.join(' • ')}`, 'success');
       }
     } catch (err) {
@@ -6832,6 +6864,9 @@ function setupEventListeners() {
   // Split & Bulk Input Modal
   let splitSelectedFile = null;
   let splitScanSeq = 0;
+  // Keterangan singkat hasil pembacaan nota ("Tol", "Parkir", "Tambal Ban").
+  // Dipakai sebagai keterangan semua baris; kosong = pakai nama kategori.
+  let splitAiLabel = null;
 
   const setSplitAiStatus = (msg, tone = 'neutral') => {
     const el = document.getElementById('split-ai-status');
@@ -6927,8 +6962,10 @@ function setupEventListeners() {
 
       const parsed = await requestReceiptScan(base64List);
       if (scanSeq !== splitScanSeq) return;
-      const { total, category, date, nights, checkIn } = normalizeReceiptScan(parsed);
+      const { total, category, date, nights, checkIn, label } = normalizeReceiptScan(parsed);
       const stayStart = checkIn || date;
+      // Keterangan untuk semua baris: jenis pengeluaran menurut nota, bukan nama kategori.
+      splitAiLabel = label || null;
       let statusHasOutsideNotice = false;
 
       if (total) {
@@ -6939,7 +6976,7 @@ function setupEventListeners() {
         if (amtLabel) amtLabel.textContent = 'Nominal Total Nota (Rp)';
         fillSplitTotal(total);
       }
-      if (category) setSplitCat(category);
+      if (category) setSplitCat(category, { fromScan: true });
       if (stayStart) {
         // Nota N malam: bebani check-in + (N-1) hari berikutnya, lalu total
         // dibagi N oleh updateSplitCalc. WO tiap tanggal diambil dari hari ST
@@ -6954,7 +6991,7 @@ function setupEventListeners() {
           // Tetap boleh disimpan sebagai Non-ST, tapi user harus tahu sebelum menekan Simpan.
           statusHasOutsideNotice = true;
           setSplitAiStatus(
-            `✨ Terbaca: Rp ${(total || 0).toLocaleString('id-ID')} • ${category || '-'} • ${formatShortDate(stayStart)}${nights > 1 ? ` • ${nights} malam` : ''} — ⚠️ ${outside.length} tanggal di luar periode ST (otomatis Non-ST).`,
+            `✨ Terbaca: ${scanStatusParts([label, `Rp ${(total || 0).toLocaleString('id-ID')}`, category, formatShortDate(stayStart), nights > 1 ? `${nights} malam` : null]).join(' • ')} — ⚠️ ${outside.length} tanggal di luar periode ST (otomatis Non-ST).`,
             'success'
           );
         }
@@ -6965,12 +7002,12 @@ function setupEventListeners() {
         return;
       }
       if (!total) {
-        const readParts = [category, date ? formatShortDate(date) : null].filter(Boolean);
+        const readParts = scanStatusParts([label, category, date ? formatShortDate(date) : null]);
         setSplitAiStatus(`✨ Terbaca: ${readParts.join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
         return;
       }
       const stayLabel = nights > 1 ? `${nights} malam` : null;
-      const summary = [`Rp ${total.toLocaleString('id-ID')}`, category, stayStart ? formatShortDate(stayStart) : null, stayLabel].filter(Boolean);
+      const summary = scanStatusParts([label, `Rp ${total.toLocaleString('id-ID')}`, category, stayStart ? formatShortDate(stayStart) : null, stayLabel]);
       const perDayLabel = nights > 1 ? ` — dibagi ${nights} malam${total % nights ? ' (sisa pembulatan di hari awal)' : ''}` : ' — total dibagi ke tanggal yang dipilih';
       // Status "di luar periode ST" sudah lebih informatif; jangan ditimpa.
       if (!statusHasOutsideNotice) setSplitAiStatus(`✨ Terbaca: ${summary.join(' • ')}${perDayLabel}.`, 'success');
@@ -7005,9 +7042,11 @@ function setupEventListeners() {
     btn.onclick = () => setSplitMode(btn.dataset.mode);
   });
 
-  const setSplitCat = (cat) => {
+  const setSplitCat = (cat, options = {}) => {
     const inp = document.getElementById('split-cat');
     if (inp) inp.value = cat;
+    // Ganti kategori manual = label nota lama ("Tol") tidak relevan lagi.
+    if (!options.fromScan) splitAiLabel = null;
     document.querySelectorAll('.split-cat-chip').forEach(btn => {
       btn.classList.toggle('is-selected', btn.dataset.cat === cat);
     });
@@ -7037,8 +7076,11 @@ function setupEventListeners() {
       if (preview) { preview.src = ''; preview.style.display = 'none'; }
       return;
     }
-    // Nota baru = nominal nota lama tidak berlaku lagi.
-    if (!options.skipScan) clearSplitTotalIfAiFilled();
+    // Nota baru = nominal & keterangan nota lama tidak berlaku lagi.
+    if (!options.skipScan) {
+      clearSplitTotalIfAiFilled();
+      splitAiLabel = null;
+    }
     if (label) label.textContent = splitSelectedFile.type === 'application/pdf' || /\.pdf$/i.test(splitSelectedFile.name || '')
       ? `📄 ${splitSelectedFile.name}`
       : splitSelectedFile.name;
@@ -7158,7 +7200,7 @@ function setupEventListeners() {
         wo_number: assignedWo,
         keterangan: cat === 'Upah Perjalanan Dinas'
           ? (amount >= 100000 ? 'UPD FULL' : 'UPD')
-          : cat
+          : (splitAiLabel || cat)
       });
     });
 
@@ -7166,7 +7208,7 @@ function setupEventListeners() {
       st_id: currentSt?.id || '',
       category: cat,
       splits_json: JSON.stringify(splits),
-      keterangan: cat === 'Upah Perjalanan Dinas' ? 'UPD' : cat,
+      keterangan: cat === 'Upah Perjalanan Dinas' ? 'UPD' : (splitAiLabel || cat),
     };
     const splitReceipt = (splitSelectedFile && cat !== 'Upah Perjalanan Dinas') ? splitSelectedFile : null;
 
