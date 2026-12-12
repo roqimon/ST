@@ -77,12 +77,19 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
   t.mock.restoreAll();
 
   let aiRequestBody = null;
+  let aiCallCount = 0;
+  // Antrean balasan buatan: kosong = pakai AI_REPLY. Dipakai untuk menguji
+  // balasan kosong (finish=length) yang harus diulang, bukan langsung 422.
+  let replyQueue = [];
   t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
     const url = new URL(input);
     if (url.origin === 'https://ai.test.invalid') {
+      aiCallCount += 1;
       aiRequestBody = JSON.parse(init.body);
+      const queued = replyQueue.shift();
+      const payload = queued || { content: JSON.stringify(AI_REPLY), finish: 'stop' };
       return new Response(JSON.stringify({
-        choices: [{ message: { content: JSON.stringify(AI_REPLY) }, finish_reason: 'stop' }],
+        choices: [{ message: { content: payload.content }, finish_reason: payload.finish }],
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     assert.equal(url.origin, 'https://apps.binapertiwi.co.id');
@@ -145,7 +152,36 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
   });
   assert.equal((await badDate.json()).receiptDate, null);
 
-  // 5. Tanpa consent tetap ditolak
+  // 5. Orientasi BUKAN urusan scan AI: hasil scan tidak lagi membawa `rotation`
+  // (deteksi orientasi punya endpoint sendiri berbasis OCR).
+  const scanWith = async () => {
+    const r = await realFetch(`${origin}/api/receipts/scan`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ imageBase64: tinyJpeg, mimeType: 'image/jpeg', consent: true }),
+    });
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+  assert.equal((await scanWith()).rotation, undefined);
+
+  // 6. Balasan kosong (kuota token habis untuk reasoning) diulang sekali,
+  // bukan langsung dianggap nota tidak terbaca.
+  const callsBefore = aiCallCount;
+  replyQueue = [{ content: '', finish: 'length' }, { content: JSON.stringify(AI_REPLY), finish: 'stop' }];
+  const retried = await scanWith();
+  assert.equal(retried.total, 1053420, 'percobaan kedua harus dipakai');
+  assert.equal(aiCallCount - callsBefore, 2, 'harus ada tepat satu percobaan ulang');
+  assert.match(aiRequestBody.messages[0].content[0].text, /balas hanya objek JSON/i, 'percobaan ulang memakai prompt tegas');
+
+  // 7. Dua kali kosong tetap gagal dengan pesan yang jelas
+  replyQueue = [{ content: '', finish: 'length' }, { content: '', finish: 'length' }];
+  const emptyTwice = await realFetch(`${origin}/api/receipts/scan`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ imageBase64: tinyJpeg, mimeType: 'image/jpeg', consent: true }),
+  });
+  assert.equal(emptyTwice.status, 422);
+
+  // 8. Tanpa consent tetap ditolak
   const noConsent = await realFetch(`${origin}/api/receipts/scan`, {
     method: 'POST', headers,
     body: JSON.stringify({ images: [tinyJpeg] }),

@@ -421,9 +421,13 @@
     let receiptName = '';
     let receiptType = '';
     if (receiptFile) {
-      const compressed = typeof window.compressReceiptImage === 'function'
-        ? await window.compressReceiptImage(receiptFile)
-        : receiptFile;
+      // prepareReceiptForUpload juga memutar foto yang miring/terbalik supaya
+      // nota yang tersimpan tegak (termasuk dari antrean offline).
+      const compressed = typeof window.prepareReceiptForUpload === 'function'
+        ? await window.prepareReceiptForUpload(receiptFile)
+        : (typeof window.compressReceiptImage === 'function'
+          ? await window.compressReceiptImage(receiptFile)
+          : receiptFile);
       processedBlob = compressed;
       receiptName = compressed?.name || receiptFile.name || 'receipt.jpg';
       receiptType = compressed?.type || receiptFile.type || 'image/jpeg';

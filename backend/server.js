@@ -11,6 +11,7 @@ import { readSession, createSession, revokeSession, isSessionActive, getOfflineK
 import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fetchPengajuanDetailFast, isBpOwner } from './bp-sync.js';
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
+import { detectReceiptOrientation } from './receipt-orientation.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -3056,6 +3057,20 @@ function normalizeReceiptDate(raw) {
   return null;
 }
 
+// Orientasi foto nota. Model kadang membaca angka walau gambar terbalik, tapi
+// foto yang diputar 90/270 derajat hampir selalu salah baca (terbukti: tiket
+// ferizy 1.053.420 terbaca 108.350 pada rotasi 270). Nilai = derajat searah
+// jarum jam yang dibutuhkan agar teks tegak.
+function normalizeReceiptRotation(raw) {
+  const text = String(raw ?? '').trim().toLowerCase();
+  if (!text || /^(null|undefined|none|-)$/i.test(text)) return 0;
+  // "90 derajat searah jarum jam" / "-90" / "270°"
+  const num = Number(text.replace(/[^0-9.-]/g, ''));
+  if (!Number.isFinite(num)) return 0;
+  const stepped = Math.round(num / 90) * 90;
+  return ((stepped % 360) + 360) % 360;
+}
+
 // Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
 app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
@@ -3110,48 +3125,72 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Untuk tiket/invoice: tanggal transaksi = Tanggal Pemesanan / tanggal pembelian / tanggal cetak (bukan jadwal keberangkatan atau masa berlaku).',
       '- KECUALI bila dokumen tidak mencantumkan tanggal pemesanan sama sekali (mis. E-Tiket check-in ferizy): pakai tanggal perjalanan / "Jadwal Yang Dipilih" / "Jadwal Masuk Pelabuhan (Check In)" sebagai receiptDate.',
       'ATURAN NOMINAL TIDAK ADA: set "hasAmount": false bila dokumen memang tidak mencantumkan harga sama sekali (contoh: E-Tiket/boarding pass/check-in yang hanya berisi kode booking dan jadwal). Set "hasAmount": true bila ada angka pembayaran apa pun.',
+      'ATURAN ORIENTASI: foto nota bisa terkirim terbalik atau miring. Bila teks tidak tegak, putar dulu secara mental, lalu baca nominal dan tanggal dari orientasi yang benar.',
       'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
     ].join('\n');
 
-    const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: DEEPSEEK_VISION_MODEL,
-        temperature: 0.1,
-        max_tokens: 4096,
-        reasoning_effort: 'low',
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              ...imageList.map((item) => ({ type: 'image_url', image_url: { url: `data:${safeMime};base64,${item}` } }))
-            ]
-          }
-        ]
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
+    const callVision = async (suffix = '') => {
+      const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: DEEPSEEK_VISION_MODEL,
+          temperature: 0.1,
+          // 4096 tidak cukup: pada foto miring model bisa menghabiskan seluruh
+          // kuota token untuk reasoning lalu membalas kosong (finish=length),
+          // yang dulu berakhir 422 "nota tidak terbaca jelas" padahal jelas.
+          max_tokens: 8192,
+          reasoning_effort: 'low',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt + suffix },
+                ...imageList.map((item) => ({ type: 'image_url', image_url: { url: `data:${safeMime};base64,${item}` } }))
+              ]
+            }
+          ]
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
 
-    if (!aiRes.ok) {
-      console.warn(`[ReceiptScan] Upstream HTTP ${aiRes.status}`);
+      if (!aiRes.ok) {
+        console.warn(`[ReceiptScan] Upstream HTTP ${aiRes.status}`);
+        return { httpError: true };
+      }
+
+      const data = await aiRes.json();
+      const rawText = data?.choices?.[0]?.message?.content || '';
+      const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+      const jsonMatch = stripped.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        const finishReason = data?.choices?.[0]?.finish_reason || 'unknown';
+        console.warn(`[ReceiptScan] Penyedia AI tidak mengembalikan hasil terstruktur (finish=${finishReason}).`);
+        return { empty: true, finish: finishReason };
+      }
+      try {
+        return { parsed: JSON.parse(jsonMatch[0]) };
+      } catch {
+        return { empty: true, finish: 'invalid-json' };
+      }
+    };
+
+    let outcome = await callVision();
+    // Satu percobaan ulang: balasan kosong hampir selalu soal kuota token,
+    // bukan nota yang tak terbaca, jadi jangan langsung bilang gagal.
+    if (outcome.empty) {
+      outcome = await callVision('\nPENTING: balas hanya objek JSON di atas, satu baris, tanpa penjelasan.');
+    }
+    if (outcome.httpError) {
       return res.status(502).json({ error: 'Gagal memindai nota saat ini. Silakan isi manual.' });
     }
-
-    const data = await aiRes.json();
-    const rawText = data?.choices?.[0]?.message?.content || '';
-    const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-    const jsonMatch = stripped.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      const finishReason = data?.choices?.[0]?.finish_reason || 'unknown';
-      console.warn(`[ReceiptScan] Penyedia AI tidak mengembalikan hasil terstruktur (finish=${finishReason}).`);
+    if (!outcome.parsed) {
       return res.status(422).json({ error: 'Nota tidak terbaca jelas. Silakan isi manual.' });
     }
-    const parsed = JSON.parse(jsonMatch[0]);
+    const parsed = outcome.parsed;
 
     const total = parseReceiptTotal(parsed?.total);
     const merchant = typeof parsed?.merchant === 'string' ? parsed.merchant.trim().slice(0, 100) : '';
@@ -3171,6 +3210,87 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   } catch {
     console.warn('[ReceiptScan] Gagal memproses respons penyedia AI.');
     return res.status(500).json({ error: 'Gagal membaca nota otomatis. Silakan isi manual.' });
+  }
+});
+
+// Deteksi orientasi foto nota. Sumber utama = OCR lokal (tesseract + sharp),
+// tanpa biaya AI dan bisa membedakan 0 vs 180 yang tidak bisa dibaca geometri.
+// Bila tesseract tidak tersedia di server, jatuh ke AI sebagai cadangan.
+app.post('/api/receipts/orientation', aiEndpointLimiter, async (req, res) => {
+  try {
+    if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman nota ke layanan AI diperlukan.' });
+
+    const cleanBase64Of = (value) => typeof value === 'string'
+      ? value.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim()
+      : '';
+    const image = cleanBase64Of(req.body?.imageBase64);
+    if (!image || image.length > 4.2 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Data gambar nota tidak valid atau terlalu besar.' });
+    }
+    const axis = ['horizontal', 'vertical'].includes(req.body?.axis) ? req.body.axis : 'unknown';
+
+    const local = await detectReceiptOrientation(Buffer.from(image, 'base64'), { axis });
+    if (local.available) {
+      return res.json({
+        success: true,
+        rotation: local.rotation,
+        method: 'ocr',
+        confidence: local.confidence,
+        scores: local.scores,
+      });
+    }
+
+    // Cadangan AI: hanya dipakai bila OCR lokal tidak ada di server.
+    if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemeriksaan orientasi tidak tersedia.' });
+    const apiKey = resolveDeepseekApiKey();
+    if (!apiKey) return res.status(503).json({ error: 'Pemeriksaan orientasi tidak tersedia.' });
+
+    const mode = req.body?.mode === 'flip' ? 'flip' : 'full';
+    const prompt = mode === 'flip'
+      ? [
+        'Lihat foto nota/struk ini. Tentukan hanya apakah teksnya terbalik.',
+        '- Teks tegak & bisa dibaca normal (kepala huruf di atas) = 0',
+        '- Teks terbalik 180 derajat (kepala huruf di bawah) = 180',
+        'Jangan menilai dari bisa-tidaknya Anda membaca; nilai arah kepala huruf.',
+        'Balas JSON murni: {"rotation": 0}'
+      ].join('\n')
+      : [
+        'Tugas Anda HANYA menentukan orientasi foto nota/struk ini.',
+        'Lihat arah baris-baris teks pada nota, bukan bisa-tidaknya Anda membacanya.',
+        '- Baris teks mendatar, kepala huruf di atas = 0',
+        '- Baris teks mendatar, kepala huruf di bawah (terbalik) = 180',
+        '- Baris teks vertikal, kepala huruf menghadap KIRI gambar = 90 (putar 90 derajat searah jarum jam agar tegak)',
+        '- Baris teks vertikal, kepala huruf menghadap KANAN gambar = 270 (putar 270 derajat searah jarum jam agar tegak)',
+        'Balas JSON murni: {"rotation": 0}'
+      ].join('\n');
+
+    const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: DEEPSEEK_VISION_MODEL,
+        temperature: 0,
+        max_tokens: 2048,
+        reasoning_effort: 'low',
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } }
+        ] }]
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!aiRes.ok) return res.status(502).json({ error: 'Gagal memeriksa orientasi nota.' });
+
+    const data = await aiRes.json();
+    const raw = data?.choices?.[0]?.message?.content || '';
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) return res.status(422).json({ error: 'Orientasi nota tidak terbaca.' });
+    let parsed = {};
+    try { parsed = JSON.parse(match[0]); } catch { return res.status(422).json({ error: 'Orientasi nota tidak terbaca.' }); }
+
+    return res.json({ success: true, rotation: normalizeReceiptRotation(parsed?.rotation), method: 'ai' });
+  } catch {
+    return res.status(500).json({ error: 'Gagal memeriksa orientasi nota.' });
   }
 });
 

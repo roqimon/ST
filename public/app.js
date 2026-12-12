@@ -244,6 +244,250 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
 }
 window.compressReceiptImage = compressReceiptImage;
 
+// Putar foto nota (derajat searah jarum jam) dan bakar hasilnya ke pixel.
+// Dipakai saat AI mendeteksi foto terbalik/miring: berkas yang diunggah ikut
+// tegak, jadi arsip, pratinjau, dan daftar pengeluaran tidak lagi menampilkan
+// nota miring — bukan cuma hasil baca AI yang dibetulkan.
+const rotateReceiptImage = (file, degrees, maxSide = 2000, quality = 0.9) => new Promise((resolve) => {
+  const raw = Number(degrees);
+  const deg = ((Math.round(raw / 90) * 90) % 360 + 360) % 360;
+  if (!file || !String(file.type || '').startsWith('image/') || !Number.isFinite(deg) || deg === 0) {
+    return resolve(file);
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return resolve(file);
+    const swap = deg === 90 || deg === 270;
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    const dw = Math.round(w * scale);
+    const dh = Math.round(h * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = swap ? dh : dw;
+    canvas.height = swap ? dw : dh;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return resolve(file);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((deg * Math.PI) / 180);
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+    canvas.toBlob((blob) => {
+      if (!blob) return resolve(file);
+      const baseName = (file.name || 'nota').replace(/\.[^.]+$/, '');
+      resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() }));
+    }, 'image/jpeg', quality);
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    resolve(file);
+  };
+  img.src = url;
+});
+window.rotateReceiptImage = rotateReceiptImage;
+
+// Ukur arah baris teks dari pixel: rasio variasi proyeksi baris vs kolom.
+// Nota bertulisan mendatar -> baris bergantian gelap/putih -> rasio > ~1.2.
+// Foto yang diputar 90/270 -> kolom yang bergantian -> rasio < ~0.6.
+// Dipakai sebagai pengaman: foto yang sudah tegak tidak ikut diputar AI.
+const measureTextDirection = (file, width = 160) => new Promise((resolve) => {
+  const fallback = 1;
+  if (!file || !String(file.type || '').startsWith('image/')) return resolve(fallback);
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    try {
+      const w = Math.max(8, Math.min(width, img.naturalWidth || width));
+      const h = Math.max(8, Math.round(((img.naturalHeight || width) / (img.naturalWidth || width)) * w));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return resolve(fallback);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const { data } = ctx.getImageData(0, 0, w, h);
+      const rows = new Float64Array(h);
+      const cols = new Float64Array(w);
+      for (let y = 0; y < h; y++) {
+        const base = y * w * 4;
+        for (let x = 0; x < w; x++) {
+          const i = base + x * 4;
+          const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          if (255 - lum > 90) { rows[y] += 1; cols[x] += 1; }
+        }
+      }
+      const variation = (arr) => {
+        let sum = 0;
+        for (let i = 0; i < arr.length; i++) sum += arr[i];
+        const mean = sum / arr.length;
+        if (mean <= 1e-6) return 0;
+        let sq = 0;
+        for (let i = 0; i < arr.length; i++) sq += (arr[i] - mean) ** 2;
+        return Math.sqrt(sq / arr.length) / mean;
+      };
+      const rv = variation(rows);
+      const cv = variation(cols);
+      resolve(rv / (cv + 1e-6));
+    } catch {
+      resolve(fallback);
+    }
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); resolve(fallback); };
+  img.src = url;
+});
+window.measureTextDirection = measureTextDirection;
+
+// Deteksi orientasi nota (sekali per File, hasilnya di-cache). Sumber utama OCR
+// lokal di server; AI hanya cadangan bila OCR tak tersedia. Dipakai dua tempat:
+// pratinjau Catat Cepat (untuk scan ulang) dan semua jalur unggah.
+const receiptOrientationCache = new WeakMap();
+
+const imageToJpegBase64 = (file, maxWidth = 1400, quality = 0.8) => new Promise((resolve) => {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    try {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const scale = Math.min(1, maxWidth / w);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return resolve('');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', quality).split(',')[1] || '');
+    } catch {
+      resolve('');
+    }
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); resolve(''); };
+  img.src = url;
+});
+
+async function requestReceiptOrientation(base64Data, axis = 'unknown') {
+  if (!base64Data) return 0;
+  const doFetch = window.stOffline?.fetchWithTimeout
+    ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 45000)
+    : fetch;
+  try {
+    const res = await doFetch('/api/receipts/orientation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: base64Data, consent: true, axis })
+    });
+    const parsed = await res.json().catch(() => ({}));
+    if (!res.ok || !parsed?.success) return 0;
+    return Number(parsed.rotation) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function detectReceiptRotation(file) {
+  const idle = { rotation: 0, axis: 'unknown' };
+  if (!file || !String(file.type || '').startsWith('image/')) return idle;
+  if (receiptOrientationCache.has(file)) return receiptOrientationCache.get(file);
+  const task = (async () => {
+    const ratio = await measureTextDirection(file);
+    const axis = ratio < 0.6 ? 'vertical' : ratio > 1.2 ? 'horizontal' : 'unknown';
+    const base64 = await imageToJpegBase64(file);
+    if (!base64) return { rotation: 0, axis };
+    let rotation = normalizeRotationValue(await requestReceiptOrientation(base64, axis));
+    // Hasil yang berlawanan dengan geometri diabaikan.
+    if (axis === 'horizontal' && (rotation === 90 || rotation === 270)) rotation = 0;
+    if (axis === 'vertical' && (rotation === 0 || rotation === 180)) rotation = 0;
+    return { rotation, axis };
+  })().catch(() => idle);
+  receiptOrientationCache.set(file, task);
+  return task;
+}
+
+// Semua jalur unggah memakai ini: foto diputar dulu bila perlu (supaya tampilan
+// nota di daftar pengeluaran tegak), lalu dikompres seperti biasa.
+async function prepareReceiptForUpload(file) {
+  if (!file || !String(file.type || '').startsWith('image/')) return compressReceiptImage(file);
+  try {
+    const { rotation } = await detectReceiptRotation(file);
+    const oriented = rotation ? await rotateReceiptImage(file, rotation) : file;
+    if (oriented && oriented !== file) receiptOrientationCache.set(oriented, Promise.resolve({ rotation: 0, axis: 'unknown' }));
+    return await compressReceiptImage(oriented);
+  } catch {
+    return compressReceiptImage(file);
+  }
+}
+window.detectReceiptRotation = detectReceiptRotation;
+window.prepareReceiptForUpload = prepareReceiptForUpload;
+
+// Tentukan & terapkan putaran foto nota secara otomatis.
+// Sumber putaran = OCR lokal di server (akurat 12/12 pada uji: 0/90/180/270,
+// termasuk nota landscape yang difoto terbalik). AI hanya cadangan bila OCR
+// tidak tersedia. Berkas yang sudah diputar dipakai ulang untuk scan DAN unggah,
+// jadi tampilan nota di daftar pengeluaran ikut tegak.
+// Mengembalikan { file, parsed, rotation }; file baru hanya bila putaran sah.
+async function autoOrientReceiptFile(file, parsed, deps = {}) {
+  const result = { file, parsed, rotation: 0 };
+  const buildImages = deps.buildImages;
+  const scanImages = deps.scanImages;
+  const detectRotation = deps.detectRotation;
+  const onStatus = typeof deps.onStatus === 'function' ? deps.onStatus : () => {};
+  const stillWanted = typeof deps.stillWanted === 'function' ? deps.stillWanted : () => true;
+  if (!file || !buildImages || !scanImages || !detectRotation) return result;
+
+  // Sumbu teks dari pixel: memberi tahu server cukup 2 rotasi (0/180 atau
+  // 90/270) dan menolak putaran yang salah sumbu.
+  let rotation = 0;
+  let axis = 'unknown';
+  try {
+    const detected = await detectRotation();
+    if (!stillWanted()) return result;
+    rotation = normalizeRotationValue(detected?.rotation);
+    axis = detected?.axis || 'unknown';
+    // Jangan percaya hasil yang berlawanan dengan geometri: teks mendatar tidak
+    // boleh diputar 90/270, dan sebaliknya.
+    if (axis === 'horizontal' && (rotation === 90 || rotation === 270)) rotation = 0;
+    if (axis === 'vertical' && (rotation === 0 || rotation === 180)) rotation = 0;
+  } catch {
+    return result; // deteksi gagal: biarkan foto apa adanya
+  }
+  if (!rotation) return result;
+
+  const rotated = await rotateReceiptImage(file, rotation);
+  if (!stillWanted()) return result;
+  if (!rotated || rotated === file) return result;
+
+  onStatus('🔄 Foto miring — diputar otomatis...');
+  result.file = rotated;
+  result.rotation = rotation;
+
+  // Baca ulang berkas yang sudah tegak supaya angka/tanggal dari orientasi benar.
+  try {
+    const parts = await buildImages(rotated, { maxWidth: 1400, quality: 0.8, maxBands: 3 });
+    if (!stillWanted()) return result;
+    const retried = await scanImages(parts.slice(0, 3));
+    if (!stillWanted()) return result;
+    if (retried) result.parsed = retried;
+  } catch {
+    /* scan ulang gagal: tetap pakai hasil scan pertama */
+  }
+  return result;
+}
+window.autoOrientReceiptFile = autoOrientReceiptFile;
+
+function normalizeRotationValue(value) {
+  const n = Number(value) || 0;
+  return ((Math.round(n / 90) * 90) % 360 + 360) % 360;
+}
+
 // Multi-User Session Interceptor
 (function initMultiUserAuth() {
   const origFetch = window.fetch.bind(window);
@@ -931,7 +1175,8 @@ async function submitExpenseRequest({ endpoint = '/api/expenses', fields = {}, r
     if (fields[k] !== undefined && fields[k] !== null) fd.append(k, String(fields[k]));
   });
   if (receiptFile) {
-    fd.append('receipt', await compressReceiptImage(receiptFile));
+    // prepareReceiptForUpload = putar bila perlu (agar nota di daftar tegak) + kompres
+    fd.append('receipt', await prepareReceiptForUpload(receiptFile));
   }
   const res = await fetch(endpoint, { method: 'POST', body: fd });
   if (!res.ok) {
@@ -943,7 +1188,7 @@ async function submitExpenseRequest({ endpoint = '/api/expenses', fields = {}, r
         Object.keys(retryFields).forEach((k) => {
           if (retryFields[k] !== undefined && retryFields[k] !== null) retryFd.append(k, String(retryFields[k]));
         });
-        if (receiptFile) retryFd.append('receipt', await compressReceiptImage(receiptFile));
+        if (receiptFile) retryFd.append('receipt', await prepareReceiptForUpload(receiptFile));
         const retryRes = await fetch(endpoint, { method: 'POST', body: retryFd });
         if (!retryRes.ok) {
           const retryErr = await retryRes.json().catch(() => ({}));
@@ -5879,6 +6124,14 @@ function setupEventListeners() {
             { aiWidth: 1800, aiQuality: 0.85, files: null },
           ];
       let result = null;
+      // Berkas kerja: bisa berganti bila AI mendeteksi foto miring.
+      let workingFile = file;
+      let rotationHandled = false;
+
+      // Deteksi orientasi dimulai SEKARANG supaya berjalan paralel dengan scan
+      // AI di bawah; hasilnya hanya dipakai bila foto memang perlu diputar.
+      const orientationTask = isPdfFile ? null : detectReceiptRotation(file);
+      orientationTask?.catch(() => {});
 
       for (let attempt = 0; attempt < plans.length; attempt++) {
         const plan = plans[attempt];
@@ -5901,7 +6154,7 @@ function setupEventListeners() {
         }
 
         const base64List = [];
-        const fileList = scanFiles || [file];
+        const fileList = scanFiles || [workingFile];
         // Server menerima maksimal 3 gambar per scan: bila ada 2 halaman,
         // tiap halaman dikirim utuh (1 potongan); 1 halaman boleh dipotong.
         const maxBands = fileList.length > 1 ? 1 : 3;
@@ -5919,7 +6172,35 @@ function setupEventListeners() {
         }
         const parsed = await requestReceiptScan(base64List);
         if (scanSeq !== cameraScanSeq) return;
-        result = normalizeReceiptScan(parsed);
+
+        // Koreksi orientasi otomatis. Deteksi dijalankan paralel dengan scan
+        // pertama (hasilnya hanya dipakai bila perlu memutar), lalu berkas yang
+        // sudah tegak dipakai untuk scan ulang DAN untuk unggah — jadi tampilan
+        // nota di daftar pengeluaran ikut tegak, bukan cuma angka hasil bacanya.
+        let effective = parsed;
+        if (!isPdfFile && !rotationHandled) {
+          rotationHandled = true;
+          const oriented = await autoOrientReceiptFile(workingFile, parsed, {
+            buildImages: (f, o) => buildAiImages(f, o),
+            scanImages: (list) => requestReceiptScan(list),
+            detectRotation: () => orientationTask,
+            onStatus: (msg) => setStatus(msg, 'loading'),
+            stillWanted: () => scanSeq === cameraScanSeq,
+          });
+          if (scanSeq !== cameraScanSeq) return;
+          if (oriented.file && oriented.file !== workingFile) {
+            workingFile = oriented.file;
+            selectedCameraFile = oriented.file;
+            const previewImg = document.getElementById('camera-img-preview');
+            if (previewImg) {
+              const previewUrl = URL.createObjectURL(oriented.file);
+              previewImg.onload = () => URL.revokeObjectURL(previewUrl);
+              previewImg.src = previewUrl;
+            }
+          }
+          if (oriented.parsed) effective = oriented.parsed;
+        }
+        result = normalizeReceiptScan(effective);
         if (result.total) break;
       }
 
@@ -6805,6 +7086,126 @@ function setupEventListeners() {
 
   // Split & Bulk Input Modal
   let splitSelectedFile = null;
+  let splitScanSeq = 0;
+
+  const setSplitAiStatus = (msg, tone = 'neutral') => {
+    const el = document.getElementById('split-ai-status');
+    if (!el) return;
+    if (tone === 'reset' || !msg) { el.style.display = 'none'; el.textContent = ''; return; }
+    const styles = {
+      loading: { bg: 'var(--bp-orange-light)', border: 'var(--bp-orange-border)', color: 'var(--bp-orange-deep)' },
+      success: { bg: '#f0fdf4', border: '#bbf7d0', color: '#166534' },
+      neutral: { bg: '#f8fafc', border: '#cbd5e1', color: '#334155' },
+    };
+    const st = styles[tone] || styles.neutral;
+    el.style.display = 'block';
+    el.style.background = st.bg;
+    el.style.borderColor = st.border;
+    el.style.color = st.color;
+    el.textContent = msg;
+  };
+
+  const fillSplitTotal = (value) => {
+    const el = document.getElementById('split-total');
+    if (!el || !(value > 0)) return;
+    el.value = formatNumberInputWithDots(String(value));
+    el.dispatchEvent(new Event('input'));
+  };
+
+  // Nota di Bulk Input dibaca AI persis seperti Catat Cepat: nominal total,
+  // kategori, dan tanggal diisi otomatis, sisanya tetap bisa diedit manual.
+  const analyzeSplitReceipt = async (file, sourceName) => {
+    splitScanSeq += 1;
+    const scanSeq = splitScanSeq;
+    if (!file) return;
+    const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (!String(file.type || '').startsWith('image/') && !isPdfFile) {
+      setSplitAiStatus('📄 File non-gambar terpasang. Isi nominal, kategori, dan tanggal manual.');
+      return;
+    }
+    if (!navigator.onLine) {
+      setSplitAiStatus('📡 Mode offline. Isi nominal, kategori, dan tanggal manual.');
+      return;
+    }
+    let activeSession = window.getStSession();
+    if (!activeSession?.aiEnabled && navigator.onLine) {
+      activeSession = await window.refreshStSessionMeta?.() || window.getStSession();
+    }
+    if (activeSession && activeSession.aiEnabled === false) {
+      setSplitAiStatus('🤖 Layanan AI sedang nonaktif. Isi nominal, kategori, dan tanggal manual.');
+      return;
+    }
+
+    setSplitAiStatus(isPdfFile ? '🤖 Membaca PDF nota dengan AI...' : '🤖 Membaca nota dengan AI...', 'loading');
+    try {
+      let fileList = [file];
+      if (isPdfFile) {
+        let pdfFiles = null;
+        for (const width of [2200, 1600, 1100]) {
+          try {
+            pdfFiles = await window.ReceiptPdfRender.receiptPageFiles(file, { maxWidth: width, quality: 0.92 });
+            if (scanSeq !== splitScanSeq) return;
+            if (pdfFiles?.length) break;
+          } catch (renderErr) {
+            console.warn(`Bulk: render halaman PDF gagal pada lebar ${width}:`, renderErr);
+            pdfFiles = null;
+          }
+        }
+        if (!pdfFiles?.length) {
+          setSplitAiStatus('📄 PDF tidak bisa dibuka di perangkat ini. Isi nominal, kategori, dan tanggal manual.');
+          return;
+        }
+        fileList = pdfFiles;
+      }
+
+      const maxBands = fileList.length > 1 ? 1 : 3;
+      const base64List = [];
+      for (const scanFile of fileList) {
+        const parts = await buildAiImages(scanFile, { maxWidth: 1400, quality: 0.8, maxBands });
+        for (const part of parts) {
+          if (base64List.length >= 3) break;
+          base64List.push(part);
+        }
+        if (scanSeq !== splitScanSeq) return;
+      }
+
+      const parsed = await requestReceiptScan(base64List);
+      if (scanSeq !== splitScanSeq) return;
+      const { total, category, date } = normalizeReceiptScan(parsed);
+
+      if (total) {
+        // Nota memuat total kuitansi, jadi mode "total" yang membagi rata ke
+        // tanggal terpilih — bukan nominal per hari yang akan terlipat.
+        setSplitMode('total');
+        const amtLabel = document.getElementById('split-amount-label');
+        if (amtLabel) amtLabel.textContent = 'Nominal Total Nota (Rp)';
+        fillSplitTotal(total);
+      }
+      if (category) setSplitCat(category);
+      if (date) {
+        window.__gotoSplitMonth?.(date);
+        window.__setSplitDates?.([date]);
+      }
+
+      if (!total && !category && !date) {
+        setSplitAiStatus(`📷 ${isPdfFile ? 'PDF' : 'Nota'} kurang jelas (${sourceName}). Lengkapi manual.`);
+        return;
+      }
+      if (!total) {
+        const readParts = [category, date ? formatShortDate(date) : null].filter(Boolean);
+        setSplitAiStatus(`✨ Terbaca: ${readParts.join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
+        return;
+      }
+      const summary = [`Rp ${total.toLocaleString('id-ID')}`, category, date ? formatShortDate(date) : null].filter(Boolean);
+      setSplitAiStatus(`✨ Terbaca: ${summary.join(' • ')} — total dibagi ke tanggal yang dipilih.`, 'success');
+    } catch (err) {
+      if (scanSeq !== splitScanSeq) return;
+      const rawMsg = String(err?.message || '');
+      const isNetworkError = /failed to fetch|network|load failed|offline|timeout|abort|terlalu lama/i.test(rawMsg);
+      const reason = isNetworkError ? 'Koneksi ke layanan AI gagal / sinyal hilang' : (rawMsg || 'Nota tidak terbaca');
+      setSplitAiStatus(`📷 ${reason}. Silakan isi manual.`);
+    }
+  };
 
   const setSplitMode = (mode) => {
     const inp = document.getElementById('split-mode');
@@ -6849,11 +7250,13 @@ function setupEventListeners() {
     };
   });
 
-  const handleSplitFileChange = (file) => {
+  const handleSplitFileChange = (file, options = {}) => {
     splitSelectedFile = file || null;
     const label = document.getElementById('split-nota-label');
     const preview = document.getElementById('split-img-preview');
     if (!splitSelectedFile) {
+      splitScanSeq += 1;
+      setSplitAiStatus('', 'reset');
       if (label) label.textContent = 'Belum ada foto nota';
       if (preview) { preview.src = ''; preview.style.display = 'none'; }
       return;
@@ -6872,6 +7275,9 @@ function setupEventListeners() {
       preview.src = '';
       preview.style.display = 'none';
     }
+    // Langsung dibaca AI tanpa dialog tambahan, sama seperti Catat Cepat.
+    // Berkas yang diwarisi dari Catat Cepat sudah pernah dibaca, jadi dilewati.
+    if (!options.skipScan) void analyzeSplitReceipt(splitSelectedFile, 'Bulk');
   };
 
   document.getElementById('btn-split-nota-camera').onclick = () => {
@@ -6896,6 +7302,8 @@ function setupEventListeners() {
 
   window.__initBulkPaneFresh = ({ syncFromQuick = false } = {}) => {
     setSplitMode('bulk');
+    splitScanSeq += 1;
+    setSplitAiStatus('', 'reset');
     const quickCat = document.getElementById('camera-cat-select')?.value;
     const initialCat = (syncFromQuick && cameraUserTouched?.category && quickCat) ? quickCat : 'Hotel';
     setSplitCat(initialCat);
@@ -6912,7 +7320,7 @@ function setupEventListeners() {
     if (camFileInp) camFileInp.value = '';
     if (galFileInp) galFileInp.value = '';
     if (docFileInp) docFileInp.value = '';
-    handleSplitFileChange(syncFromQuick && selectedCameraFile ? selectedCameraFile : null);
+    handleSplitFileChange(syncFromQuick && selectedCameraFile ? selectedCameraFile : null, { skipScan: Boolean(syncFromQuick && selectedCameraFile) });
   };
 
   const navTabSplit = document.getElementById('nav-tab-split');
@@ -7758,7 +8166,7 @@ function setupEventListeners() {
       formData.append('st_id', document.getElementById('edit-exp-st-select')?.value || '');
 
       if (editExpSelectedFile) {
-        formData.append('receipt', await compressReceiptImage(editExpSelectedFile));
+        formData.append('receipt', await prepareReceiptForUpload(editExpSelectedFile));
       }
 
       let res = await fetch(`/api/expenses/${activeEditingExpenseId}`, {
@@ -11157,6 +11565,28 @@ function renderSplitDaysList() {
     renderWoCards();
   };
 
+  // Dipakai jalur AI (Bulk Input): pilih tanggal & pindah bulan tanpa klik manual.
+  window.__setSplitDates = (isos) => {
+    const list = (isos || []).filter((iso) => /^\d{4}-\d{2}-\d{2}$/.test(String(iso)));
+    if (!list.length) return;
+    selectedIsos.clear();
+    list.forEach((iso) => selectedIsos.add(iso));
+    rangeStart = null;
+    rangeEnd = null;
+    pendingRangeStartIso = null;
+    renderSplitCalendar();
+    renderWoCards();
+    updateSplitCalc();
+  };
+  window.__gotoSplitMonth = (iso) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return;
+    const d = new Date(`${iso}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return;
+    splitCalYear = d.getFullYear();
+    splitCalMonth = d.getMonth();
+    renderSplitCalendar();
+  };
+
   renderSplitCalendar();
   renderWoCards();
 }
@@ -11725,7 +12155,11 @@ window.showDuplicateReceiptSheet = showDuplicateReceiptSheet;
 async function computeReceiptSha256(file) {
   try {
     if (!file || !window.crypto?.subtle) return '';
-    const blob = typeof compressReceiptImage === 'function' ? await compressReceiptImage(file) : file;
+    // Hash harus dihitung dari byte yang benar-benar diunggah, termasuk putaran
+    // otomatis: pakai jalur siap-unggah yang sama.
+    const blob = typeof prepareReceiptForUpload === 'function'
+      ? await prepareReceiptForUpload(file)
+      : (typeof compressReceiptImage === 'function' ? await compressReceiptImage(file) : file);
     const buffer = await blob.arrayBuffer();
     const digest = await window.crypto.subtle.digest('SHA-256', buffer);
     return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
