@@ -5934,6 +5934,111 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
   box-shadow: 0 6px 16px rgba(220, 38, 38, 0.22);
 }
 
+/* ===== Sheet Nota Ganda (konfirmasi ketik "lanjut") ===== */
+.dup-nota-card {
+  max-width: 372px;
+  text-align: left;
+}
+
+.dup-nota-card .app-dialog-icon {
+  margin-left: 0;
+}
+
+.dup-nota-card .app-dialog-title {
+  font-size: 17px;
+}
+
+.dup-nota-detail {
+  margin-top: 14px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.dup-nota-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.dup-nota-row + .dup-nota-row {
+  border-top: 1px solid #e8eef5;
+}
+
+.dup-nota-row dt {
+  color: #64748b;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.dup-nota-row dd {
+  margin: 0;
+  color: #0f172a;
+  font-weight: 750;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.dup-nota-amount {
+  color: #b45309;
+}
+
+.dup-nota-label {
+  display: block;
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.dup-nota-label b {
+  color: #0f172a;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+}
+
+.dup-nota-input {
+  width: 100%;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  padding: 0 14px;
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  color: #0f172a;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dup-nota-input:focus {
+  border-color: var(--accent, #0058a8);
+  box-shadow: 0 0 0 3px var(--accent-glow-sm, rgba(0, 88, 168, 0.14));
+}
+
+.dup-nota-input.is-ready {
+  border-color: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.14);
+}
+
+.dup-nota-card .app-dialog-actions {
+  margin-top: 14px;
+}
+
+.dup-nota-card .app-dialog-btn:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
 /* ===== Modern ST Picker (staging) ===== */
 .staging-select-wrap.is-modern { display: block; }
 .staging-st-picker-btn {

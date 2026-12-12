@@ -405,6 +405,7 @@
       status: res.status,
       transient: isTransientStatus(res.status),
       code: errData.code || '',
+      detail: errData.detail || null,
       error: errData.error || `Gagal mengirim data (HTTP ${res.status}).`,
     };
   }
@@ -492,12 +493,26 @@
       }
 
       if (!result.transient && result.status >= 400 && result.status < 500) {
-        await deleteOutboxRecord(item.id, session);
-        notifyListeners({ type: 'outbox-updated' });
         const valErr = new Error(result.error);
         valErr.isValidationError = true;
         valErr.code = result.code || '';
         valErr.status = result.status;
+        valErr.detail = result.detail || null;
+
+        // Nota ganda bukan kesalahan permanen: antrean disimpan supaya user
+        // bisa memutuskan "tetap simpan" atau "batalkan" saat membuka aplikasi.
+        if (result.code === 'DUPLICATE_RECEIPT') {
+          item.status = 'needs_review';
+          item.error = result.error;
+          item.duplicateDetail = result.detail || null;
+          item.updatedAt = Date.now();
+          await putOutboxRecord(item, session);
+          notifyListeners({ type: 'outbox-updated' });
+          throw valErr;
+        }
+
+        await deleteOutboxRecord(item.id, session);
+        notifyListeners({ type: 'outbox-updated' });
         throw valErr;
       }
 
@@ -576,8 +591,9 @@
             break;
           }
           if (!result.transient && result.status >= 400 && result.status < 500) {
-            item.status = 'failed';
+            item.status = result.code === 'DUPLICATE_RECEIPT' ? 'needs_review' : 'failed';
             item.error = result.error;
+            if (result.detail) item.duplicateDetail = result.detail;
             item.updatedAt = Date.now();
             await putOutboxRecord(item, session);
             notifyListeners({ type: 'outbox-updated' });
@@ -628,6 +644,23 @@
     if (!target) return { synced: 0, remaining: items.length };
     target.status = 'pending';
     target.error = '';
+    target.nextRetryAt = 0;
+    target.updatedAt = Date.now();
+    await putOutboxRecord(target, session);
+    notifyListeners({ type: 'outbox-updated' });
+    return flushOutbox({ manual: true });
+  }
+
+  // User memilih "tetap simpan" untuk nota yang ditolak server sebagai ganda.
+  async function ackDuplicateOutboxItem(id) {
+    const session = activeSession();
+    const items = await getOutboxItems(session);
+    const target = items.find((it) => it.id === id);
+    if (!target) return { synced: 0, remaining: items.length };
+    target.fields = { ...(target.fields || {}), allow_duplicate: '1' };
+    target.status = 'pending';
+    target.error = '';
+    target.duplicateDetail = null;
     target.nextRetryAt = 0;
     target.updatedAt = Date.now();
     await putOutboxRecord(target, session);
@@ -764,6 +797,7 @@
     getOutboxItems,
     removeOutboxItem,
     retryOutboxItem,
+    ackDuplicateOutboxItem,
     getPendingForSt,
     toVirtualExpenses,
     subscribe,

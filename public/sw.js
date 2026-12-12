@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v106-settings-clean';
+const CACHE_NAME = 'st-bp-v107-anti-nota-ganda';
 const APP_SHELL = [
   './',
   './index.html',

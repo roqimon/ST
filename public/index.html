@@ -17,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261212_st19" />
-  <link rel="stylesheet" href="surat-tugas.css?v=20261212_st19" />
+  <link rel="stylesheet" href="style.css?v=20261212_dup1" />
+  <link rel="stylesheet" href="surat-tugas.css?v=20261212_dup1" />
 </head>
 <body>
 
@@ -1778,6 +1778,22 @@
   </div>
 </div>
 
+<!-- ==================== MODAL NOTA GANDA (KONFIRMASI KETIK "LANJUT") ==================== -->
+<div class="modal-backdrop app-dialog-backdrop" id="modal-dup-nota" role="dialog" aria-modal="true" aria-labelledby="dup-nota-title" aria-describedby="dup-nota-message" style="display:none;">
+  <div class="app-dialog-card dup-nota-card">
+    <div class="app-dialog-icon" id="dup-nota-icon" data-tone="warning" aria-hidden="true"></div>
+    <h3 class="app-dialog-title" id="dup-nota-title">Nota sudah pernah diinput</h3>
+    <p class="app-dialog-message" id="dup-nota-message"></p>
+    <div class="dup-nota-detail" id="dup-nota-detail"></div>
+    <label class="dup-nota-label" for="dup-nota-input">Ketik <b>lanjut</b> untuk tetap menyimpan</label>
+    <input type="text" id="dup-nota-input" class="dup-nota-input" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="lanjut" />
+    <div class="app-dialog-actions">
+      <button type="button" class="app-dialog-btn app-dialog-btn--secondary" id="dup-nota-cancel">Batal</button>
+      <button type="button" class="app-dialog-btn app-dialog-btn--primary" id="dup-nota-confirm" disabled>Tetap Simpan</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL PILIHAN UPD CEPAT -->
 <div class="modal-backdrop upd-popup-backdrop" id="modal-quick-upd" style="display:none;">
   <div class="upd-popup-card">
@@ -1864,9 +1880,9 @@
   </div>
 </div>
 
-<script src="offline-expenses.js?v=20261210_sec1"></script>
+<script src="offline-expenses.js?v=20261212_dup1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
 <script src="receipt-pdf-render.js?v=20261212_st19"></script>
-<script src="app.js?v=20261212_st19"></script>
+<script src="app.js?v=20261212_dup1"></script>
 </body>
 </html>

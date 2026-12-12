@@ -2827,6 +2827,96 @@ function renameReceiptFile(file, { userId, date, category, amount }) {
   }
 }
 
+// ==================== Anti nota ganda (sidik jari file) ====================
+const RECEIPT_HASH_RE = /^[a-f0-9]{64}$/;
+
+function normalizeReceiptHash(value) {
+  const clean = String(value || '').trim().toLowerCase();
+  return RECEIPT_HASH_RE.test(clean) ? clean : '';
+}
+
+function sha256OfFile(filePath) {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return '';
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  } catch (_) {
+    return '';
+  }
+}
+
+function isDuplicateAckRequested(body) {
+  const raw = body ? body.allow_duplicate : undefined;
+  return raw === true || raw === 1 || raw === '1' || raw === 'true';
+}
+
+function formatRupiahServer(value) {
+  return `Rp ${Math.round(Number(value) || 0).toLocaleString('id-ID')}`;
+}
+
+// `hash` = sidik jari isi nota (lintas akun). `date/category/amount` = jaring
+// kedua untuk nota yang difoto ulang (hash berbeda) atau hasil import BP.
+function findDuplicateReceipt({ hash, userId, date, category, amount, excludeId }) {
+  const cleanHash = normalizeReceiptHash(hash);
+  const exclude = Number(excludeId) > 0 ? Number(excludeId) : 0;
+  const baseSelect = `
+    SELECT e.id, e.user_id, e.date, e.category, e.amount, e.created_at, e.st_id,
+           COALESCE(u.fullname, '') AS owner_name,
+           COALESCE(s.st_number, '') AS st_number
+    FROM expenses e
+    LEFT JOIN users u ON u.id = e.user_id
+    LEFT JOIN surat_tugas s ON s.id = e.st_id AND s.user_id = e.user_id
+  `;
+  let row = null;
+  let matchType = '';
+
+  if (cleanHash) {
+    row = db.prepare(`${baseSelect}
+      WHERE e.receipt_hash = ? AND (? = 0 OR e.id <> ?)
+      ORDER BY e.id ASC LIMIT 1
+    `).get(cleanHash, exclude, exclude);
+    if (row) matchType = 'file';
+  }
+
+  const cleanDate = String(date || '').trim();
+  const cleanCategory = String(category || '').trim();
+  const cleanAmount = Math.round(Number(amount) || 0);
+  if (!row && isValidIsoDate(cleanDate) && cleanCategory && cleanAmount > 0) {
+    row = db.prepare(`${baseSelect}
+      WHERE e.user_id = ? AND e.date = ?
+        AND LOWER(TRIM(e.category)) = LOWER(TRIM(?)) AND e.amount = ?
+        AND (? = 0 OR e.id <> ?)
+      ORDER BY e.id ASC LIMIT 1
+    `).get(userId, cleanDate, cleanCategory, cleanAmount, exclude, exclude);
+    if (row) matchType = 'similar';
+  }
+
+  if (!row) return null;
+  return {
+    match_type: matchType,
+    expense_id: Number(row.id),
+    date: row.date || '',
+    category: row.category || '',
+    amount: Number(row.amount) || 0,
+    st_number: row.st_number || '',
+    created_at: row.created_at || '',
+    owner_id: Number(row.user_id) || 0,
+    owner_name: row.owner_name || '',
+    is_own: Number(row.user_id) === Number(userId),
+  };
+}
+
+function buildDuplicateReceiptPayload(dup) {
+  const owner = dup.is_own ? 'akun kamu' : `akun ${dup.owner_name || 'lain'}`;
+  const label = dup.match_type === 'file'
+    ? 'Nota ini sudah pernah diinput'
+    : 'Nota dengan tanggal, kategori, dan nominal yang sama sudah ada';
+  return {
+    error: `${label} (${formatDateDMY(dup.date)} · ${dup.category} · ${formatRupiahServer(dup.amount)} · ${owner}).`,
+    code: 'DUPLICATE_RECEIPT',
+    detail: dup,
+  };
+}
+
 const DEEPSEEK_KEY_PATH = path.join(ROOT_DIR, '.deepseek-key');
 const EXTERNAL_AI_ENABLED = process.env.ALLOW_EXTERNAL_AI === '1';
 const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
@@ -3191,6 +3281,20 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
 });
 
 // Single Expense Add (Bisa tanpa st_id / unassigned staging)
+app.post('/api/expenses/receipt-check', (req, res) => {
+  const userId = req.authUserId;
+  const { hash, date, category, amount, exclude_id } = req.body || {};
+  const detail = findDuplicateReceipt({
+    hash: normalizeReceiptHash(hash),
+    userId,
+    date,
+    category,
+    amount,
+    excludeId: Number(exclude_id) > 0 ? Number(exclude_id) : 0,
+  });
+  res.json({ duplicate: Boolean(detail), detail });
+});
+
 app.post('/api/expenses', upload.single('receipt'), (req, res) => {
   const userId = req.authUserId;
   const cleanupTempUpload = () => {
@@ -3314,11 +3418,35 @@ app.post('/api/expenses', upload.single('receipt'), (req, res) => {
       if (updRule.reminder) updNotice = updRule;
     }
 
+    // Anti nota ganda: hanya untuk nota yang membawa file. Pemeriksaan dilakukan
+    // di dalam transaksi (BEGIN IMMEDIATE) supaya tidak ada celah dua request
+    // menyisipkan nota yang sama secara bersamaan.
+    let receiptHash = '';
+    let duplicateOfId = null;
+    if (req.file) {
+      receiptHash = sha256OfFile(req.file.path);
+      const dup = findDuplicateReceipt({
+        hash: receiptHash,
+        userId,
+        date: cleanDate,
+        category: cleanCategory,
+        amount: cleanAmount,
+      });
+      if (dup) {
+        if (!isDuplicateAckRequested(req.body)) {
+          db.exec('ROLLBACK;');
+          cleanupTempUpload();
+          return res.status(409).json(buildDuplicateReceiptPayload(dup));
+        }
+        duplicateOfId = dup.expense_id;
+      }
+    }
+
     receipt_path = req.file ? renameReceiptFile(req.file, { userId, date: cleanDate, category: cleanCategory, amount: cleanAmount }) : '';
     const insResult = db.prepare(`
-      INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_manual_non_st)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, parsedStId, parsedDailyPlanId, cleanDate, cleanCategory, cleanAmount, keterangan || '', wo_number || '', receipt_path, isManualNonSt);
+      INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, receipt_hash, duplicate_of_id, is_manual_non_st)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, parsedStId, parsedDailyPlanId, cleanDate, cleanCategory, cleanAmount, keterangan || '', wo_number || '', receipt_path, receiptHash, duplicateOfId, isManualNonSt);
     responseBody = { success: true, id: Number(insResult.lastInsertRowid || 0) };
     if (updNotice) responseBody.upd_notice = updNotice;
     saveIdempotentResponse(userId, idemKey, 'POST', '/api/expenses', 200, responseBody);
@@ -3416,6 +3544,7 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
       }
     }
 
+    const receiptHash = req.file ? sha256OfFile(req.file.path) : '';
     receipt_path = req.file
       ? renameReceiptFile(req.file, {
           userId,
@@ -3426,8 +3555,8 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
       : '';
 
     const stmt = db.prepare(`
-      INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, is_shared_split, is_manual_non_st)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+      INSERT INTO expenses (user_id, st_id, daily_plan_id, date, category, amount, keterangan, wo_number, receipt_path, receipt_hash, duplicate_of_id, is_shared_split, is_manual_non_st)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
     `);
     const checkOverlapActiveSt = db.prepare(`
       SELECT id FROM visible_surat_tugas
@@ -3469,6 +3598,29 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
         }
       }
 
+      // Anti nota ganda untuk satu file nota yang dipakai banyak baris.
+      let duplicateOfId = null;
+      if (receiptHash) {
+        const single = splits.length === 1 ? splits[0] : null;
+        const dup = findDuplicateReceipt({
+          hash: receiptHash,
+          userId,
+          date: single ? single.date : '',
+          category: cleanCategory,
+          amount: single ? single.amount : 0,
+        });
+        if (dup) {
+          if (!isDuplicateAckRequested(req.body)) {
+            const blocked = buildDuplicateReceiptPayload(dup);
+            db.exec('ROLLBACK;');
+            deleteReceiptFile(receipt_path);
+            receipt_path = '';
+            return res.status(409).json(blocked);
+          }
+          duplicateOfId = dup.expense_id;
+        }
+      }
+
       for (const item of splits) {
         const isNonSt = item.st_id === null || item.is_non_st === true || item.is_non_st === '1' || item.is_non_st === 1;
         const itemStId = isNonSt ? null : parsedStId;
@@ -3498,6 +3650,8 @@ app.post('/api/expenses/split', upload.single('receipt'), (req, res) => {
           item.keterangan || keterangan || '',
           item.wo_number || '',
           receipt_path,
+          receiptHash,
+          duplicateOfId,
           itemManualNonSt
         );
       }
@@ -3941,6 +4095,24 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
 
   let receipt_path = existing.receipt_path;
   let targetDailyPlanId = null;
+
+  // Ganti nota pada pengeluaran yang sudah ada: file baru juga diperiksa agar
+  // satu nota tidak bisa ditempel ke dua pengeluaran berbeda.
+  let newReceiptHash = existing.receipt_hash || '';
+  let newDuplicateOfId = existing.duplicate_of_id || null;
+  if (req.file) {
+    const candidateHash = sha256OfFile(req.file.path);
+    // File yang sama dengan yang sudah menempel di baris ini bukan duplikat baru.
+    const dup = candidateHash && candidateHash !== (existing.receipt_hash || '')
+      ? findDuplicateReceipt({ hash: candidateHash, userId, excludeId: expenseId })
+      : null;
+    if (dup && !isDuplicateAckRequested(req.body)) {
+      cleanupTempUpload();
+      return res.status(409).json(buildDuplicateReceiptPayload(dup));
+    }
+    newReceiptHash = candidateHash;
+    if (dup) newDuplicateOfId = dup.expense_id;
+  }
   db.exec('BEGIN IMMEDIATE;');
   try {
     if (isUpdCategory(newCategory)) {
@@ -3972,7 +4144,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
 
     db.prepare(`
       UPDATE expenses 
-      SET st_id = ?, category = ?, amount = ?, keterangan = ?, wo_number = ?, date = ?, daily_plan_id = ?, receipt_path = ?, is_manual_non_st = ?
+      SET st_id = ?, category = ?, amount = ?, keterangan = ?, wo_number = ?, date = ?, daily_plan_id = ?, receipt_path = ?, receipt_hash = ?, duplicate_of_id = ?, is_manual_non_st = ?
       WHERE id = ? AND user_id = ?
     `).run(
       targetStId,
@@ -3983,6 +4155,8 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
       newDate,
       targetDailyPlanId,
       receipt_path,
+      newReceiptHash,
+      newDuplicateOfId,
       targetManualNonSt,
       expenseId,
       userId

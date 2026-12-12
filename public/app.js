@@ -197,10 +197,21 @@ async function openProtectedUploadPreview(rawUrl) {
 window.openProtectedUploadPreview = openProtectedUploadPreview;
 
 // Kompresi foto nota sebelum upload agar simpan cepat namun tanggal/nominal tetap tajam terbaca
+// Memo per File: hasil kompres dipakai ulang supaya byte yang di-hash klien
+// (pre-check nota ganda) benar-benar sama dengan byte yang diunggah server.
+const compressReceiptCache = new WeakMap();
+
 async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
   if (!file || !file.type || !file.type.startsWith('image/')) return file;
   if (file.size <= 300 * 1024) return file; // Sudah cukup kecil, tidak perlu kompres ulang
-  return new Promise((resolve) => {
+  const cacheKey = `${maxDimension}|${quality}`;
+  let perFile = compressReceiptCache.get(file);
+  if (!perFile) {
+    perFile = new Map();
+    compressReceiptCache.set(file, perFile);
+  }
+  if (perFile.has(cacheKey)) return perFile.get(cacheKey);
+  const pending = new Promise((resolve) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
@@ -227,6 +238,9 @@ async function compressReceiptImage(file, maxDimension = 1400, quality = 0.78) {
     };
     img.src = url;
   });
+  perFile.set(cacheKey, pending);
+  pending.catch(() => perFile.delete(cacheKey));
+  return pending;
 }
 window.compressReceiptImage = compressReceiptImage;
 
@@ -638,14 +652,20 @@ async function renderOfflineSyncBanner() {
 
   const syncingCount = items.filter((i) => i.status === 'syncing').length;
   const failedCount = items.filter((i) => i.status === 'failed').length;
-  const pendingCount = items.length - failedCount;
+  const reviewCount = items.filter((i) => i.status === 'needs_review').length;
+  const pendingCount = items.length - failedCount - reviewCount;
 
   banner.className = 'st-offline-banner';
   let title = '';
   let sub = '';
   let actionsHtml = '';
 
-  if (failedCount > 0 && pendingCount === 0) {
+  if (reviewCount > 0) {
+    banner.classList.add('is-error');
+    title = `🔁 ${reviewCount} nota perlu keputusan`;
+    sub = 'Nota ini sudah pernah diinput. Buka antrean untuk memeriksa.';
+    actionsHtml = `<button type="button" class="st-offline-btn" data-action="open-outbox">Periksa</button>`;
+  } else if (failedCount > 0 && pendingCount === 0) {
     banner.classList.add('is-error');
     title = `⚠️ ${failedCount} pengeluaran gagal diunggah`;
     sub = 'Periksa alasan penolakan server sebelum deklarasi.';
@@ -727,8 +747,12 @@ async function openOfflineOutboxModal(focusQueueId = null) {
         }
         const statusText = item.status === 'failed'
           ? '⚠️ Gagal Upload'
-          : (item.status === 'syncing' ? '⏳ Sedang Mengunggah' : '⏳ Menunggu Sinyal');
-        const statusColor = item.status === 'failed' ? '#b91c1c' : '#92400e';
+          : (item.status === 'needs_review'
+            ? '🔁 Nota ganda — perlu keputusan'
+            : (item.status === 'syncing' ? '⏳ Sedang Mengunggah' : '⏳ Menunggu Sinyal'));
+        const statusColor = item.status === 'failed'
+          ? '#b91c1c'
+          : (item.status === 'needs_review' ? '#b45309' : '#92400e');
         const displayAmount = isSplit
           ? (() => {
               try {
@@ -752,7 +776,9 @@ async function openOfflineOutboxModal(focusQueueId = null) {
               ${meta.keterangan ? `<div style="font-size:11.5px; color:#64748b; margin-top:2px;">${escapeHtml(meta.keterangan)}</div>` : ''}
               <div style="font-size:11px; font-weight:700; color:${statusColor}; margin-top:4px;">${statusText}${item.error ? ' — ' + escapeHtml(item.error) : ''}</div>
               <div style="display:flex; gap:6px; margin-top:8px;">
-                <button type="button" data-retry-id="${escapeHtml(item.id)}" style="padding:5px 10px; border-radius:8px; border:1px solid #cbd5e1; background:#fff; color:#0f172a; font-size:11.5px; font-weight:700; cursor:pointer;">Kirim Ulang</button>
+                ${item.status === 'needs_review'
+                  ? `<button type="button" data-dup-id="${escapeHtml(item.id)}" style="padding:5px 10px; border-radius:8px; border:none; background:#f59e0b; color:#fff; font-size:11.5px; font-weight:700; cursor:pointer;">Periksa Nota</button>`
+                  : `<button type="button" data-retry-id="${escapeHtml(item.id)}" style="padding:5px 10px; border-radius:8px; border:1px solid #cbd5e1; background:#fff; color:#0f172a; font-size:11.5px; font-weight:700; cursor:pointer;">Kirim Ulang</button>`}
                 <button type="button" data-del-id="${escapeHtml(item.id)}" style="padding:5px 10px; border-radius:8px; border:1px solid #fecaca; background:#fef2f2; color:#b91c1c; font-size:11.5px; font-weight:700; cursor:pointer;">Hapus</button>
               </div>
             </div>
@@ -792,6 +818,18 @@ async function openOfflineOutboxModal(focusQueueId = null) {
       btn.disabled = true;
       btn.textContent = 'Mengirim...';
       await window.stOffline.retryOutboxItem(btn.dataset.retryId);
+      closeOutboxModal();
+      await refreshActiveViewAfterExpenseChange();
+    });
+  });
+  modal.querySelectorAll('[data-dup-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const item = items.find((it) => it.id === btn.dataset.dupId);
+      const proceed = await showDuplicateReceiptSheet(item?.duplicateDetail || null);
+      if (!proceed) return;
+      btn.disabled = true;
+      btn.textContent = 'Mengirim...';
+      await window.stOffline.ackDuplicateOutboxItem(btn.dataset.dupId);
       closeOutboxModal();
       await refreshActiveViewAfterExpenseChange();
     });
@@ -852,7 +890,7 @@ async function confirmPeriodSaveAsNonSt(errorMessage) {
   });
 }
 
-async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
+async function submitExpenseRequest({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
   if (fields && fields.date) {
     try {
       const guardedDate = await guardSuspiciousExpenseDate(fields.date);
@@ -909,14 +947,21 @@ async function saveExpenseWithOfflineFallback({ endpoint = '/api/expenses', fiel
         const retryRes = await fetch(endpoint, { method: 'POST', body: retryFd });
         if (!retryRes.ok) {
           const retryErr = await retryRes.json().catch(() => ({}));
-          throw new Error(retryErr.error || 'Gagal menyimpan pengeluaran sebagai Non-ST.');
+          const retryError = new Error(retryErr.error || 'Gagal menyimpan pengeluaran sebagai Non-ST.');
+          retryError.code = retryErr.code || '';
+          retryError.detail = retryErr.detail || null;
+          throw retryError;
         }
         const retryBody = await retryRes.json().catch(() => ({ success: true }));
         showRealtimeToast('📎 Nota disimpan sebagai Non-ST karena di luar periode ST.', 'info');
         return { queued: false, data: retryBody, savedAsNonSt: true };
       }
     }
-    throw new Error(errData.error || 'Gagal menyimpan pengeluaran.');
+    const saveError = new Error(errData.error || 'Gagal menyimpan pengeluaran.');
+    saveError.code = errData.code || '';
+    saveError.detail = errData.detail || null;
+    saveError.status = res.status;
+    throw saveError;
   }
   const savedData = await res.json().catch(() => ({ success: true }));
   if (savedData?.upd_notice?.reminder) {
@@ -933,6 +978,27 @@ if (window.stOffline) {
       refreshActiveViewAfterExpenseChange().catch(() => {});
     }
   });
+}
+
+// Gerbang nota ganda: satu tempat untuk semua form (Catat Cepat, Bulk, Edit).
+// Server tetap penentu akhir; ini hanya memastikan user melihat nota lama dan
+// mengetik "lanjut" sebelum request diulang dengan allow_duplicate=1.
+async function saveExpenseWithOfflineFallback(options = {}) {
+  const fields = { ...(options.fields || {}) };
+  try {
+    return await submitExpenseRequest({ ...options, fields });
+  } catch (err) {
+    if (err?.code !== 'DUPLICATE_RECEIPT') throw err;
+    const proceed = await showDuplicateReceiptSheet(err.detail || null);
+    if (!proceed) {
+      const cancelled = new Error('Input nota dibatalkan karena nota sudah pernah diinput.');
+      cancelled.cancelled = true;
+      cancelled.code = 'DUPLICATE_RECEIPT';
+      throw cancelled;
+    }
+    fields.allow_duplicate = '1';
+    return submitExpenseRequest({ ...options, fields });
+  }
 }
 
 function formatDeclaredNoticeText(declaredInfo) {
@@ -5023,6 +5089,8 @@ function setupEventListeners() {
 
   let selectedCameraFile = null;
   let cameraScanSeq = 0;
+  // 1 = user sudah mengetik "lanjut" untuk file yang sedang terpasang (nota ganda).
+  let selectedDuplicateAck = 0;
   const cameraUserTouched = { amount: false, category: false, date: false, wo: false, notes: false };
 
   window.markCameraFieldTouched = (field) => {
@@ -5867,9 +5935,83 @@ function setupEventListeners() {
     }
   };
 
+  // Peringatan dini: setelah AI selesai membaca (atau gagal membaca), file yang
+  // baru dipasang dicek ke server. Tidak menambah waktu tunggu karena berjalan
+  // setelah scan selesai; penolakan final tetap di endpoint simpan.
+  const checkCameraDuplicateReceipt = async (scanSeq) => {
+    if (scanSeq !== cameraScanSeq) return;
+    const file = selectedCameraFile;
+    if (!file) return;
+    const hash = await computeReceiptSha256(file);
+    if (!hash || scanSeq !== cameraScanSeq) return;
+    const dateVal = document.getElementById('camera-date-select')?.value || '';
+    const categoryVal = document.getElementById('camera-cat-select')?.value || '';
+    const amountVal = parseAmountShorthand(document.getElementById('camera-amount-input')?.value || '');
+    try {
+      const res = await window.stOffline
+        ? await window.stOffline.fetchWithTimeout('/api/expenses/receipt-check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hash, date: dateVal, category: categoryVal, amount: Number(amountVal) || 0 }),
+          }, 12000)
+        : await fetch('/api/expenses/receipt-check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hash, date: dateVal, category: categoryVal, amount: Number(amountVal) || 0 }),
+          });
+      if (!res || !res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (!data?.duplicate || !data.detail || scanSeq !== cameraScanSeq) return;
+      const proceed = await showDuplicateReceiptSheet(data.detail);
+      if (scanSeq !== cameraScanSeq) return;
+      if (!proceed) {
+        clearCameraAttachment();
+        void showAppNotice('Input nota dibatalkan. Nota ini sudah tersimpan sebelumnya.');
+        return;
+      }
+      selectedDuplicateAck = 1;
+    } catch (_) {
+      // Pre-check opsional: kalau gagal, server tetap menolak saat simpan.
+    }
+  };
+
+  const clearCameraAttachment = () => {
+    selectedCameraFile = null;
+    selectedDuplicateAck = 0;
+    cameraScanSeq += 1;
+    const previewBox = document.getElementById('camera-preview-box');
+    if (previewBox) previewBox.style.display = 'none';
+    const imgPreview = document.getElementById('camera-img-preview');
+    if (imgPreview) {
+      if (imgPreview._pdfPreviewUrl) { try { URL.revokeObjectURL(imgPreview._pdfPreviewUrl); } catch {} }
+      imgPreview._pdfPreviewUrl = null;
+      imgPreview.src = '';
+      imgPreview.style.display = 'none';
+    }
+    const nameEl = document.getElementById('camera-file-name');
+    if (nameEl) nameEl.textContent = '';
+    ['camera-file-capture', 'camera-file-gallery', 'camera-file-file'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const camLbl = document.getElementById('btn-source-camera-label');
+    if (camLbl) camLbl.textContent = 'Foto Struk';
+    const galLbl = document.getElementById('btn-source-gallery-label');
+    if (galLbl) galLbl.textContent = 'Dari Galeri';
+    const statusEl = document.getElementById('camera-ai-status');
+    if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = ''; }
+    if (!cameraUserTouched.amount) {
+      const amountEl = document.getElementById('camera-amount-input');
+      if (amountEl) amountEl.value = '';
+      setCameraAiPill('amount', false);
+    }
+    setCameraAiPill('cat', false);
+  };
+
   const handleSelectedFile = (file, sourceName) => {
     if (!file) return;
     selectedCameraFile = file;
+    selectedDuplicateAck = 0;
     cameraScanSeq += 1;
     const currentSeq = cameraScanSeq;
 
@@ -5899,7 +6041,8 @@ function setupEventListeners() {
           imgPreview.src = e.target.result;
           imgPreview.style.display = 'block';
         }
-        analyzeReceiptWithAI(file, sourceName, currentSeq);
+        analyzeReceiptWithAI(file, sourceName, currentSeq)
+          .finally(() => { void checkCameraDuplicateReceipt(currentSeq); });
       };
       reader.readAsDataURL(file);
     } else {
@@ -5907,7 +6050,8 @@ function setupEventListeners() {
         imgPreview.src = '';
         imgPreview.style.display = 'none';
       }
-      analyzeReceiptWithAI(file, sourceName, currentSeq);
+      analyzeReceiptWithAI(file, sourceName, currentSeq)
+        .finally(() => { void checkCameraDuplicateReceipt(currentSeq); });
     }
   };
 
@@ -6030,6 +6174,8 @@ function setupEventListeners() {
     } else {
       cameraFields.is_non_st = '1';
     }
+    // User sudah mengetik "lanjut" pada peringatan nota ganda untuk file ini.
+    if (selectedDuplicateAck) cameraFields.allow_duplicate = '1';
 
     if (saveBtn) {
       saveBtn.disabled = true;
@@ -6053,6 +6199,7 @@ function setupEventListeners() {
       });
 
       closeModal('modal-camera');
+      selectedDuplicateAck = 0;
       await refreshActiveViewAfterExpenseChange();
     } catch (err) {
       void showAppNotice(err?.message || 'Gagal menyimpan pengeluaran.');
@@ -7575,6 +7722,22 @@ function setupEventListeners() {
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
+        // Nota yang diganti ternyata sudah dipakai pengeluaran lain.
+        if (errJson.code === 'DUPLICATE_RECEIPT') {
+          const proceed = await showDuplicateReceiptSheet(errJson.detail || null);
+          if (!proceed) return;
+          formData.append('allow_duplicate', '1');
+          res = await fetch(`/api/expenses/${activeEditingExpenseId}`, { method: 'PUT', body: formData });
+          if (!res.ok) {
+            const retryErr = await res.json().catch(() => ({}));
+            await showAppAlert({
+              title: 'Gagal Menyimpan',
+              message: retryErr.error || 'Nota gagal disimpan.',
+              tone: 'danger'
+            });
+            return;
+          }
+        }
         const periodCode = errJson.code === 'OUT_OF_PERIOD' || errJson.code === 'BEFORE_START';
         if (periodCode && formData.get('st_id')) {
           const saveAsNonSt = await showAppConfirm({
@@ -11402,6 +11565,144 @@ function showAppConfirm(optionsOrMessage, title = 'Konfirmasi') {
 window.showAppAlert = showAppAlert;
 window.showAppConfirm = showAppConfirm;
 window.showAppNotice = showAppNotice;
+
+// ==================== ANTI NOTA GANDA ====================
+// Satu sheet dipakai dua jalur: peringatan awal setelah AI membaca nota, dan
+// penolakan server (409 DUPLICATE_RECEIPT) saat menyimpan.
+function formatDupDate(iso) {
+  const clean = String(iso || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(clean)) return clean || '-';
+  const [y, m, d] = clean.slice(0, 10).split('-').map(Number);
+  return `${d} ${monthNamesShort[m - 1] || ''} ${y}`;
+}
+
+function formatDupDateTime(raw) {
+  const clean = String(raw || '').trim().replace('T', ' ');
+  if (!/^\d{4}-\d{2}-\d{2}/.test(clean)) return clean || '-';
+  const datePart = formatDupDate(clean);
+  const timePart = clean.slice(11, 16);
+  return timePart ? `${datePart}, ${timePart}` : datePart;
+}
+
+function showDuplicateReceiptSheet(detail) {
+  const backdrop = document.getElementById('modal-dup-nota');
+  const info = detail || {};
+  const isFileMatch = info.match_type === 'file';
+  const isOwn = info.is_own !== false;
+  const ownerLabel = isOwn ? 'Akun kamu' : (info.owner_name || 'Akun lain');
+
+  if (!backdrop) {
+    // Fallback: tidak boleh memblokir penyimpanan hanya karena UI tidak ada.
+    return Promise.resolve(window.confirm(
+      `${isFileMatch ? 'Nota ini sudah pernah diinput' : 'Nota serupa sudah ada'} (${formatDupDate(info.date)} · ${info.category || '-'} · ${fmtRp(info.amount || 0)}). Tetap simpan?`
+    ));
+  }
+
+  const iconEl = document.getElementById('dup-nota-icon');
+  const titleEl = document.getElementById('dup-nota-title');
+  const msgEl = document.getElementById('dup-nota-message');
+  const detailEl = document.getElementById('dup-nota-detail');
+  const inputEl = document.getElementById('dup-nota-input');
+  const cancelBtn = document.getElementById('dup-nota-cancel');
+  const confirmBtn = document.getElementById('dup-nota-confirm');
+
+  if (iconEl) {
+    iconEl.dataset.tone = isFileMatch ? 'warning' : 'info';
+    iconEl.innerHTML = getAppDialogToneIcon(isFileMatch ? 'warning' : 'info');
+  }
+  if (titleEl) {
+    titleEl.textContent = isFileMatch
+      ? (isOwn ? 'Nota ini sudah pernah diinput' : 'Nota ini sudah diinput akun lain')
+      : 'Sudah ada nota yang mirip';
+  }
+  if (msgEl) {
+    msgEl.textContent = isFileMatch
+      ? 'File nota ini persis sama dengan nota yang sudah tersimpan. Simpan lagi hanya jika memang nota berbeda.'
+      : 'Tanggal, kategori, dan nominalnya sama dengan nota yang sudah tersimpan. Periksa dulu sebelum menyimpan.';
+  }
+  if (detailEl) {
+    const rows = [
+      ['Tanggal', formatDupDate(info.date)],
+      ['Kategori', info.category || '-'],
+      ['Nominal', fmtRp(info.amount || 0)],
+    ];
+    if (info.st_number) rows.push(['Surat Tugas', info.st_number]);
+    if (info.created_at) rows.push(['Diinput', formatDupDateTime(info.created_at)]);
+    rows.push(['Oleh', ownerLabel]);
+    detailEl.innerHTML = rows.map(([label, value]) => `
+      <div class="dup-nota-row">
+        <dt>${escapeHtml(label)}</dt>
+        <dd${label === 'Nominal' ? ' class="dup-nota-amount"' : ''}>${escapeHtml(String(value))}</dd>
+      </div>
+    `).join('');
+  }
+  if (inputEl) {
+    inputEl.value = '';
+    inputEl.classList.remove('is-ready');
+    inputEl.disabled = false;
+  }
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Tetap Simpan';
+  }
+
+  backdrop.style.display = 'flex';
+  setTimeout(() => inputEl?.focus(), 30);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      backdrop.style.display = 'none';
+      inputEl?.removeEventListener('input', onInput);
+      inputEl?.removeEventListener('keydown', onKey);
+      cancelBtn?.removeEventListener('click', onCancel);
+      confirmBtn?.removeEventListener('click', onConfirm);
+      backdrop.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onEscape);
+      resolve(result);
+    };
+
+    const syncState = () => {
+      const ready = String(inputEl?.value || '').trim().toLowerCase() === 'lanjut';
+      if (confirmBtn) confirmBtn.disabled = !ready;
+      inputEl?.classList.toggle('is-ready', ready);
+      return ready;
+    };
+    const onInput = () => syncState();
+    const onKey = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (syncState()) finish(true);
+      }
+    };
+    const onCancel = () => finish(false);
+    const onConfirm = () => { if (syncState()) finish(true); };
+    const onBackdrop = (e) => { if (e.target === backdrop) finish(false); };
+    const onEscape = (e) => { if (e.key === 'Escape') finish(false); };
+
+    inputEl?.addEventListener('input', onInput);
+    inputEl?.addEventListener('keydown', onKey);
+    cancelBtn?.addEventListener('click', onCancel);
+    confirmBtn?.addEventListener('click', onConfirm);
+    backdrop.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onEscape);
+  });
+}
+window.showDuplicateReceiptSheet = showDuplicateReceiptSheet;
+
+async function computeReceiptSha256(file) {
+  try {
+    if (!file || !window.crypto?.subtle) return '';
+    const blob = typeof compressReceiptImage === 'function' ? await compressReceiptImage(file) : file;
+    const buffer = await blob.arrayBuffer();
+    const digest = await window.crypto.subtle.digest('SHA-256', buffer);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (_) {
+    return '';
+  }
+}
 
 // ==================== UNASSIGNED STAGING LOGIC (KOTAK TAMPUNG & SMART SUGGESTION) ====================
 let unassignedExpensesList = [];

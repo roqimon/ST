@@ -341,6 +341,15 @@ export function initDatabase() {
   if (!expColumns.includes('is_manual_non_st')) {
     db.exec('ALTER TABLE expenses ADD COLUMN is_manual_non_st INTEGER DEFAULT 0;');
   }
+  // Sidik jari isi nota (SHA-256) untuk menolak nota yang diinput dua kali,
+  // plus tautan audit ke nota asli saat user tetap memaksa menyimpan.
+  if (!expColumns.includes('receipt_hash')) {
+    db.exec('ALTER TABLE expenses ADD COLUMN receipt_hash TEXT;');
+  }
+  if (!expColumns.includes('duplicate_of_id')) {
+    db.exec('ALTER TABLE expenses ADD COLUMN duplicate_of_id INTEGER;');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_expenses_receipt_hash ON expenses(receipt_hash);');
 
   // Auto-migration columns for deklarasi_jobs table
   const jobColumns = db.prepare('PRAGMA table_info(deklarasi_jobs)').all().map(c => c.name);
