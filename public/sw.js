@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v94-fab-catat';
+const CACHE_NAME = 'st-bp-v95-staging-simple';
 const APP_SHELL = [
   './',
   './index.html',

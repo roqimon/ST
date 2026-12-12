@@ -5461,21 +5461,6 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
   text-underline-offset: 2px;
 }
 
-.staging-extend-callout.is-skipped {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-}
-
-.staging-extend-callout.is-skipped .staging-extend-copy {
-  color: #475569;
-  font-weight: 600;
-}
-
-.staging-extend-callout.is-skipped .staging-extend-btn--ghost {
-  color: #475569;
-  border-color: #cbd5e1;
-}
-
 .staging-toolbar {
   display: flex;
   align-items: center;
@@ -6017,10 +6002,6 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
 .date-fix-btn--ghost { border: 1px solid #e2e8f0; background: #f1f5f9; color: #334155; }
 .date-fix-btn--primary { border: 0; background: var(--btn-gradient); color: #ffffff; box-shadow: 0 6px 16px var(--accent-glow-sm); }
 .date-fix-btn:disabled { opacity: 0.6; }
-.staging-date-fix {
-  border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8;
-  font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; cursor: pointer;
-}
 .date-fix-actions { padding-top: 10px; margin-top: 2px; }
 .date-fix-body { padding-bottom: 2px; }
 .date-fix-hint { margin-top: 6px; }

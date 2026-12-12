@@ -11313,8 +11313,6 @@ let stagingTargetSt = null;
 let stagingTargetDateSet = new Set();
 let stagingOccupiedRanges = [];
 let stagingLoadToken = 0;
-// ST yang sudah dipilih "Biarkan di Non-ST" pada sesi ini (tidak dipersist ke server).
-let stagingSkippedStIds = new Set();
 
 function expandStagingDateRange(startIso, endIso) {
   const dates = new Set();
@@ -11709,6 +11707,8 @@ function renderDateFixBody(item) {
   updateHint();
 }
 
+// Sheet perbaiki tanggal nota. Sejak Des 2026 tidak dipakai lagi dari staging:
+// tanggal diperbaiki lewat Edit di daftar Pengeluaran. Dibiarkan untuk rujukan.
 function openDateFixSheet(item) {
   if (!item) return;
   if (!item.id || item._offlineQueueId) {
@@ -11838,12 +11838,11 @@ function getStagingItemState(item) {
   }
 
   if (stagingTargetSt.end_date && item.date > stagingTargetSt.end_date) {
-    const skipped = stagingSkippedStIds.has(Number(stagingTargetSt.id));
     return {
       eligible: false,
       reason: 'after-end',
-      label: skipped ? 'Tetap Non-ST' : 'Perlu Extend ST',
-      tone: skipped ? 'muted' : 'warn'
+      label: 'Perlu Extend ST',
+      tone: 'warn'
     };
   }
 
@@ -12161,25 +12160,15 @@ function renderStagingExtendCallout() {
     }
   }
 
-  const isSkipped = stagingSkippedStIds.has(Number(stagingTargetSt.id));
   const inPeriodItems = getStagingInPeriodItems();
   const inPeriodCount = inPeriodItems.length;
   const outCount = afterEndItems.length;
   const outRange = formatStagingDateSpan(afterEndItems);
   const periodLabel = `${formatShortDate(stagingTargetSt.start_date)} – ${formatShortDate(stagingTargetSt.end_date)}`;
-  const oldestOut = afterEndItems.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))[0];
 
   const bindActions = () => {
     callout.querySelector('[data-staging-extend-date]')?.addEventListener('click', () => {
       extendStFromStaging(bestExtendDate);
-    });
-    callout.querySelector('[data-staging-open-calendar]')?.addEventListener('click', async () => {
-      const targetId = stagingTargetSt?.id;
-      closeModal('modal-staging');
-      if (targetId && (!currentSt || Number(currentSt.id) !== Number(targetId) || window.isViewingNonSt)) {
-        await window.selectActiveSt?.(targetId);
-      }
-      document.getElementById('st-date-badge')?.click();
     });
     callout.querySelector('[data-staging-link-in-period]')?.addEventListener('click', async () => {
       selectEligibleStagingItems();
@@ -12187,21 +12176,11 @@ function renderStagingExtendCallout() {
       updateStagingSum();
       await submitStagingAssign();
     });
-    callout.querySelector('[data-staging-skip-extend]')?.addEventListener('click', () => {
-      stagingSkippedStIds.add(Number(stagingTargetSt.id));
-      renderStagingExtendCallout();
-      renderStagingItems();
-    });
-    callout.querySelector('[data-staging-fix-date]')?.addEventListener('click', () => {
-      if (oldestOut) openDateFixSheet(oldestOut);
-    });
   };
 
   const extendBtnHtml = bestExtendDate
     ? `<button type="button" class="staging-extend-btn" data-staging-extend-date="${escapeHtml(bestExtendDate)}">Extend &amp; Tautkan s/d ${escapeHtml(formatShortDate(bestExtendDate))}</button>`
     : '';
-  const fixDateBtnHtml = `<button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-fix-date="1">Ubah tanggal</button>`;
-  const calendarBtnHtml = `<button type="button" class="staging-extend-btn staging-extend-btn--text" data-staging-open-calendar="1">Pilih tanggal</button>`;
 
   callout.style.display = 'flex';
 
@@ -12216,43 +12195,21 @@ function renderStagingExtendCallout() {
     }
     callout.className = 'staging-extend-callout is-conflict';
     callout.innerHTML = `
-      <div class="staging-extend-copy">${escapeHtml(conflictMsg)}</div>
-      <div class="staging-extend-actions">${fixDateBtnHtml}${calendarBtnHtml}</div>
+      <div class="staging-extend-copy">${escapeHtml(conflictMsg)} Ubah tanggal nota di daftar Pengeluaran, atau ubah periode ST di halaman Surat Tugas.</div>
     `;
-    bindActions();
-    return;
-  }
-
-  // Mode "Biarkan di Non-ST": tidak ada desakan extend, nota di luar periode tetap Non-ST.
-  if (isSkipped) {
-    callout.className = 'staging-extend-callout is-skipped';
-    callout.innerHTML = `
-      <div class="staging-extend-copy">
-        <strong>${outCount} nota</strong> (${escapeHtml(outRange)}) di luar periode ST ${escapeHtml(periodLabel)} dan akan tetap di Non-ST.
-      </div>
-      <div class="staging-extend-actions">
-        <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-extend-date="${escapeHtml(bestExtendDate)}">Extend &amp; Tautkan s/d ${escapeHtml(formatShortDate(bestExtendDate))}</button>
-        ${fixDateBtnHtml}
-        ${calendarBtnHtml}
-      </div>
-    `;
-    bindActions();
     return;
   }
 
   callout.className = 'staging-extend-callout';
 
-  // Tidak ada nota di dalam periode: jangan biarkan user buntu hanya dengan tombol extend.
+  // Tidak ada nota di dalam periode: satu jalan keluar saja — extend & tautkan sekaligus.
   if (inPeriodCount === 0) {
     callout.innerHTML = `
       <div class="staging-extend-copy">
-        <strong>Tidak ada nota di dalam periode ST</strong> (${escapeHtml(periodLabel)}). ${outCount} nota (${escapeHtml(outRange)}) di luar periode.
+        <strong>Tidak ada nota di dalam periode ST</strong> (${escapeHtml(periodLabel)}). ${outCount} nota (${escapeHtml(outRange)}) di luar periode dan tetap Non-ST bila tidak diperpanjang.
       </div>
       <div class="staging-extend-actions">
         ${extendBtnHtml}
-        ${fixDateBtnHtml}
-        <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-skip-extend="1">Biarkan di Non-ST</button>
-        ${calendarBtnHtml}
       </div>
     `;
     bindActions();
@@ -12267,8 +12224,6 @@ function renderStagingExtendCallout() {
     <div class="staging-extend-actions">
       ${extendBtnHtml}
       <button type="button" class="staging-extend-btn staging-extend-btn--ghost" data-staging-link-in-period="1">Tautkan yang masuk periode (${inPeriodCount})</button>
-      <button type="button" class="staging-extend-btn staging-extend-btn--text" data-staging-skip-extend="1">Biarkan di Non-ST</button>
-      ${calendarBtnHtml}
     </div>
   `;
   bindActions();
@@ -12370,10 +12325,14 @@ async function extendStFromStaging(targetEndDate) {
       if (data.st) stagingTargetSt = data.st;
     }
 
-    stagingSkippedStIds.delete(Number(targetSt.id));
     const linkedCount = Number(data?.count) || 0;
     await checkUnassignedExpenses();
-    await loadStagingTargetSt(targetSt.id);
+    if (linkedCount > 0) {
+      // Semua yang bisa ditautkan sudah masuk ST — tutup sheet, tidak ada sisa pekerjaan.
+      closeModal('modal-staging');
+    } else {
+      await loadStagingTargetSt(targetSt.id);
+    }
     if (currentSt && Number(currentSt.id) === Number(targetSt.id)) {
       await loadStDetail(currentSt.id);
     }
@@ -12559,14 +12518,11 @@ function renderStagingItems() {
           });
         }
       } else if (state.reason === 'before-start') {
-        const fixDate = await showAppConfirm({
+        await showAppAlert({
           title: 'Sebelum Tanggal Mulai ST',
-          message: `Tanggal nota ${formatFullDate(item.date)} lebih awal dari mulai ST ${stagingTargetSt.st_number} (${formatFullDate(stagingTargetSt.start_date)}). Periksa apakah tahun pada tanggal nota salah, atau pilih ST lain yang periodenya cocok.`,
-          tone: 'warning',
-          confirmText: 'Ubah Tanggal Nota',
-          cancelText: 'Tutup'
+          message: `Tanggal nota ${formatFullDate(item.date)} lebih awal dari mulai ST ${stagingTargetSt.st_number} (${formatFullDate(stagingTargetSt.start_date)}). Perbaiki tanggalnya lewat Edit di daftar Pengeluaran bila tahunnya salah, atau pilih ST lain yang periodenya cocok.`,
+          tone: 'warning'
         });
-        if (fixDate) openDateFixSheet(item);
       } else if (state.reason === 'offline') {
         await showAppAlert({
           title: 'Menunggu Sinkronisasi',
@@ -12595,18 +12551,10 @@ function renderStagingItems() {
         </div>
         <div class="staging-item-bottom">
           <span class="staging-item-date">${escapeHtml(formatStagingCompactDate(item.date))}</span>
-          ${['before-start', 'after-end', 'out-of-period'].includes(state.reason)
-            ? `<button type="button" class="staging-date-fix" data-fix-expense-date>Ubah tanggal</button>`
-            : ''}
           <span class="staging-status-chip staging-status-chip--${state.tone}" title="${escapeHtml(state.label)}">${escapeHtml(state.label)}</span>
         </div>
       </div>
     `;
-
-    row.querySelector('[data-fix-expense-date]')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openDateFixSheet(item);
-    });
 
     const cb = row.querySelector('input[type="checkbox"]');
     cb.onchange = () => {
