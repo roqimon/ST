@@ -5758,11 +5758,15 @@ function setupEventListeners() {
   const normalizeReceiptScan = (parsed) => {
     const total = Number(parsed?.total);
     const nights = Number(parsed?.nights);
+    const isIsoDay = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
     return {
       total: Number.isFinite(total) && total > 0 ? Math.round(total) : null,
       hasAmount: parsed?.hasAmount !== false,
       category: RECEIPT_AI_CATEGORIES.includes(parsed?.category) ? parsed.category : null,
-      date: parsed?.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate) ? parsed.receiptDate : null,
+      date: isIsoDay(parsed?.receiptDate) ? parsed.receiptDate : null,
+      // Nota penginapan/sewa: malam pertama (check-in). Tanggal kwitansi bisa
+      // jatuh di check-out, jadi pembagian tidak boleh mulai dari sana.
+      checkIn: isIsoDay(parsed?.checkIn) ? parsed.checkIn : null,
       // Nota penginapan/sewa: jumlah malam untuk memecah total ke tiap tanggal.
       nights: Number.isSafeInteger(nights) && nights > 1 && nights <= 60 ? nights : null,
     };
@@ -6923,7 +6927,8 @@ function setupEventListeners() {
 
       const parsed = await requestReceiptScan(base64List);
       if (scanSeq !== splitScanSeq) return;
-      const { total, category, date, nights } = normalizeReceiptScan(parsed);
+      const { total, category, date, nights, checkIn } = normalizeReceiptScan(parsed);
+      const stayStart = checkIn || date;
       let statusHasOutsideNotice = false;
 
       if (total) {
@@ -6935,13 +6940,13 @@ function setupEventListeners() {
         fillSplitTotal(total);
       }
       if (category) setSplitCat(category);
-      if (date) {
+      if (stayStart) {
         // Nota N malam: bebani check-in + (N-1) hari berikutnya, lalu total
         // dibagi N oleh updateSplitCalc. WO tiap tanggal diambil dari hari ST
         // yang bersangkutan (renderWoCards), jadi ikut menyesuaikan.
-        const stayDates = buildStayDates(date, nights);
-        const picked = stayDates.length ? stayDates : [date];
-        window.__gotoSplitMonth?.(date);
+        const stayDates = buildStayDates(stayStart, nights);
+        const picked = stayDates.length ? stayDates : [stayStart];
+        window.__gotoSplitMonth?.(stayStart);
         window.__setSplitDates?.(picked);
         const stDateSet = new Set((currentDays || []).map((d) => d.date));
         const outside = picked.filter((iso) => !stDateSet.has(iso));
@@ -6949,7 +6954,7 @@ function setupEventListeners() {
           // Tetap boleh disimpan sebagai Non-ST, tapi user harus tahu sebelum menekan Simpan.
           statusHasOutsideNotice = true;
           setSplitAiStatus(
-            `✨ Terbaca: Rp ${(total || 0).toLocaleString('id-ID')} • ${category || '-'} • ${formatShortDate(date)}${nights > 1 ? ` • ${nights} malam` : ''} — ⚠️ ${outside.length} tanggal di luar periode ST (otomatis Non-ST).`,
+            `✨ Terbaca: Rp ${(total || 0).toLocaleString('id-ID')} • ${category || '-'} • ${formatShortDate(stayStart)}${nights > 1 ? ` • ${nights} malam` : ''} — ⚠️ ${outside.length} tanggal di luar periode ST (otomatis Non-ST).`,
             'success'
           );
         }
@@ -6965,7 +6970,7 @@ function setupEventListeners() {
         return;
       }
       const stayLabel = nights > 1 ? `${nights} malam` : null;
-      const summary = [`Rp ${total.toLocaleString('id-ID')}`, category, date ? formatShortDate(date) : null, stayLabel].filter(Boolean);
+      const summary = [`Rp ${total.toLocaleString('id-ID')}`, category, stayStart ? formatShortDate(stayStart) : null, stayLabel].filter(Boolean);
       const perDayLabel = nights > 1 ? ` — dibagi ${nights} malam${total % nights ? ' (sisa pembulatan di hari awal)' : ''}` : ' — total dibagi ke tanggal yang dipilih';
       // Status "di luar periode ST" sudah lebih informatif; jangan ditimpa.
       if (!statusHasOutsideNotice) setSplitAiStatus(`✨ Terbaca: ${summary.join(' • ')}${perDayLabel}.`, 'success');

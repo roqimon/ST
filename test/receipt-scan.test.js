@@ -223,4 +223,38 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
   assert.equal((await scanWith()).nights, null, 'check-out sebelum check-in tidak dianggap durasi');
   AI_REPLY.checkOut = '30-03-2027';
   assert.equal((await scanWith()).nights, null, 'rentang > 60 malam ditolak');
+
+  // 13. Kwitansi hotel: tanggal kwitansi = check-out, model tidak mengirim checkIn.
+  //     "Tanggal Menginap 23 - 25 Nov" + "2 Malam" harus dibebankan 23 & 24 Nov,
+  //     bukan 25 & 26 Nov (regresi nota Puri Oasis 800.000).
+  AI_REPLY.receiptDate = '25-11-2026';
+  AI_REPLY.checkOut = '25-11-2026';
+  AI_REPLY.checkIn = null;
+  AI_REPLY.nights = 2;
+  AI_REPLY.category = 'Hotel';
+  AI_REPLY.total = '800.000';
+  const printedOnly = await scanWith();
+  assert.equal(printedOnly.checkIn, '2026-11-23', 'check-in diturunkan dari check-out - jumlah malam');
+  assert.equal(printedOnly.receiptDate, '2026-11-23', 'tanggal pembebanan = malam pertama');
+  assert.equal(printedOnly.nights, 2);
+
+  // 14. Model mengirim checkIn eksplisit: pakai itu, jangan tanggal kwitansi.
+  AI_REPLY.receiptDate = '25-11-2026';
+  AI_REPLY.checkIn = '23-11-2026';
+  AI_REPLY.checkOut = '25-11-2026';
+  AI_REPLY.nights = 2;
+  const explicitCheckIn = await scanWith();
+  assert.equal(explicitCheckIn.checkIn, '2026-11-23');
+  assert.equal(explicitCheckIn.receiptDate, '2026-11-23');
+  assert.equal(explicitCheckIn.nights, 2);
+
+  // 15. Nota satu hari: checkIn tidak boleh dikarang.
+  AI_REPLY.receiptDate = '25-11-2026';
+  AI_REPLY.checkIn = null;
+  AI_REPLY.checkOut = null;
+  AI_REPLY.nights = null;
+  AI_REPLY.category = 'Taxi';
+  const singleDay = await scanWith();
+  assert.equal(singleDay.checkIn, null);
+  assert.equal(singleDay.receiptDate, '2026-11-25');
 });

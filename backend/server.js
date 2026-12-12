@@ -3084,6 +3084,15 @@ function normalizeReceiptNights(rawNights, checkIn, checkOut) {
   return null;
 }
 
+// Geser tanggal ISO sejumlah hari (untuk menurunkan check-in dari check-out).
+function shiftIsoDays(iso, delta) {
+  if (!isValidIsoDate(iso)) return null;
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + Number(delta), 12));
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toISOString().slice(0, 10);
+}
+
 // Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
 app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
@@ -3139,12 +3148,14 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- KECUALI bila dokumen tidak mencantumkan tanggal pemesanan sama sekali (mis. E-Tiket check-in ferizy): pakai tanggal perjalanan / "Jadwal Yang Dipilih" / "Jadwal Masuk Pelabuhan (Check In)" sebagai receiptDate.',
       'ATURAN NOMINAL TIDAK ADA: set "hasAmount": false bila dokumen memang tidak mencantumkan harga sama sekali (contoh: E-Tiket/boarding pass/check-in yang hanya berisi kode booking dan jadwal). Set "hasAmount": true bila ada angka pembayaran apa pun.',
       'ATURAN DURASI MENGINAP/SEWA (hotel, penginapan, homestay, losmen, wisma, rental/sewa mobil):',
-      '- Bila nota mencantumkan dua tanggal (Check In / Check Out, atau Tanggal Mulai / Tanggal Selesai), tulis tanggal selesai ke "checkOut" (YYYY-MM-DD).',
+      '- Bila nota mencantumkan tanggal menginap/sewa, tulis tanggal MULAI ke "checkIn" dan tanggal SELESAI ke "checkOut" (YYYY-MM-DD).',
+      '- Contoh: "Tanggal Menginap: 23 - 25 NOVEMBER 2026" berarti checkIn 2026-11-23 dan checkOut 2026-11-25.',
+      '- Tanggal kwitansi / tanggal cetak / tanggal tanda tangan BUKAN check-in. Pada nota penginapan tanggal itu biasanya check-out atau tanggal bayar, jadi jangan dipakai sebagai checkIn.',
       '- Jumlah malam = selisih checkOut - checkIn dalam hari. Contoh: 20-11-2026 s/d 23-11-2026 = 3 malam (BUKAN 4). Tulis ke "nights".',
-      '- Bila hanya tertulis jumlah malam (mis. "2 malam", "3 nights"), tulis angkanya ke "nights" dan biarkan "checkOut" null.',
-      '- Untuk nota selain penginapan/sewa (struk kasir, tiket, BBM), set "nights": null dan "checkOut": null.',
+      '- Bila hanya tertulis jumlah malam (mis. "2 malam", "3 nights"), tulis angkanya ke "nights", isi "checkIn" bila tanggal mulai tercetak, dan biarkan "checkOut" null.',
+      '- Untuk nota selain penginapan/sewa (struk kasir, tiket, BBM), set "checkIn": null, "nights": null dan "checkOut": null.',
       'ATURAN ORIENTASI: foto nota bisa terkirim terbalik atau miring. Bila teks tidak tegak, putar dulu secara mental, lalu baca nominal dan tanggal dari orientasi yang benar.',
-      'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null", "checkOut": "YYYY-MM-DD atau null", "nights": null}'
+      'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null", "checkIn": "YYYY-MM-DD atau null", "checkOut": "YYYY-MM-DD atau null", "nights": null}'
     ].join('\n');
 
     const callVision = async (suffix = '') => {
@@ -3215,7 +3226,19 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
     const category = normalizeReceiptCategory(parsed?.category, merchant);
     const receiptDate = normalizeReceiptDate(parsed?.receiptDate);
     const checkOut = normalizeReceiptDate(parsed?.checkOut);
-    const nights = normalizeReceiptNights(parsed?.nights, receiptDate, checkOut);
+    const printedNights = Number(parsed?.nights);
+    // Nota penginapan kadang hanya mencetak rentang tanggal ("23 - 25 Nov") dan
+    // tanggal kwitansi = check-out. Bila model tidak mengirim checkIn, turunkan
+    // dari check-out dikurangi jumlah malam tercetak — jangan pakai tanggal cetak,
+    // karena pembagiannya bergeser ke tanggal setelah check-out.
+    const derivedCheckIn = checkOut && receiptDate === checkOut
+      && Number.isSafeInteger(printedNights) && printedNights > 1 && printedNights <= 60
+      ? shiftIsoDays(checkOut, -printedNights)
+      : null;
+    const checkIn = normalizeReceiptDate(parsed?.checkIn) || derivedCheckIn;
+    const nights = normalizeReceiptNights(printedNights, checkIn || receiptDate, checkOut);
+    // Nota N malam dibebankan mulai malam pertama (check-in), bukan tanggal kwitansi.
+    const stayDate = nights > 1 && checkIn ? checkIn : receiptDate;
 
     return res.json({
       success: true,
@@ -3225,7 +3248,9 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       hasAmount: total ? true : parsed?.hasAmount !== false,
       category,
       merchant,
-      receiptDate,
+      receiptDate: stayDate,
+      // Nota penginapan/sewa: checkIn dipakai UI sebagai tanggal pertama pembagian.
+      checkIn,
       // Nota penginapan/sewa: jumlah malam dipakai UI untuk memecah total ke
       // tanggal check-in s/d malam terakhir.
       checkOut,

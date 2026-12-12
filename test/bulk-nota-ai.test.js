@@ -42,9 +42,10 @@ test('hasil baca mengisi total + mode total, kategori, dan tanggal', () => {
   assert.match(body, /Nominal Total Nota/, 'label nominal harus ikut berubah');
   assert.match(body, /fillSplitTotal\(total\)/);
   assert.match(body, /setSplitCat\(category\)/);
-  assert.match(body, /buildStayDates\(date, nights\)/, 'nota N malam harus jadi N tanggal');
+  assert.match(body, /const stayStart = checkIn \|\| date/, 'pembagian mulai dari check-in, bukan tanggal kwitansi');
+  assert.match(body, /buildStayDates\(stayStart, nights\)/, 'nota N malam harus jadi N tanggal');
   assert.match(body, /__setSplitDates\?\.\(picked\)/);
-  assert.match(body, /__gotoSplitMonth\?\.\(date\)/);
+  assert.match(body, /__gotoSplitMonth\?\.\(stayStart\)/);
 });
 
 test('nota N malam: tanggal = check-in + (N-1) hari, bukan N+1', () => {
