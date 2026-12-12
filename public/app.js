@@ -5591,10 +5591,38 @@ function setupEventListeners() {
     hintsEl.style.display = 'flex';
   };
 
+  const RECEIPT_AI_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
+
+  // Kirim satu gambar ke layanan scan nota. Melempar error agar pemanggil bisa
+  // membedakan gagal jaringan vs nota tidak terbaca.
+  const requestReceiptScan = async (base64Data) => {
+    const scanFetch = window.stOffline
+      ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 30000)
+      : fetch;
+    const res = await scanFetch('/api/receipts/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: base64Data, mimeType: 'image/jpeg', consent: true })
+    });
+    const parsed = await res.json().catch(() => ({}));
+    if (!res.ok || !parsed?.success) {
+      throw new Error(parsed?.error || `Gagal membaca nota (HTTP ${res.status})`);
+    }
+    return parsed;
+  };
+
+  const normalizeReceiptScan = (parsed) => {
+    const total = Number(parsed?.total);
+    return {
+      total: Number.isFinite(total) && total > 0 ? Math.round(total) : null,
+      category: RECEIPT_AI_CATEGORIES.includes(parsed?.category) ? parsed.category : null,
+      date: parsed?.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate) ? parsed.receiptDate : null,
+    };
+  };
+
   const analyzeReceiptWithAI = async (file, sourceName, scanSeq) => {
     const statusEl = document.getElementById('camera-ai-status');
     const amountInput = document.getElementById('camera-amount-input');
-    const notesInput = document.getElementById('camera-notes-input');
     const hintsEl = document.getElementById('camera-ai-hints');
     if (hintsEl) { hintsEl.style.display = 'none'; hintsEl.innerHTML = ''; }
 
@@ -5615,7 +5643,8 @@ function setupEventListeners() {
 
     const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
     const docIcon = isPdfFile ? '📄' : '📷';
-    let aiFile = file;
+    const docLabel = isPdfFile ? 'PDF' : 'Nota';
+
     if (!file.type.startsWith('image/') && !isPdfFile) {
       setStatus('📄 File non-gambar terpasang. Silakan isi data secara manual.');
       return;
@@ -5626,113 +5655,114 @@ function setupEventListeners() {
       return;
     }
 
+    // Tanpa dialog konfirmasi: nota langsung dibaca AI. Pengisian manual hanya
+    // jadi jalan terakhir bila AI benar-benar tidak bisa membaca.
     let activeSession = window.getStSession();
     if (!activeSession?.aiEnabled && navigator.onLine) {
       activeSession = await window.refreshStSessionMeta?.() || window.getStSession();
     }
-    const imageAiConsent = (!activeSession?.aiEnabled || !navigator.onLine)
-      ? false
-      : await showAppConfirm({
-          title: 'Scan Nota dengan AI?',
-          message: `${isPdfFile ? 'Halaman PDF nota' : 'Gambar nota'} akan dikirim ke layanan AI yang dikonfigurasi perusahaan. Anda juga dapat mengisi data secara manual.`,
-          tone: 'info',
-          confirmText: 'Scan dengan AI',
-          cancelText: 'Isi Manual'
-        });
-    if (!imageAiConsent) {
-      setStatus('Nota terpasang. Silakan isi data secara manual.');
+    if (activeSession && activeSession.aiEnabled === false) {
+      setStatus(`${docIcon} Layanan AI sedang nonaktif. Silakan isi manual.`);
       return;
     }
 
-    setStatus(isPdfFile ? '⏳ Menyiapkan halaman PDF untuk dibaca AI...' : '⏳ Sedang membaca nota...');
+    setStatus(isPdfFile ? '🤖 Menyiapkan halaman PDF untuk dibaca AI...' : '🤖 Membaca nota dengan AI...', 'loading');
     amountInput?.classList.add('ai-scanning');
 
-    try {
-      if (isPdfFile) {
-        try {
-          aiFile = await window.ReceiptPdfRender.firstPageFile(file, { maxWidth: 1500, quality: 0.85 });
-          if (scanSeq !== cameraScanSeq) return;
-          setStatus('⏳ Membaca nota PDF...');
-          if (file.size > 4.5 * 1024 * 1024) selectedCameraFile = aiFile;
-        } catch (renderErr) {
-          console.warn('Render halaman PDF gagal:', renderErr);
-          if (scanSeq !== cameraScanSeq) return;
-          setStatus('📄 PDF tidak bisa dibaca otomatis. Silakan isi nominal, kategori, dan tanggal manual.');
-          return;
-        }
+    const fillAmount = (value) => {
+      if (!amountInput) return;
+      const current = amountInput.value.trim();
+      if (!cameraUserTouched.amount || !current) {
+        amountInput.value = value.toLocaleString('id-ID');
+        setCameraAiPill('amount', true);
+        return;
       }
-      const base64Data = await compressImageForAI(aiFile, 900, 0.72);
-      const scanFetch = window.stOffline
-        ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 22000)
-        : fetch;
-      const res = await scanFetch('/api/receipts/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64Data, mimeType: 'image/jpeg', consent: true })
-      });
-
-      if (scanSeq !== cameraScanSeq) return;
-
-      const parsed = await res.json().catch(() => ({}));
-      if (!res.ok || !parsed?.success) {
-        throw new Error(parsed?.error || 'Gagal membaca nota');
-      }
-
-      const validCats = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
-      const total = Number(parsed?.total);
-      const hasTotal = Number.isFinite(total) && total > 0;
-      const hasCategory = validCats.includes(parsed?.category);
-      const hasDate = Boolean(parsed?.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate));
-
-      if (hasTotal) {
-        const rounded = Math.round(total);
-        if (!cameraUserTouched.amount && amountInput) {
-          amountInput.value = rounded.toLocaleString('id-ID');
+      if (parseAmountShorthand(current) !== value) {
+        appendCameraAiHint(`✨ Pakai nominal nota: Rp ${value.toLocaleString('id-ID')}`, () => {
+          amountInput.value = value.toLocaleString('id-ID');
           setCameraAiPill('amount', true);
-        } else if (amountInput && parseAmountShorthand(amountInput.value) !== rounded) {
-          appendCameraAiHint(`✨ Pakai nominal nota: Rp ${rounded.toLocaleString('id-ID')}`, () => {
-            amountInput.value = rounded.toLocaleString('id-ID');
-            setCameraAiPill('amount', true);
-          });
+        });
+      }
+    };
+
+    try {
+      // PDF: teks kecil (tanggal pemesanan, biaya admin) baru terbaca benar
+      // pada ~1400px, jadi render langsung resolusi tinggi. Foto tetap 900px
+      // seperti sebelumnya. Percobaan kedua lebih tajam bila nominal kosong.
+      const attempts = isPdfFile
+        ? [
+            { renderWidth: 2200, renderQuality: 0.92, aiDimension: 1400, aiQuality: 0.82 },
+            { renderWidth: 2600, renderQuality: 0.95, aiDimension: 1600, aiQuality: 0.85 },
+          ]
+        : [
+            { renderWidth: 0, renderQuality: 0, aiDimension: 900, aiQuality: 0.72 },
+            { renderWidth: 0, renderQuality: 0, aiDimension: 1400, aiQuality: 0.82 },
+          ];
+      let result = null;
+
+      for (let attempt = 0; attempt < attempts.length; attempt++) {
+        const plan = attempts[attempt];
+        let scanFile = file;
+        if (isPdfFile) {
+          try {
+            if (attempt === 0) setStatus('🤖 Membaca PDF nota dengan AI...', 'loading');
+            scanFile = await window.ReceiptPdfRender.firstPageFile(file, { maxWidth: plan.renderWidth, quality: plan.renderQuality });
+          } catch (renderErr) {
+            console.warn('Render halaman PDF gagal:', renderErr);
+            if (scanSeq !== cameraScanSeq) return;
+            setStatus('📄 PDF tidak bisa dibaca otomatis. Silakan isi nominal, kategori, dan tanggal manual.');
+            return;
+          }
+          if (scanSeq !== cameraScanSeq) return;
+          if (file.size > 4.5 * 1024 * 1024) selectedCameraFile = scanFile;
+        } else if (attempt > 0) {
+          setStatus('🤖 Mencoba membaca ulang nota dengan resolusi lebih tinggi...', 'loading');
         }
+
+        const base64Data = await compressImageForAI(scanFile, plan.aiDimension, plan.aiQuality);
+        if (scanSeq !== cameraScanSeq) return;
+        const parsed = await requestReceiptScan(base64Data);
+        if (scanSeq !== cameraScanSeq) return;
+        result = normalizeReceiptScan(parsed);
+        if (result.total) break;
       }
 
-      if (hasCategory) {
+      const { total, category, date } = result || { total: null, category: null, date: null };
+
+      if (total) fillAmount(total);
+
+      if (category) {
         const currentCat = document.getElementById('camera-cat-select')?.value;
         if (!cameraUserTouched.category) {
-          setCameraCategory(parsed.category);
+          setCameraCategory(category);
           setCameraAiPill('cat', true);
-        } else if (currentCat !== parsed.category) {
-          appendCameraAiHint(`✨ Pakai kategori nota: ${parsed.category}`, () => {
-            setCameraCategory(parsed.category);
+        } else if (currentCat !== category) {
+          appendCameraAiHint(`✨ Pakai kategori nota: ${category}`, () => {
+            setCameraCategory(category);
             setCameraAiPill('cat', true);
           });
         }
       }
 
-      if (hasDate) {
+      if (date) {
         const currentDate = document.getElementById('camera-date-select')?.value;
         if (!cameraUserTouched.date) {
-          updateCameraDateLabel(parsed.receiptDate);
-          syncCameraWoForDate(parsed.receiptDate);
-        } else if (currentDate !== parsed.receiptDate) {
-          appendCameraAiHint(`✨ Pakai tanggal nota: ${formatShortDate(parsed.receiptDate)}`, () => {
-            updateCameraDateLabel(parsed.receiptDate);
-            syncCameraWoForDate(parsed.receiptDate);
+          updateCameraDateLabel(date);
+          syncCameraWoForDate(date);
+        } else if (currentDate !== date) {
+          appendCameraAiHint(`✨ Pakai tanggal nota: ${formatShortDate(date)}`, () => {
+            updateCameraDateLabel(date);
+            syncCameraWoForDate(date);
           });
         }
       }
 
-      // Biarkan Keterangan kosong default agar memakai fallback keterangan lengkap saat deklarasi jika tidak diisi manual
-
-      if (!hasTotal && !hasCategory && !hasDate) {
-        setStatus(`${docIcon} ${isPdfFile ? 'PDF' : 'Nota'} kurang jelas (${sourceName}). Silakan lengkapi manual.`);
+      if (!total && !category && !date) {
+        setStatus(`${docIcon} ${docLabel} kurang jelas (${sourceName}). Silakan lengkapi manual.`);
+      } else if (!total) {
+        setStatus(`✨ Terbaca: ${[category, date ? formatShortDate(date) : null].filter(Boolean).join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
       } else {
-        const summaryParts = [
-          parsed.category || null,
-          hasTotal ? `Rp ${Math.round(total).toLocaleString('id-ID')}` : null,
-          hasDate ? formatShortDate(parsed.receiptDate) : null,
-        ].filter(Boolean);
+        const summaryParts = [category, `Rp ${total.toLocaleString('id-ID')}`, date ? formatShortDate(date) : null].filter(Boolean);
         setStatus(`✨ Terbaca: ${summaryParts.join(' • ')}`, 'success');
       }
     } catch (err) {

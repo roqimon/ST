@@ -2920,7 +2920,8 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Upah Perjalanan Dinas: makan, resto, warung, sarapan/siang/malam, UPD.',
       'Aturan nominal: ambil TOTAL yang benar-benar dibayar (angka bulat rupiah tanpa titik/koma). JANGAN ambil uang tunai/cash, kembalian/change, volume/liter, harga satuan, atau kode SPBU/no transaksi. Jika tidak terbaca isi null.',
       'Jika dokumen berupa invoice/nota digital atau tiket (rental mobil, tiket kapal/ferry, travel, hotel): ambil GRAND TOTAL atau TOTAL BAYAR akhir setelah potongan DP (bukan subtotal, bukan DP, bukan biaya admin, bukan PPN). Merchant = nama perusahaan/operator atau rute.',
-      'Aturan tanggal: baca tanggal transaksi di nota dalam format YYYY-MM-DD (perhatikan format Indonesia DD/MM/YYYY atau DD-MM-YYYY). Periksa keempat digit TAHUN dengan sangat teliti (mis. 2024 vs 2026) — jangan menebak digit yang tidak jelas; jika ragu isi null. Jangan mengarang tanggal.',
+      'Aturan tanggal: hasilkan YYYY-MM-DD. Format Indonesia adalah DD-MM-YYYY / DD/MM/YYYY: angka PERTAMA = hari, kedua = bulan. Contoh: "13-08-2026" berarti 2026-08-13 (13 Agustus), BUKAN 2026-08-01. Periksa keempat digit TAHUN dengan teliti (2024 vs 2026); jangan menebak digit yang tidak jelas, isi null bila ragu.',
+      'Untuk tiket/invoice: tanggal transaksi = Tanggal Pemesanan / tanggal pembelian / tanggal cetak (bukan jadwal keberangkatan atau masa berlaku).',
       'Balas JSON murni tanpa markdown: {"total": 0, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
     ].join('\n');
 
