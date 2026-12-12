@@ -3245,8 +3245,12 @@ app.post('/api/receipts/orientation', aiEndpointLimiter, async (req, res) => {
     const apiKey = resolveDeepseekApiKey();
     if (!apiKey) return res.status(503).json({ error: 'Pemeriksaan orientasi tidak tersedia.' });
 
-    const mode = req.body?.mode === 'flip' ? 'flip' : 'full';
-    const prompt = mode === 'flip'
+    // Prompt dipilih menurut sumbu teks. Uji 3x per kasus: pertanyaan khusus
+    // "terbalik atau tidak" benar 9/9 dan tidak pernah kosong, sedangkan prompt
+    // derajat gabungan hanya 2/3 (kadang balasan kosong karena kuota token habis
+    // untuk reasoning). Sumbu vertikal/unknown tetap butuh prompt 4 pilihan.
+    const wantFlipOnly = axis === 'horizontal' || req.body?.mode === 'flip';
+    const prompt = wantFlipOnly
       ? [
         'Lihat foto nota/struk ini. Tentukan hanya apakah teksnya terbalik.',
         '- Teks tegak & bisa dibaca normal (kepala huruf di atas) = 0',
@@ -3264,31 +3268,46 @@ app.post('/api/receipts/orientation', aiEndpointLimiter, async (req, res) => {
         'Balas JSON murni: {"rotation": 0}'
       ].join('\n');
 
-    const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: DEEPSEEK_VISION_MODEL,
-        temperature: 0,
-        max_tokens: 2048,
-        reasoning_effort: 'low',
-        messages: [{ role: 'user', content: [
-          { type: 'text', text: prompt },
-          { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } }
-        ] }]
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!aiRes.ok) return res.status(502).json({ error: 'Gagal memeriksa orientasi nota.' });
+    const askAi = async () => {
+      const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: DEEPSEEK_VISION_MODEL,
+          temperature: 0,
+          // 2048 bisa habis untuk reasoning pada foto yang sulit.
+          max_tokens: 4096,
+          reasoning_effort: 'low',
+          messages: [{ role: 'user', content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } }
+          ] }]
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (!aiRes.ok) return { httpError: true };
+      const data = await aiRes.json();
+      const raw = data?.choices?.[0]?.message?.content || '';
+      const match = raw.match(/\{[\s\S]*\}/);
+      if (!match) return { empty: true };
+      try {
+        return { parsed: JSON.parse(match[0]) };
+      } catch {
+        return { empty: true };
+      }
+    };
 
-    const data = await aiRes.json();
-    const raw = data?.choices?.[0]?.message?.content || '';
-    const match = raw.match(/\{[\s\S]*\}/);
-    if (!match) return res.status(422).json({ error: 'Orientasi nota tidak terbaca.' });
-    let parsed = {};
-    try { parsed = JSON.parse(match[0]); } catch { return res.status(422).json({ error: 'Orientasi nota tidak terbaca.' }); }
+    let outcome = await askAi();
+    if (outcome.empty) outcome = await askAi();
+    if (outcome.httpError) return res.status(502).json({ error: 'Gagal memeriksa orientasi nota.' });
+    if (!outcome.parsed) return res.status(422).json({ error: 'Orientasi nota tidak terbaca.' });
 
-    return res.json({ success: true, rotation: normalizeReceiptRotation(parsed?.rotation), method: 'ai' });
+    let rotation = normalizeReceiptRotation(outcome.parsed?.rotation);
+    // Prompt flip hanya mengenal 0/180: jangan biarkan nilainya dipakai untuk
+    // foto bertulisan vertikal.
+    if (wantFlipOnly && rotation !== 0 && rotation !== 180) rotation = 0;
+
+    return res.json({ success: true, rotation, method: 'ai' });
   } catch {
     return res.status(500).json({ error: 'Gagal memeriksa orientasi nota.' });
   }
