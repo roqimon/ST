@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v97-list-divider';
+const CACHE_NAME = 'st-bp-v98-pdf-nota';
 const APP_SHELL = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const APP_SHELL = [
   './offline-expenses.js',
   './voice-parser.js',
   './app.js',
+  './receipt-pdf-text.js',
+  './receipt-pdf-render.js',
   './manifest.json',
   './bp_logo.png',
   './favicon.png',

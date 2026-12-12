@@ -5591,6 +5591,56 @@ function setupEventListeners() {
     hintsEl.style.display = 'flex';
   };
 
+  const guessPdfReceiptCategory = (text) => {
+    const t = String(text || '').toLowerCase();
+    if (/airport tax|wrapping|bagasi|koper/.test(t)) return 'Airport Tax';
+    if (/tiket|kapal|ferry|asdp|pesawat|kereta|boarding|pelni|bus|travel/.test(t)) return 'Ticket';
+    if (/hotel|penginapan|homestay|wisma|losmen|laundry|resort/.test(t)) return 'Hotel';
+    if (/rental|sewa mobil|sewa kendaraan|tol|e-toll|parkir|taksi|taxi|grab|gojek|maxim|bbm|bensin|pertamina|pertalite|pertamax|solar|spbu|fuel|mobil/.test(t)) return 'Taxi';
+    if (/makan|resto|warung|sarapan|siang|malam|kopi|cafe|kafe|upd/.test(t)) return 'Upah Perjalanan Dinas';
+    return '';
+  };
+
+  // Baca teks PDF langsung di perangkat (tanpa AI) untuk isi nominal otomatis.
+  const applyPdfTextPrefill = async (file, scanSeq, setStatus) => {
+    if (!window.ReceiptPdfText) return false;
+    let result = null;
+    try {
+      result = await window.ReceiptPdfText.analyze(file);
+    } catch (err) {
+      console.warn('Teks PDF gagal dibaca:', err);
+    }
+    if (scanSeq !== cameraScanSeq) return true;
+    if (result && result.encrypted) {
+      setStatus('🔒 PDF terkunci kata sandi. Silakan isi manual.');
+      return true;
+    }
+    if (!result || !result.ok || !(result.total && result.total.value > 0)) return false;
+
+    const total = Math.round(result.total.value);
+    const amountInput = document.getElementById('camera-amount-input');
+    if (!cameraUserTouched.amount && amountInput) {
+      amountInput.value = total.toLocaleString('id-ID');
+      setCameraAiPill('amount', true);
+    }
+    const guessCat = guessPdfReceiptCategory(result.title);
+    if (guessCat && !cameraUserTouched.category) {
+      setCameraCategory(guessCat);
+      setCameraAiPill('cat', true);
+    }
+    if (result.date && !cameraUserTouched.date) {
+      updateCameraDateLabel(result.date);
+      syncCameraWoForDate(result.date);
+    }
+    const parts = [
+      guessCat || null,
+      `Rp ${total.toLocaleString('id-ID')}`,
+      result.date ? formatShortDate(result.date) : null,
+    ].filter(Boolean);
+    setStatus(`✨ Terbaca dari PDF: ${parts.join(' • ')}`, 'success');
+    return true;
+  };
+
   const analyzeReceiptWithAI = async (file, sourceName, scanSeq) => {
     const statusEl = document.getElementById('camera-ai-status');
     const amountInput = document.getElementById('camera-amount-input');
@@ -5613,7 +5663,9 @@ function setupEventListeners() {
       statusEl.textContent = msg;
     };
 
-    if (!file.type.startsWith('image/')) {
+    const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    let aiFile = file;
+    if (!file.type.startsWith('image/') && !isPdfFile) {
       setStatus('📄 File non-gambar terpasang. Silakan isi data secara manual.');
       return;
     }
@@ -5637,15 +5689,29 @@ function setupEventListeners() {
           cancelText: 'Isi Manual'
         });
     if (!imageAiConsent) {
+      if (isPdfFile && await applyPdfTextPrefill(file, scanSeq, setStatus)) return;
       setStatus('Nota terpasang. Silakan isi data secara manual.');
       return;
     }
 
-    setStatus('⏳ Sedang membaca nota...');
+    setStatus(isPdfFile ? '⏳ Menyiapkan halaman PDF untuk dibaca AI...' : '⏳ Sedang membaca nota...');
     amountInput?.classList.add('ai-scanning');
 
     try {
-      const base64Data = await compressImageForAI(file, 900, 0.72);
+      if (isPdfFile) {
+        try {
+          aiFile = await window.ReceiptPdfRender.firstPageFile(file, { maxWidth: 1500, quality: 0.85 });
+          if (scanSeq !== cameraScanSeq) return;
+          setStatus('⏳ Membaca nota PDF...');
+          if (file.size > 4.5 * 1024 * 1024) selectedCameraFile = aiFile;
+        } catch (renderErr) {
+          console.warn('Render halaman PDF gagal:', renderErr);
+          if (await applyPdfTextPrefill(file, scanSeq, setStatus)) return;
+          setStatus('📄 PDF terpasang, nominal belum terbaca. Silakan isi manual.');
+          return;
+        }
+      }
+      const base64Data = await compressImageForAI(aiFile, 900, 0.72);
       const scanFetch = window.stOffline
         ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 22000)
         : fetch;
