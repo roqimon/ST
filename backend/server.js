@@ -3018,7 +3018,9 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Format Indonesia adalah DD-MM-YYYY / DD/MM/YYYY: angka PERTAMA = hari, kedua = bulan. "13-08-2026" berarti 2026-08-13 (13 Agustus), BUKAN 2026-08-01.',
       '- Periksa keempat digit TAHUN dengan teliti (2024 vs 2026); jangan menebak digit yang tidak jelas.',
       '- Untuk tiket/invoice: tanggal transaksi = Tanggal Pemesanan / tanggal pembelian / tanggal cetak (bukan jadwal keberangkatan atau masa berlaku).',
-      'Balas JSON murni tanpa markdown: {"total": 0, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
+      '- KECUALI bila dokumen tidak mencantumkan tanggal pemesanan sama sekali (mis. E-Tiket check-in ferizy): pakai tanggal perjalanan / "Jadwal Yang Dipilih" / "Jadwal Masuk Pelabuhan (Check In)" sebagai receiptDate.',
+      'ATURAN NOMINAL TIDAK ADA: set "hasAmount": false bila dokumen memang tidak mencantumkan harga sama sekali (contoh: E-Tiket/boarding pass/check-in yang hanya berisi kode booking dan jadwal). Set "hasAmount": true bila ada angka pembayaran apa pun.',
+      'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "receiptDate": "YYYY-MM-DD atau null"}'
     ].join('\n');
 
     const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
@@ -3069,6 +3071,9 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
     return res.json({
       success: true,
       total,
+      // false = dokumen memang tidak mencantumkan nominal (mis. E-Tiket check-in),
+      // supaya UI tidak menyebut "AI gagal membaca".
+      hasAmount: total ? true : parsed?.hasAmount !== false,
       category,
       merchant,
       receiptDate,

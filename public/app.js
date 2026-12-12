@@ -5637,6 +5637,7 @@ function setupEventListeners() {
     const total = Number(parsed?.total);
     return {
       total: Number.isFinite(total) && total > 0 ? Math.round(total) : null,
+      hasAmount: parsed?.hasAmount !== false,
       category: RECEIPT_AI_CATEGORIES.includes(parsed?.category) ? parsed.category : null,
       date: parsed?.receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.receiptDate) ? parsed.receiptDate : null,
     };
@@ -5804,6 +5805,7 @@ function setupEventListeners() {
       }
 
       const { total, category, date } = result || { total: null, category: null, date: null };
+      const amountMissing = result ? result.hasAmount === false : false;
 
       if (total) fillAmount(total);
 
@@ -5835,6 +5837,9 @@ function setupEventListeners() {
 
       if (!total && !category && !date) {
         setStatus(`${docIcon} ${docLabel} kurang jelas (${sourceName}). Silakan lengkapi manual.`);
+      } else if (!total && amountMissing) {
+        const readParts = [category, date ? formatShortDate(date) : null].filter(Boolean);
+        setStatus(`📄 Dokumen ini tidak memuat nominal${readParts.length ? ` (terbaca: ${readParts.join(' • ')})` : ''}. Isi nominal manual.`);
       } else if (!total) {
         setStatus(`✨ Terbaca: ${[category, date ? formatShortDate(date) : null].filter(Boolean).join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
       } else {
