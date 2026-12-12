@@ -132,7 +132,7 @@ app.use(cors((req, cb) => {
     cb(err);
   }
 }));
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '4mb' }));
 app.use(express.static(path.join(ROOT_DIR, 'public'), {
   maxAge: '1h',
   setHeaders: (res, filePath) => {

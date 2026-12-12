@@ -5549,23 +5549,44 @@ function setupEventListeners() {
   const inputCapture = document.getElementById('camera-file-capture');
   const inputGallery = document.getElementById('camera-file-gallery');
 
-  const compressImageForAI = (file, maxDimension = 800, quality = 0.7) => {
+  // Gambar yang dikirim ke AI dibatasi LEBAR-nya, bukan sisi terpanjang.
+  // Nota/tiket/screenshot yang tinggi (rasio > 1.7) dulu menyusut jadi ~560px
+  // lebar sehingga angka kecil ("2.349.100", tahun "2026") salah baca atau
+  // hilang. Sekarang: lebar tetap, halaman panjang dipotong jadi beberapa
+  // bagian yang saling menimpa sedikit.
+  const buildAiImages = (file, options = {}) => {
+    const maxWidth = Number(options.maxWidth) || 1400;
+    const quality = Number(options.quality) || 0.8;
+    const maxBands = Math.max(1, Math.min(3, Number(options.maxBands) || 3));
+    const ratioLimit = Number(options.ratioLimit) || 1.7;
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = (e) => {
         const img = new Image();
         img.onload = () => {
-          let w = img.width, h = img.height;
-          if (w > maxDimension || h > maxDimension) {
-            if (w > h) { h = Math.round((h * maxDimension) / w); w = maxDimension; }
-            else { w = Math.round((w * maxDimension) / h); h = maxDimension; }
+          const srcW = img.naturalWidth || img.width;
+          const srcH = img.naturalHeight || img.height;
+          if (!srcW || !srcH) { reject(new Error('Gambar nota tidak bisa dibaca.')); return; }
+          const width = Math.min(srcW, maxWidth);
+          const ratio = srcH / srcW;
+          const bands = ratio > ratioLimit ? Math.min(maxBands, Math.ceil(ratio / ratioLimit)) : 1;
+          const bandHeight = Math.ceil(srcH / bands);
+          const overlap = bands > 1 ? Math.round(bandHeight * 0.08) : 0;
+          const images = [];
+          for (let i = 0; i < bands; i++) {
+            const y0 = Math.max(0, i * bandHeight - overlap);
+            const y1 = Math.min(srcH, (i + 1) * bandHeight + overlap);
+            const h = Math.max(1, Math.round((y1 - y0) * (width / srcW)));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { alpha: false });
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, h);
+            ctx.drawImage(img, 0, y0, srcW, y1 - y0, 0, 0, width, h);
+            images.push(canvas.toDataURL('image/jpeg', quality).split(',')[1]);
           }
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', quality).split(',')[1]);
+          resolve(images);
         };
         img.onerror = reject;
         img.src = e.target.result;
@@ -5730,12 +5751,12 @@ function setupEventListeners() {
 
       const plans = isPdfFile
         ? [
-            { aiDimension: 1400, aiQuality: 0.82, files: pdfFiles },
-            { aiDimension: 1600, aiQuality: 0.85, files: null, renderWidth: 2600 },
+            { aiWidth: 1400, aiQuality: 0.82, files: pdfFiles },
+            { aiWidth: 1800, aiQuality: 0.85, files: null, renderWidth: 2600 },
           ]
         : [
-            { aiDimension: 900, aiQuality: 0.72, files: null },
-            { aiDimension: 1400, aiQuality: 0.82, files: null },
+            { aiWidth: 1400, aiQuality: 0.8, files: null },
+            { aiWidth: 1800, aiQuality: 0.85, files: null },
           ];
       let result = null;
 
@@ -5760,8 +5781,20 @@ function setupEventListeners() {
         }
 
         const base64List = [];
-        for (const scanFile of (scanFiles || [file])) {
-          base64List.push(await compressImageForAI(scanFile, plan.aiDimension, plan.aiQuality));
+        const fileList = scanFiles || [file];
+        // Server menerima maksimal 3 gambar per scan: bila ada 2 halaman,
+        // tiap halaman dikirim utuh (1 potongan); 1 halaman boleh dipotong.
+        const maxBands = fileList.length > 1 ? 1 : 3;
+        for (const scanFile of fileList) {
+          const parts = await buildAiImages(scanFile, {
+            maxWidth: plan.aiWidth,
+            quality: plan.aiQuality,
+            maxBands
+          });
+          for (const part of parts) {
+            if (base64List.length >= 3) break;
+            base64List.push(part);
+          }
           if (scanSeq !== cameraScanSeq) return;
         }
         const parsed = await requestReceiptScan(base64List);
