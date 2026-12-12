@@ -5142,7 +5142,7 @@ body { background:#f3f5f8; color:#101a38; }
 .st-days-unified .date-total { font-size:15px; color:#17213e; font-weight:800; }
 .st-days-unified .date-chevron { font-size:9px; }
 .st-days-unified .tx-list { padding:0 4px; }
-.st-days-unified .tx-item { min-height:66px; padding:9px 5px; border-bottom:1px solid #e6e9ef; border-radius:0; }
+.st-days-unified .tx-item { min-height:66px; padding:9px 5px; border-bottom:0; border-radius:0; }
 .st-days-unified .tx-item:hover { background:transparent; padding-left:5px; padding-right:5px; }
 .st-days-unified .tx-left { gap:12px; }
 .st-days-unified .tx-icon-box { width:48px; height:48px; border-radius:15px; background:#f0f2f6 !important; color:#4d5870 !important; font-size:21px; }
