@@ -17,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261212_st17" />
-  <link rel="stylesheet" href="surat-tugas.css?v=20261212_st17" />
+  <link rel="stylesheet" href="style.css?v=20261212_st18" />
+  <link rel="stylesheet" href="surat-tugas.css?v=20261212_st18" />
 </head>
 <body>
 
@@ -1159,8 +1159,10 @@
                   <span>Dari Galeri</span>
                 </button>
               </div>
+              <button type="button" id="btn-split-nota-file" class="quick-file-link">📄 Nota PDF / file lain</button>
               <input type="file" id="split-file-camera" accept="image/*" capture="environment" style="display:none;" />
-              <input type="file" id="split-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+              <input type="file" id="split-file-gallery" accept="image/*" style="display:none;" />
+              <input type="file" id="split-file-file" accept="application/pdf" style="display:none;" />
               <div id="split-nota-box" class="bulk-nota-box">
                 <div id="split-nota-label" class="bulk-nota-label">Belum ada foto nota</div>
                 <img id="split-img-preview" src="" alt="Preview nota bulk" class="bulk-nota-thumb" style="display:none;" />
@@ -1508,8 +1510,10 @@
             <span>Dari Galeri</span>
           </button>
         </div>
+        <button type="button" id="btn-edit-nota-file" class="quick-file-link">📄 Nota PDF / file lain</button>
         <input type="file" id="edit-exp-file-camera" accept="image/*" capture="environment" style="display:none;" />
-        <input type="file" id="edit-exp-file-gallery" accept="image/*,application/pdf" style="display:none;" />
+        <input type="file" id="edit-exp-file-gallery" accept="image/*" style="display:none;" />
+        <input type="file" id="edit-exp-file-file" accept="application/pdf" style="display:none;" />
         
         <!-- Box Nota Saat Ini / Preview Baru -->
         <div id="edit-exp-nota-box" style="margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: #ffffff; border: 1px dashed var(--line); display: flex; align-items: center; justify-content: space-between;">
@@ -1897,7 +1901,7 @@
 
 <script src="offline-expenses.js?v=20261210_sec1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
-<script src="receipt-pdf-render.js?v=20261212_st17"></script>
-<script src="app.js?v=20261212_st17"></script>
+<script src="receipt-pdf-render.js?v=20261212_st18"></script>
+<script src="app.js?v=20261212_st18"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v104-source-galeri';
+const CACHE_NAME = 'st-bp-v105-source-galeri-all';
 const APP_SHELL = [
   './',
   './index.html',

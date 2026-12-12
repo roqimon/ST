@@ -3841,6 +3841,8 @@ function openEditExpenseModal(expOrId) {
   document.getElementById('edit-exp-notes').value = exp.keterangan || '';
   document.getElementById('edit-exp-file-camera').value = '';
   document.getElementById('edit-exp-file-gallery').value = '';
+  const editFileDocReset = document.getElementById('edit-exp-file-file');
+  if (editFileDocReset) editFileDocReset.value = '';
 
   // Inisialisasi Pilihan ST di Modal Edit Expense (hanya ST Open + ST saat ini jika sudah selesai)
   const stSelect = document.getElementById('edit-exp-st-select');
@@ -6737,7 +6739,9 @@ function setupEventListeners() {
       if (preview) { preview.src = ''; preview.style.display = 'none'; }
       return;
     }
-    if (label) label.textContent = splitSelectedFile.name;
+    if (label) label.textContent = splitSelectedFile.type === 'application/pdf' || /\.pdf$/i.test(splitSelectedFile.name || '')
+      ? `📄 ${splitSelectedFile.name}`
+      : splitSelectedFile.name;
     if (preview && splitSelectedFile.type.startsWith('image/')) {
       const reader = new FileReader();
       reader.onload = (e) => {
@@ -6757,10 +6761,17 @@ function setupEventListeners() {
   document.getElementById('btn-split-nota-gallery').onclick = () => {
     document.getElementById('split-file-gallery').click();
   };
+  // Nota PDF / file lain: langsung ke file browser, tanpa opsi kamera.
+  document.getElementById('btn-split-nota-file').onclick = () => {
+    document.getElementById('split-file-file').click();
+  };
   document.getElementById('split-file-camera').onchange = (e) => {
     handleSplitFileChange(e.target.files[0]);
   };
   document.getElementById('split-file-gallery').onchange = (e) => {
+    handleSplitFileChange(e.target.files[0]);
+  };
+  document.getElementById('split-file-file').onchange = (e) => {
     handleSplitFileChange(e.target.files[0]);
   };
 
@@ -6778,8 +6789,10 @@ function setupEventListeners() {
     }
     const camFileInp = document.getElementById('split-file-camera');
     const galFileInp = document.getElementById('split-file-gallery');
+    const docFileInp = document.getElementById('split-file-file');
     if (camFileInp) camFileInp.value = '';
     if (galFileInp) galFileInp.value = '';
+    if (docFileInp) docFileInp.value = '';
     handleSplitFileChange(syncFromQuick && selectedCameraFile ? selectedCameraFile : null);
   };
 
@@ -7568,12 +7581,20 @@ function setupEventListeners() {
   document.getElementById('btn-edit-nota-camera')?.addEventListener('click', () => editFileCamera?.click());
   document.getElementById('btn-edit-nota-gallery')?.addEventListener('click', () => editFileGallery?.click());
 
+  // Nota PDF / file lain: langsung ke file browser, tanpa opsi kamera.
+  const editFileDoc = document.getElementById('edit-exp-file-file');
+  document.getElementById('btn-edit-nota-file')?.addEventListener('click', () => editFileDoc?.click());
+
   editFileCamera?.addEventListener('change', () => {
     if (editFileCamera.files.length > 0) handleEditNotaFileSelected(editFileCamera.files[0], 'Kamera');
   });
 
   editFileGallery?.addEventListener('change', () => {
     if (editFileGallery.files.length > 0) handleEditNotaFileSelected(editFileGallery.files[0], 'Galeri');
+  });
+
+  editFileDoc?.addEventListener('change', () => {
+    if (editFileDoc.files.length > 0) handleEditNotaFileSelected(editFileDoc.files[0], 'File');
   });
 
   // Trigger WO Selector di Modal Edit Expense
