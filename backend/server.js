@@ -2108,7 +2108,7 @@ app.get('/api/bp/absen/status', async (req, res) => {
       password: creds.bpPassword,
       accountId: creds.accountId,
     });
-    persistRefreshedBpCookies(req.authUserId, data.refreshedCookies);
+    persistRefreshedBpCookies(req.authUserId, data.cookies);
     res.json({
       success: true,
       status: data.status.STATUS,
@@ -2155,7 +2155,7 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       password: creds.bpPassword,
       accountId: creds.accountId,
     });
-    persistRefreshedBpCookies(req.authUserId, data.refreshedCookies);
+    persistRefreshedBpCookies(req.authUserId, data.cookies);
 
     res.json({
       success: true,

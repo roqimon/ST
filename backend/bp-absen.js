@@ -5,7 +5,12 @@
  * - Aplikasi mobile memvalidasi mock location di sisi klien, lalu menolak absen.
  * - Endpoint REST /rest/timeman.* tidak peduli asal koordinat; LAT/LON yang kita
  *   kirim langsung tersimpan sebagai LAT_OPEN/LON_OPEN pada record timecontrol.
- * - Sesi tetap memakai cookie portal + sessid, jadi jejak akun & IP tidak berubah.
+ *
+ * Catatan penting soal sesi:
+ * Portal memutar PHPSESSID pada setiap respons, jadi cookie harus disimpan dalam
+ * "jar" dan Set-Cookie tiap respons WAJIB digabung. Kalau tidak, sessid hasil
+ * baca halaman berbeda dengan cookie yang dikirim dan Bitrix menjawab
+ * session_failed. Jar akhir dikembalikan ke pemanggil supaya bisa dipersist.
  */
 
 import { authenticateBP, extractAuthenticatedBitrixUserId } from './bp-sync.js';
@@ -30,7 +35,6 @@ function extractSessid(html) {
     /'bitrix_sessid'\s*:\s*'([a-f0-9]{16,40})'/i,
     /"bitrix_sessid"\s*:\s*"([a-f0-9]{16,40})"/i,
     /id=["']sessid["'][^>]*value=["']([a-f0-9]{16,40})["']/i,
-    /bitrix_sessid\s*=\s*function\s*\(\s*\)\s*\{\s*return\s*'([a-f0-9]{16,40})'/i,
     /"sessid"\s*:\s*"([a-f0-9]{16,40})"/i,
   ];
   for (const re of patterns) {
@@ -40,43 +44,76 @@ function extractSessid(html) {
   return '';
 }
 
-async function fetchRaw(url, cookies, init = {}, timeoutMs = 20000) {
-  return fetch(url, {
+function cookieHeaderToJar(header) {
+  const jar = new Map();
+  for (const part of String(header || '').split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const idx = trimmed.indexOf('=');
+    if (idx < 0) continue;
+    const name = trimmed.slice(0, idx).trim();
+    if (name) jar.set(name, trimmed.slice(idx + 1).trim());
+  }
+  return jar;
+}
+
+function jarToHeader(jar) {
+  return [...jar.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
+}
+
+function absorbSetCookie(jar, res) {
+  const list = typeof res.headers.getSetCookie === 'function'
+    ? res.headers.getSetCookie()
+    : [res.headers.get('set-cookie') || ''];
+  for (const raw of list) {
+    if (!raw) continue;
+    const pair = String(raw).split(';')[0];
+    const idx = pair.indexOf('=');
+    if (idx < 0) continue;
+    const name = pair.slice(0, idx).trim();
+    const value = pair.slice(idx + 1).trim();
+    if (name) jar.set(name, value);
+  }
+}
+
+async function fetchRaw(url, jar, init = {}, timeoutMs = 20000) {
+  const res = await fetch(url, {
     ...init,
     headers: {
-      Cookie: cookies || '',
+      Cookie: jarToHeader(jar),
       'User-Agent': UA,
       'X-Requested-With': 'XMLHttpRequest',
       ...(init.headers || {}),
     },
     signal: AbortSignal.timeout(timeoutMs),
   });
+  absorbSetCookie(jar, res);
+  return res;
 }
 
 /**
- * Ambil sessid dari halaman portal terautentikasi. Login ulang bila cookie mati.
- * @returns {{sessid: string, refreshedCookies: string|null}}
+ * Ambil sessid dari halaman portal terautentikasi, login ulang bila cookie mati.
+ * @returns {{sessid: string, cookies: string, jar: Map<string,string>}}
  */
 async function resolveSessid({ cookies, username, password, accountId }) {
-  let activeCookies = cookies || '';
-  let refreshedCookies = null;
+  const jar = cookieHeaderToJar(cookies);
 
   const load = async () => {
-    const res = await fetchRaw(TIMEMAN_PAGE, activeCookies);
+    const res = await fetchRaw(TIMEMAN_PAGE, jar);
     const html = await res.text();
     const identityOk = !accountId || extractAuthenticatedBitrixUserId(html) === accountId;
     return { html, identityOk };
   };
 
   let attempt = await load();
-  if (!activeCookies || isLoginHtml(attempt.html) || !attempt.identityOk) {
+  if (jar.size === 0 || isLoginHtml(attempt.html) || !attempt.identityOk) {
     if (!username || !password) {
       const err = new Error('AUTH_EXPIRED: Sesi BP NET berakhir dan kredensial login BP belum diatur.');
       err.statusCode = 401;
       throw err;
     }
-    activeCookies = await authenticateBP(username, password, accountId);
-    refreshedCookies = activeCookies;
+    const fresh = await authenticateBP(username, password, accountId);
+    for (const [name, value] of cookieHeaderToJar(fresh).entries()) jar.set(name, value);
     attempt = await load();
     if (isLoginHtml(attempt.html) || !attempt.identityOk) {
       const err = new Error('AUTH_FAILED: Gagal login ke portal BP NET dengan kredensial tersimpan.');
@@ -91,12 +128,16 @@ async function resolveSessid({ cookies, username, password, accountId }) {
     err.statusCode = 502;
     throw err;
   }
-  return { sessid, cookies: activeCookies, refreshedCookies };
+  return { sessid, cookies: jarToHeader(jar), jar };
 }
 
-async function callRest(method, params, { sessid, cookies }) {
+function isSessionFailure(err) {
+  return /SESSID|session_failed/i.test(err?.message || '');
+}
+
+async function callRest(method, params, { sessid, jar }) {
   const body = new URLSearchParams({ sessid, ...params });
-  const res = await fetchRaw(`${BASE_URL}/rest/${method}.json`, cookies, {
+  const res = await fetchRaw(`${BASE_URL}/rest/${method}.json`, jar, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -118,10 +159,24 @@ async function callRest(method, params, { sessid, cookies }) {
   return json.result;
 }
 
+/** Panggil REST; sekali ulang dengan sesi baru bila Bitrix menolak sessid. */
+async function callRestWithSession(method, params, creds) {
+  const session = await resolveSessid(creds);
+  try {
+    const result = await callRest(method, params, session);
+    return { result, cookies: jarToHeader(session.jar) };
+  } catch (err) {
+    if (!isSessionFailure(err)) throw err;
+    const retry = await resolveSessid({ ...creds, cookies: jarToHeader(session.jar) });
+    const result = await callRest(method, params, retry);
+    return { result, cookies: jarToHeader(retry.jar) };
+  }
+}
+
 export async function getWorkdayStatus({ cookies, username, password, accountId }) {
-  const session = await resolveSessid({ cookies, username, password, accountId });
-  const status = await callRest('timeman.status', {}, session);
-  return { status, refreshedCookies: session.refreshedCookies };
+  const creds = { cookies, username, password, accountId };
+  const first = await callRestWithSession('timeman.status', {}, creds);
+  return { status: first.result, cookies: first.cookies };
 }
 
 /**
@@ -158,7 +213,7 @@ export async function punchWorkday({
     throw err;
   }
 
-  const session = await resolveSessid({ cookies, username, password, accountId });
+  const creds = { cookies, username, password, accountId };
   const params = {
     LAT: latitude.toFixed(7),
     LON: longitude.toFixed(7),
@@ -168,7 +223,8 @@ export async function punchWorkday({
   if (position) params.POSITION = String(position).slice(0, 50);
   if (action === 'reopen') params.NEW_ACTION_NAME = 'reopen';
 
-  const result = await callRest(`timeman.${action}`, params, session);
-  const after = await callRest('timeman.status', {}, session);
-  return { result, status: after, refreshedCookies: session.refreshedCookies };
+  const punched = await callRestWithSession(`timeman.${action}`, params, creds);
+  const afterSession = await resolveSessid({ ...creds, cookies: punched.cookies });
+  const after = await callRest('timeman.status', {}, afterSession);
+  return { result: punched.result, status: after, cookies: afterSession.cookies };
 }
