@@ -2083,10 +2083,10 @@ function assertAbsenDev(userId) {
   }
 }
 
-// Geseran tetap per absen (meter). Absen ke-1, ke-2, ... bergeser 5 meter
+// Geseran tetap per absen (meter). Absen ke-1, ke-2, ... bergeser 10 meter
 // mengelilingi titik kantor dengan arah berputar, sehingga dua absen berurutan
-// tidak pernah identik namun tetap dekat (maksimum ~7 meter dari titik dasar).
-const ABSEN_STEP_METER = Number(process.env.ABSEN_STEP_METER || 5);
+// tidak pernah identik namun tetap dekat (maksimum ~14 meter dari titik dasar).
+const ABSEN_STEP_METER = Number(process.env.ABSEN_STEP_METER || 10);
 
 // Arah geser mengikuti cincin 8 titik; tiap langkah tepat ABSEN_STEP_METER.
 const ABSEN_STEP_RING = [
