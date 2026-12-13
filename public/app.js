@@ -14143,7 +14143,7 @@ function updateLemburTabCounters() {
   const readyToSubmitCount = readyRows.length;
   const totalInMonthCount = lemburEditorRows.length;
   const allCount = lemburCandidates.length;
-  const histCount = lemburRequests.length;
+  const histCount = getLemburRequestsForMonth(lemburRequests, lemburMonth).length;
 
   let totalMonthMins = 0;
   for (const r of lemburEditorRows) {
@@ -14634,17 +14634,28 @@ function renderLemburAllAbsenList() {
   }).join('');
 }
 
+// Riwayat mengikuti bulan yang sedang dipilih: pengajuan dianggap milik bulan itu
+// bila minimal satu tanggal lembur di dalamnya jatuh pada bulan tersebut.
+function getLemburRequestsForMonth(requests, month) {
+  const prefix = `${month}-`;
+  return (Array.isArray(requests) ? requests : []).filter((req) => {
+    const items = Array.isArray(req.items) ? req.items : [];
+    return items.some((it) => String(it.work_date || '').startsWith(prefix));
+  });
+}
+
 function renderLemburRequestsList() {
   const el = document.getElementById('lembur-requests-list');
   if (!el) return;
   updateLemburTabCounters();
 
-  if (lemburRequests.length === 0) {
+  const monthRequests = getLemburRequestsForMonth(lemburRequests, lemburMonth);
+  if (monthRequests.length === 0) {
     el.innerHTML = '<div class="lembur-empty-state">Belum ada riwayat pengajuan lembur pada bulan atau akun ini.</div>';
     return;
   }
 
-  el.innerHTML = lemburRequests.map((reqRow) => {
+  el.innerHTML = monthRequests.map((reqRow) => {
     const isDraft = reqRow.status === 'DRAFT';
     const isApproved = reqRow.status === 'APPROVED';
     const isDeclined = reqRow.status === 'DECLINED';

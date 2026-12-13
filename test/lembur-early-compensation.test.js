@@ -98,6 +98,32 @@ test('UI: Semua Absen urut terbaru, badge Tidak Memenuhi, nudge Atur jam mulai',
   assert.ok(validateBlock.includes('Atur jam mulai'));
 });
 
+test('Riwayat hanya menampilkan pengajuan pada bulan yang dipilih', async () => {
+  const source = await fs.readFile(path.join(root, 'public', 'app.js'), 'utf8');
+  const start = source.indexOf('function getLemburRequestsForMonth(');
+  assert.ok(start > 0, 'helper filter riwayat per bulan harus ada');
+  const end = source.indexOf('function renderLemburRequestsList(', start);
+  const fnSource = source.slice(start, end);
+  const getLemburRequestsForMonth = new Function(`${fnSource}; return getLemburRequestsForMonth;`)();
+
+  const requests = [
+    { id: 1, items: [{ work_date: '2026-11-05' }, { work_date: '2026-11-21' }] },
+    { id: 2, items: [{ work_date: '2026-12-03' }] },
+    { id: 3, items: [] },
+  ];
+  assert.deepEqual(getLemburRequestsForMonth(requests, '2026-11').map((r) => r.id), [1]);
+  assert.deepEqual(getLemburRequestsForMonth(requests, '2026-12').map((r) => r.id), [2]);
+  assert.deepEqual(getLemburRequestsForMonth(requests, '2026-10'), []);
+  assert.deepEqual(getLemburRequestsForMonth(null, '2026-12'), []);
+
+  // Renderer + penghitung tab memakai filter yang sama.
+  const renderBlock = source.slice(end, source.indexOf('async function loadLemburPageData'));
+  assert.ok(renderBlock.includes('getLemburRequestsForMonth(lemburRequests, lemburMonth)'));
+  assert.ok(!renderBlock.includes('lemburRequests.map('), 'daftar riwayat tidak boleh memakai semua bulan');
+  const counters = source.slice(source.indexOf('function updateLemburTabCounters'), source.indexOf('function syncEditorRowsFromMonthCandidates'));
+  assert.ok(counters.includes('getLemburRequestsForMonth(lemburRequests, lemburMonth).length'));
+});
+
 test('lembur-rules dipakai server (aturan tidak di-duplikasi di frontend)', async () => {
   const server = await fs.readFile(path.join(root, 'backend', 'server.js'), 'utf8');
   assert.ok(server.includes("from './lembur-rules.js'"));
