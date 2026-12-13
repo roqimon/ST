@@ -2165,6 +2165,47 @@ app.post('/api/bp/absen/punch', async (req, res) => {
     }
 
     const creds = resolveUserBpCredentials(req.authUserId);
+
+    // Cegah aksi ganda: cek status dulu (read-only), baru tembak BP.
+    // Ini yang membuat klik Clock In dua kali atau Clock Out tanpa Clock In
+    // tidak menghasilkan record ganda / penolakan dari Bitrix.
+    const current = await getWorkdayStatus({
+      cookies: creds.bpCookies,
+      username: creds.bpLogin,
+      password: creds.bpPassword,
+      accountId: creds.accountId,
+    });
+    persistRefreshedBpCookies(req.authUserId, current.cookies);
+
+    const state = String(current.status?.STATUS || '').toUpperCase();
+    const alreadyIn = state === 'OPENED' || state === 'PAUSED';
+    if (action === 'open' && alreadyIn) {
+      const since = String(current.status?.TIME_START || '').slice(11, 16);
+      return res.status(409).json({
+        error: `Sudah Clock In${since ? ` sejak ${since}` : ''}. Klik Clock Out dulu, tidak dikirim ulang.`,
+        status: state,
+        time_start: current.status?.TIME_START || null,
+      });
+    }
+    if (action === 'close' && !alreadyIn) {
+      return res.status(409).json({
+        error: 'Belum Clock In hari ini, jadi belum ada yang bisa di-Clock Out.',
+        status: state,
+      });
+    }
+    if (action === 'pause' && !alreadyIn) {
+      return res.status(409).json({
+        error: 'Belum Clock In, tidak ada workday yang bisa di-pause.',
+        status: state,
+      });
+    }
+    if (action === 'reopen' && state !== 'CLOSED') {
+      return res.status(409).json({
+        error: `Workday masih berstatus ${state}, tidak perlu dibuka ulang.`,
+        status: state,
+      });
+    }
+
     const data = await punchWorkday({
       action,
       lat: coords.lat,

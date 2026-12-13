@@ -13625,7 +13625,9 @@ async function refreshClockState() {
     if (inBtn) inBtn.disabled = open;
     if (outBtn) outBtn.disabled = !open;
   } catch {
-    setClockBarState('Gagal memuat status absen (jaringan).', true);
+    setClockBarState('Gagal memuat status absen (jaringan) — tombol dimatikan sementara.', true);
+    if (inBtn) inBtn.disabled = true;
+    if (outBtn) outBtn.disabled = true;
   }
 }
 
@@ -13644,7 +13646,7 @@ async function clockPunch(action) {
     });
     const data = await res.json();
     if (!res.ok) {
-      setClockBarState(`${label} gagal: ${data.error || 'ditolak server'}`, true);
+      setClockBarState(data.error || `${label} ditolak server.`, true);
       await refreshClockState();
       return;
     }
