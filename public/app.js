@@ -316,6 +316,14 @@ window.compressReceiptImage = compressReceiptImage;
     }
   }
 
+  function syncSessionAbsenDev(session, absenDev) {
+    if (typeof absenDev !== 'boolean' || !session?.id) return;
+    const current = readSession();
+    if (current?.id === session.id && current.absenDev !== absenDev) {
+      localStorage.setItem('st_session', JSON.stringify({ ...current, absenDev }));
+    }
+  }
+
   let sessionMetaRequest;
   async function fetchSessionMeta(session) {
     if (!session || window.getStSession()?.id !== session.id) return null;
@@ -332,6 +340,7 @@ window.compressReceiptImage = compressReceiptImage;
           if (window.getStSession()?.id !== session.id) return null;
           storeOfflineKey(session, data.offlineKey);
           syncSessionAiEnabled(session, data.aiEnabled);
+          syncSessionAbsenDev(session, data.absenDev);
           return data;
         } catch {
           return null;
@@ -13586,6 +13595,83 @@ function isLemburDateHoliday(workDate) {
   return lemburHolidays.some((h) => h.holiday_date === workDate);
 }
 
+function formatClockTime(iso) {
+  const m = String(iso || '').match(/T(\d{2}):(\d{2})/);
+  return m ? `${m[1]}:${m[2]}` : '';
+}
+
+function setClockBarState(text, isError = false) {
+  const el = document.getElementById('lembur-clock-state');
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = isError ? '#b32d2d' : '';
+}
+
+async function refreshClockState() {
+  const inBtn = document.getElementById('btn-clock-in');
+  const outBtn = document.getElementById('btn-clock-out');
+  try {
+    const res = await fetch('/api/bp/absen/status');
+    const data = await res.json();
+    if (!res.ok) {
+      setClockBarState(data.error || 'Gagal memuat status absen.', true);
+      return;
+    }
+    const open = data.status === 'OPENED' || data.status === 'PAUSED';
+    const since = formatClockTime(data.time_start);
+    setClockBarState(open
+      ? `Sedang Clock In${since ? ` sejak ${since}` : ''} — absen keluar dulu sebelum clock in lagi.`
+      : `Belum Clock In hari ini${since ? ` · terakhir ${since}` : ''}.`);
+    if (inBtn) inBtn.disabled = open;
+    if (outBtn) outBtn.disabled = !open;
+  } catch {
+    setClockBarState('Gagal memuat status absen (jaringan).', true);
+  }
+}
+
+async function clockPunch(action) {
+  const inBtn = document.getElementById('btn-clock-in');
+  const outBtn = document.getElementById('btn-clock-out');
+  const label = action === 'open' ? 'Clock In' : 'Clock Out';
+  if (inBtn) inBtn.disabled = true;
+  if (outBtn) outBtn.disabled = true;
+  setClockBarState(`Mengirim ${label} ke BP NET…`);
+  try {
+    const res = await fetch('/api/bp/absen/punch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setClockBarState(`${label} gagal: ${data.error || 'ditolak server'}`, true);
+      await refreshClockState();
+      return;
+    }
+    const at = formatClockTime(data.time_start || data.time_finish);
+    setClockBarState(`${label} berhasil${at ? ` pukul ${at}` : ''} · lokasi ${Number(data.lat).toFixed(5)}, ${Number(data.lon).toFixed(5)}`);
+    await refreshClockState();
+    await loadLemburPageData();
+  } catch {
+    setClockBarState(`${label} gagal (jaringan).`, true);
+    await refreshClockState();
+  }
+}
+
+async function updateClockBarVisibility() {
+  const bar = document.getElementById('lembur-clock-bar');
+  if (!bar) return;
+  let session = window.getStSession?.();
+  if (session && typeof session.absenDev !== 'boolean') {
+    // Sesi lama (belum pernah menyimpan flag) — ambil ulang dari server sekali.
+    await window.refreshStSessionMeta?.();
+    session = window.getStSession?.();
+  }
+  const enabled = Boolean(session?.absenDev);
+  bar.style.display = enabled ? 'flex' : 'none';
+  if (enabled) refreshClockState();
+}
+
 window.setLemburSubTab = (tabName) => {
   lemburSubTab = ['ready', 'all', 'history'].includes(tabName) ? tabName : 'ready';
   document.querySelectorAll('.lembur-subtab').forEach((btn) => {
@@ -13596,6 +13682,7 @@ window.setLemburSubTab = (tabName) => {
   document.getElementById('lembur-pane-ready').style.display = lemburSubTab === 'ready' ? 'block' : 'none';
   document.getElementById('lembur-pane-all').style.display = lemburSubTab === 'all' ? 'block' : 'none';
   document.getElementById('lembur-pane-history').style.display = lemburSubTab === 'history' ? 'block' : 'none';
+  if (lemburSubTab === 'all') updateClockBarVisibility();
 };
 
 function getLemburBpFactorSummary(requests, month) {
@@ -14252,6 +14339,7 @@ async function loadLemburPageData(syncOptions = {}) {
 async function openLemburPage() {
   showInlinePage('lembur');
   setLemburSubTab('ready');
+  updateClockBarVisibility();
   await loadLemburPageData({ selectAll: true });
 }
 
@@ -14484,6 +14572,8 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
 }
 
 document.getElementById('btn-lembur-page')?.addEventListener('click', () => openLemburPage());
+document.getElementById('btn-clock-in')?.addEventListener('click', () => clockPunch('open'));
+document.getElementById('btn-clock-out')?.addEventListener('click', () => clockPunch('close'));
 document.getElementById('btn-back-lembur')?.addEventListener('click', () => showInlinePage('home'));
 document.getElementById('btn-lembur-prev-month')?.addEventListener('click', () => shiftLemburMonth(-1));
 document.getElementById('btn-lembur-next-month')?.addEventListener('click', () => shiftLemburMonth(1));

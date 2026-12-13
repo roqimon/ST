@@ -2885,6 +2885,81 @@ textarea:focus-visible {
   animation: lembur-spin 0.9s linear infinite;
 }
 
+/* Bar absen langsung (khusus akun developer) */
+.lembur-clock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--bp-orange-deep);
+  border-radius: 12px;
+  background: rgba(255, 140, 26, 0.06);
+}
+
+.lembur-clock-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lembur-clock-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
+  color: var(--bp-orange-deep);
+}
+
+.lembur-clock-state {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.lembur-clock-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lembur-clock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+
+.lembur-clock-btn--in {
+  background: #178a4c;
+  color: #fff;
+}
+
+.lembur-clock-btn--out {
+  background: #b32d2d;
+  color: #fff;
+}
+
+.lembur-clock-btn:hover { filter: brightness(0.93); }
+.lembur-clock-btn:active { transform: scale(0.97); }
+.lembur-clock-btn:disabled { opacity: 0.7; cursor: wait; }
+
+@media (max-width: 480px) {
+  .lembur-clock-actions { width: 100%; }
+  .lembur-clock-btn { flex: 1 1 0; justify-content: center; }
+}
+
 .lembur-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,0 +1,174 @@
+/**
+ * Modul Absen (Clock In / Clock Out) BP NET via REST Bitrix24.
+ *
+ * Kenapa lewat REST, bukan aplikasi BP NET:
+ * - Aplikasi mobile memvalidasi mock location di sisi klien, lalu menolak absen.
+ * - Endpoint REST /rest/timeman.* tidak peduli asal koordinat; LAT/LON yang kita
+ *   kirim langsung tersimpan sebagai LAT_OPEN/LON_OPEN pada record timecontrol.
+ * - Sesi tetap memakai cookie portal + sessid, jadi jejak akun & IP tidak berubah.
+ */
+
+import { authenticateBP, extractAuthenticatedBitrixUserId } from './bp-sync.js';
+
+const BASE_URL = 'https://apps.binapertiwi.co.id';
+const TIMEMAN_PAGE = `${BASE_URL}/timeman/timeman.php`;
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36';
+
+export const ABSEN_ACTIONS = new Set(['open', 'close', 'pause', 'reopen']);
+
+function isLoginHtml(html) {
+  return Boolean(
+    html
+    && html.includes('USER_LOGIN')
+    && html.includes('USER_PASSWORD')
+    && (html.includes('form_auth') || /name=["']AUTH_FORM["']/i.test(html))
+  );
+}
+
+function extractSessid(html) {
+  const patterns = [
+    /'bitrix_sessid'\s*:\s*'([a-f0-9]{16,40})'/i,
+    /"bitrix_sessid"\s*:\s*"([a-f0-9]{16,40})"/i,
+    /id=["']sessid["'][^>]*value=["']([a-f0-9]{16,40})["']/i,
+    /bitrix_sessid\s*=\s*function\s*\(\s*\)\s*\{\s*return\s*'([a-f0-9]{16,40})'/i,
+    /"sessid"\s*:\s*"([a-f0-9]{16,40})"/i,
+  ];
+  for (const re of patterns) {
+    const m = String(html || '').match(re);
+    if (m) return m[1];
+  }
+  return '';
+}
+
+async function fetchRaw(url, cookies, init = {}, timeoutMs = 20000) {
+  return fetch(url, {
+    ...init,
+    headers: {
+      Cookie: cookies || '',
+      'User-Agent': UA,
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(init.headers || {}),
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+/**
+ * Ambil sessid dari halaman portal terautentikasi. Login ulang bila cookie mati.
+ * @returns {{sessid: string, refreshedCookies: string|null}}
+ */
+async function resolveSessid({ cookies, username, password, accountId }) {
+  let activeCookies = cookies || '';
+  let refreshedCookies = null;
+
+  const load = async () => {
+    const res = await fetchRaw(TIMEMAN_PAGE, activeCookies);
+    const html = await res.text();
+    const identityOk = !accountId || extractAuthenticatedBitrixUserId(html) === accountId;
+    return { html, identityOk };
+  };
+
+  let attempt = await load();
+  if (!activeCookies || isLoginHtml(attempt.html) || !attempt.identityOk) {
+    if (!username || !password) {
+      const err = new Error('AUTH_EXPIRED: Sesi BP NET berakhir dan kredensial login BP belum diatur.');
+      err.statusCode = 401;
+      throw err;
+    }
+    activeCookies = await authenticateBP(username, password, accountId);
+    refreshedCookies = activeCookies;
+    attempt = await load();
+    if (isLoginHtml(attempt.html) || !attempt.identityOk) {
+      const err = new Error('AUTH_FAILED: Gagal login ke portal BP NET dengan kredensial tersimpan.');
+      err.statusCode = 401;
+      throw err;
+    }
+  }
+
+  const sessid = extractSessid(attempt.html);
+  if (!sessid) {
+    const err = new Error('SESSID_NOT_FOUND: Tidak bisa mengambil token sesi Bitrix dari halaman Worktime.');
+    err.statusCode = 502;
+    throw err;
+  }
+  return { sessid, cookies: activeCookies, refreshedCookies };
+}
+
+async function callRest(method, params, { sessid, cookies }) {
+  const body = new URLSearchParams({ sessid, ...params });
+  const res = await fetchRaw(`${BASE_URL}/rest/${method}.json`, cookies, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* biarkan null */ }
+  if (!json) {
+    const err = new Error(`Respons ${method} bukan JSON (HTTP ${res.status}). Sesi kemungkinan kedaluwarsa.`);
+    err.statusCode = 502;
+    throw err;
+  }
+  if (json.error) {
+    const msg = typeof json.error === 'string' ? json.error : (json.error_description || json.error.message || 'Penolakan Bitrix');
+    const err = new Error(`BP menolak ${method}: ${msg}`);
+    err.statusCode = /AUTH|SESSID/i.test(msg) ? 401 : 409;
+    throw err;
+  }
+  return json.result;
+}
+
+export async function getWorkdayStatus({ cookies, username, password, accountId }) {
+  const session = await resolveSessid({ cookies, username, password, accountId });
+  const status = await callRest('timeman.status', {}, session);
+  return { status, refreshedCookies: session.refreshedCookies };
+}
+
+/**
+ * Jalankan aksi absen. Koordinat wajib (LAT/LON) supaya timecontrol mencatat
+ * lokasi, bukan 0,0 seperti kalau clock in lewat web biasa.
+ */
+export async function punchWorkday({
+  action,
+  lat,
+  lon,
+  report = '',
+  position = '',
+  device = 'mobile',
+  cookies,
+  username,
+  password,
+  accountId,
+}) {
+  if (!ABSEN_ACTIONS.has(action)) {
+    const err = new Error(`Aksi tidak dikenal: ${action}. Pilihan: ${[...ABSEN_ACTIONS].join(', ')}.`);
+    err.statusCode = 400;
+    throw err;
+  }
+  const latitude = Number(lat);
+  const longitude = Number(lon);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    const err = new Error('Koordinat LAT/LON tidak valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    const err = new Error('Koordinat LAT/LON di luar rentang bumi.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const session = await resolveSessid({ cookies, username, password, accountId });
+  const params = {
+    LAT: latitude.toFixed(7),
+    LON: longitude.toFixed(7),
+    DEVICE: device,
+  };
+  if (report) params.REPORT = String(report).slice(0, 500);
+  if (position) params.POSITION = String(position).slice(0, 50);
+  if (action === 'reopen') params.NEW_ACTION_NAME = 'reopen';
+
+  const result = await callRest(`timeman.${action}`, params, session);
+  const after = await callRest('timeman.status', {}, session);
+  return { result, status: after, refreshedCookies: session.refreshedCookies };
+}

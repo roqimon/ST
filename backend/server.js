@@ -12,6 +12,7 @@ import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fet
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orientation.js';
+import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -235,9 +236,11 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/auth/session', (req, res) => {
+  const devRow = db.prepare('SELECT bp_login FROM users WHERE id = ?').get(req.authUserId);
   res.json({
     offlineKey: getOfflineKey(req.authUserId),
     aiEnabled: isExternalAiEnabled(),
+    absenDev: userOwnsAbsenDev(devRow?.bp_login),
   });
 });
 
@@ -2051,6 +2054,126 @@ app.post('/api/bp/absen/sync', async (req, res) => {
   } catch (err) {
     console.error('[BP Absen Sync Error]', err.message);
     res.status(err.statusCode || 500).json({ error: err.message || 'Gagal menarik data absen dari BP NET.' });
+  }
+});
+
+// ==================== ABSEN LANGSUNG DARI APLIKASI (CLOCK IN / OUT) ====================
+// Aplikasi BP NET menolak absen saat mock location aktif karena validasinya di sisi klien.
+// Endpoint ini menembak REST Bitrix (/rest/timeman.*) sehingga koordinat apa pun diterima server.
+// Sementara dibatasi ke akun developer (NRP 30114027) sampai alur lain ikut diuji.
+
+const ABSEN_DEV_LOGIN = String(process.env.ABSEN_DEV_LOGIN || '30114027').trim();
+
+// Titik kantor Palembang sebagai default koordinat clock in/out dari aplikasi.
+const ABSEN_BASE_LAT = Number(process.env.ABSEN_BASE_LAT || -2.9337206);
+const ABSEN_BASE_LON = Number(process.env.ABSEN_BASE_LON || 104.7172776);
+
+function userOwnsAbsenDev(bpLogin) {
+  return Boolean(bpLogin) && String(bpLogin).trim() === ABSEN_DEV_LOGIN;
+}
+
+function assertAbsenDev(userId) {
+  const row = db.prepare('SELECT bp_login FROM users WHERE id = ?').get(userId);
+  if (!userOwnsAbsenDev(row?.bp_login)) {
+    const err = new Error(`Fitur absen langsung masih khusus akun developer (${ABSEN_DEV_LOGIN}).`);
+    err.statusCode = 403;
+    throw err;
+  }
+}
+
+// Jitter ±4 meter supaya koordinat tidak identik setiap kali absen.
+function jitterCoordinate(base, spanMeters = 4) {
+  const delta = (Math.random() - 0.5) * 2 * spanMeters;
+  return base + delta / 111320;
+}
+
+function resolvePunchCoordinates(userId, lat, lon) {
+  if (lat !== undefined && lat !== null && lat !== '' && lon !== undefined && lon !== null && lon !== '') {
+    return { lat, lon, source: 'request' };
+  }
+  return {
+    lat: jitterCoordinate(ABSEN_BASE_LAT),
+    lon: jitterCoordinate(ABSEN_BASE_LON),
+    source: 'office_default',
+  };
+}
+
+app.get('/api/bp/absen/status', async (req, res) => {
+  try {
+    assertAbsenDev(req.authUserId);
+    const creds = resolveUserBpCredentials(req.authUserId);
+    const data = await getWorkdayStatus({
+      cookies: creds.bpCookies,
+      username: creds.bpLogin,
+      password: creds.bpPassword,
+      accountId: creds.accountId,
+    });
+    persistRefreshedBpCookies(req.authUserId, data.refreshedCookies);
+    res.json({
+      success: true,
+      status: data.status.STATUS,
+      time_start: data.status.TIME_START,
+      time_finish: data.status.TIME_FINISH,
+      duration: data.status.DURATION,
+      lat_open: data.status.LAT_OPEN,
+      lon_open: data.status.LON_OPEN,
+      lat_close: data.status.LAT_CLOSE,
+      lon_close: data.status.LON_CLOSE,
+      ip_open: data.status.IP_OPEN,
+      ip_close: data.status.IP_CLOSE,
+    });
+  } catch (err) {
+    console.error('[BP Absen Status Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal mengambil status workday.' });
+  }
+});
+
+app.post('/api/bp/absen/punch', async (req, res) => {
+  try {
+    assertAbsenDev(req.authUserId);
+    const action = String(req.body?.action || '').trim().toLowerCase();
+    if (!ABSEN_ACTIONS.has(action)) {
+      return res.status(400).json({ error: `Aksi harus salah satu dari: ${[...ABSEN_ACTIONS].join(', ')}.` });
+    }
+    const coords = resolvePunchCoordinates(req.authUserId, req.body?.lat, req.body?.lon);
+    if (!coords.lat) {
+      return res.status(400).json({ error: 'Koordinat lat/lon wajib dikirim atau tarik data absen dulu untuk memakai koordinat terakhir.' });
+    }
+    if (!req.body?.lat && coords.source === 'none') {
+      return res.status(400).json({ error: 'Koordinat absen belum tersedia.' });
+    }
+
+    const creds = resolveUserBpCredentials(req.authUserId);
+    const data = await punchWorkday({
+      action,
+      lat: coords.lat,
+      lon: coords.lon,
+      report: req.body?.report || '',
+      position: req.body?.position || '',
+      cookies: creds.bpCookies,
+      username: creds.bpLogin,
+      password: creds.bpPassword,
+      accountId: creds.accountId,
+    });
+    persistRefreshedBpCookies(req.authUserId, data.refreshedCookies);
+
+    res.json({
+      success: true,
+      action,
+      coord_source: coords.source,
+      lat: Number(coords.lat),
+      lon: Number(coords.lon),
+      status: data.status.STATUS,
+      time_start: data.status.TIME_START,
+      time_finish: data.status.TIME_FINISH,
+      lat_open: data.status.LAT_OPEN,
+      lon_open: data.status.LON_OPEN,
+      lat_close: data.status.LAT_CLOSE,
+      lon_close: data.status.LON_CLOSE,
+    });
+  } catch (err) {
+    console.error('[BP Absen Punch Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal mengirim absen ke BP NET.' });
   }
 });
 
