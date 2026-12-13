@@ -13,7 +13,7 @@ import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orientation.js';
 import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
-import { parseLocationInput, isCoordinateValue, coerceCoordinatePair } from './location-parse.js';
+import { parseLocationInput, isCoordinateValue, coerceCoordinatePair, extractPlusCode, decodePlusCode } from './location-parse.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -2167,14 +2167,88 @@ app.get('/api/bp/absen/status', async (req, res) => {
 // (atau dari isi halaman) sehingga tempelan dari aplikasi Maps tetap bisa dipakai.
 const MAPS_LINK_HOSTS = /(^|\.)(goo\.gl|google\.com|google\.co\.id|g\.co|maps\.google\.com)$/i;
 
+/**
+ * Cari titik acuan untuk Plus Code pendek ("PVCW+XQM") dari sisa teks alamatnya.
+ * Query dicoba dari yang paling spesifik ke paling umum karena Nominatim sering
+ * gagal pada alamat lengkap ("Watervang, Kec. Lubuk Linggau Tim. I, …").
+ */
+async function geocodePlusCodeReference(addressText) {
+  const cleaned = String(addressText || '')
+    .replace(/[^\p{L}\p{N}\s,.-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = cleaned.split(',').map((part) => part.trim()).filter((part) => part.length > 2);
+  if (!parts.length) return null;
+  const candidates = [];
+  for (let i = 0; i < parts.length; i += 1) candidates.push(parts.slice(i).join(', '));
+  for (const query of candidates.slice(0, 4)) {
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=id&q=${encodeURIComponent(query)}`,
+        {
+          headers: { 'User-Agent': 'ST-BinaPertiwi/1.0 (titik absen)', 'Accept-Language': 'id' },
+          signal: AbortSignal.timeout(6000),
+        },
+      );
+      if (!response.ok) continue;
+      const list = await response.json();
+      const hit = Array.isArray(list) ? list[0] : null;
+      const lat = Number(hit?.lat);
+      const lon = Number(hit?.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        return { lat, lon, query, label: hit.display_name || query };
+      }
+    } catch {
+      /* coba kandidat berikutnya */
+    }
+  }
+  return null;
+}
+
 app.post('/api/bp/absen/resolve-location', async (req, res) => {
   try {
     assertAbsenDev(req.authUserId);
     const raw = String(req.body?.url || req.body?.text || '').trim();
     if (!raw) return res.status(400).json({ error: 'Tempel titik lokasi atau link Google Maps dulu.' });
 
+    // 1) Plus Code (Open Location Code) — didahulukan karena teksnya juga memuat
+    // angka yang bisa salah dibaca sebagai lat/lon oleh parser desimal. Tautan
+    // (http/geo) tidak lewat sini karena plus code di dalam URL bukan titik acuan.
+    const isLinkInput = /^https?:\/\//i.test(raw) || /^geo:/i.test(raw);
+    const plusInfo = isLinkInput ? null : extractPlusCode(raw);
+    if (plusInfo) {
+      if (plusInfo.beforeLength >= 8) {
+        const decoded = decodePlusCode(plusInfo.code);
+        if (decoded) {
+          return res.json({ success: true, lat: decoded.lat, lon: decoded.lon, expanded: false, url: null, source: 'pluscode', recovered_from: null });
+        }
+      } else {
+        const reference = await geocodePlusCodeReference(plusInfo.addressText);
+        const refLat = reference ? reference.lat : ABSEN_BASE_LAT;
+        const refLon = reference ? reference.lon : ABSEN_BASE_LON;
+        const decoded = decodePlusCode(plusInfo.code, refLat, refLon);
+        if (decoded) {
+          return res.json({
+            success: true,
+            lat: decoded.lat,
+            lon: decoded.lon,
+            expanded: true,
+            url: null,
+            source: 'pluscode',
+            code: plusInfo.code,
+            full_code: decoded.recovered,
+            recovered_from: reference ? 'alamat' : 'kantor',
+            reference,
+          });
+        }
+      }
+      return res.status(422).json({
+        error: 'Plus code tidak bisa dibaca. Tempel kode lengkap (mis. 6P84PVFW+2Q) atau tambahkan nama kota setelah kodenya.',
+      });
+    }
+
     const direct = parseLocationInput(raw);
-    if (direct) return res.json({ success: true, lat: direct.lat, lon: direct.lon, expanded: false, url: null });
+    if (direct) return res.json({ success: true, lat: direct.lat, lon: direct.lon, expanded: false, url: null, source: 'text' });
 
     if (!/^https?:\/\//i.test(raw)) {
       return res.status(400).json({ error: 'Titik lokasi tidak dikenali. Contoh: -2.9410296, 104.7142101' });

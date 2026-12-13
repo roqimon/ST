@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v117-absen-titik';
+const CACHE_NAME = 'st-bp-v118-absen-pluscode';
 const APP_SHELL = [
   './',
   './index.html',

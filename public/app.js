@@ -13631,6 +13631,14 @@ function looksLikeMapsLink(text) {
     || (/google\./i.test(text) && /\/maps/i.test(text));
 }
 
+// Plus Code (Open Location Code) — diurai di server (butuh pustaka OLC dan,
+// untuk kode pendek, titik acuan alamat). Klien cukup mengenali supaya angka
+// di dalam kode tidak terbaca sebagai lat/lon oleh parser desimal.
+function looksLikePlusCode(text) {
+  const value = String(text === null || text === undefined ? '' : text);
+  return /(^|[^A-Za-z0-9])([23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3})(?![A-Za-z0-9])/i.test(value);
+}
+
 function parseMapsLink(text) {
   if (!looksLikeMapsLink(text)) return null;
   const patterns = [
@@ -13723,6 +13731,7 @@ function parseLocationInput(raw) {
   // Tautan Maps tanpa koordinat (mis. maps.app.goo.gl/AbCd12) dibuka lewat server;
   // angka pada kode tautan tidak boleh terbaca sebagai koordinat.
   if (looksLikeMapsLink(text)) return parseMapsLink(text);
+  if (looksLikePlusCode(text)) return null; // plus code: diurai server
   return parseDmsPair(text)
     || parseHemisphereDecimals(text)
     || parseDecimalPair(text);
@@ -13791,6 +13800,59 @@ function updateClockPointLabel() {
     : `Titik: ${formatLocationPoint(point)} · ${formatLocationDistance(dist)} dari kantor`;
 }
 
+const ABSEN_POINT_UI_KEY = 'st_absen_point_ui';
+const ABSEN_POINT_HOLD_MS = 3000;
+// Hasil plus code yang dipulihkan dari titik kantor menunggu konfirmasi Simpan.
+let absenPointPending = null;
+
+// Kontrol titik absen sengaja tidak tampil di UI biasa: tekan lama tab
+// "Semua Absen" ±3 detik untuk menampilkan/menyembunyikan barisnya.
+function isAbsenPointUiVisible() {
+  try { return localStorage.getItem(ABSEN_POINT_UI_KEY) === '1'; } catch { return false; }
+}
+
+function applyAbsenPointUiVisibility() {
+  const btn = document.getElementById('btn-clock-point');
+  if (btn) btn.style.display = isAbsenPointUiVisible() ? 'flex' : 'none';
+}
+
+function setAbsenPointUiVisible(visible) {
+  try { localStorage.setItem(ABSEN_POINT_UI_KEY, visible ? '1' : '0'); } catch { /* abaikan */ }
+  applyAbsenPointUiVisibility();
+  if (visible) updateClockPointLabel();
+}
+
+function toggleAbsenPointUi() {
+  const next = !isAbsenPointUiVisible();
+  setAbsenPointUiVisible(next);
+  try { navigator.vibrate?.(next ? 35 : 20); } catch { /* abaikan */ }
+  void showAppNotice(next
+    ? 'Baris titik absen ditampilkan. Ketuk "Ubah" untuk mengatur titik.'
+    : 'Baris titik absen disembunyikan.');
+}
+
+function bindAbsenPointLongPress() {
+  const tab = document.querySelector('.lembur-subtab[data-lembur-tab="all"]');
+  if (!tab || tab.dataset.absenHoldBound === '1') return;
+  tab.dataset.absenHoldBound = '1';
+  let timer = null;
+  const clear = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    tab.classList.remove('is-holding');
+  };
+  const start = () => {
+    clear();
+    tab.classList.add('is-holding');
+    timer = setTimeout(() => {
+      timer = null;
+      tab.classList.remove('is-holding');
+      toggleAbsenPointUi();
+    }, ABSEN_POINT_HOLD_MS);
+  };
+  tab.addEventListener('pointerdown', start);
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) => tab.addEventListener(evt, clear));
+}
+
 function setAbsenPointStatus(text, tone = 'neutral') {
   const el = document.getElementById('absen-point-status');
   if (!el) return;
@@ -13801,6 +13863,7 @@ function setAbsenPointStatus(text, tone = 'neutral') {
 function applyAbsenPointInput() {
   const input = document.getElementById('absen-point-input');
   const saveBtn = document.getElementById('absen-point-save');
+  absenPointPending = null;
   const raw = String(input?.value || '').trim();
   if (!raw) {
     setAbsenPointStatus('Tempel titik atau link Google Maps di atas.');
@@ -13810,11 +13873,12 @@ function applyAbsenPointInput() {
   const point = parseLocationInput(raw);
   if (!point) {
     const isLink = /^https?:\/\//i.test(raw);
-    setAbsenPointStatus(
-      isLink ? 'Link akan dibuka saat disimpan.' : 'Belum terbaca. Contoh: -2.9410296, 104.7142101',
-      isLink ? 'neutral' : 'error',
-    );
-    if (saveBtn) saveBtn.disabled = !isLink;
+    const isPlusCode = looksLikePlusCode(raw);
+    let hint = 'Belum terbaca. Contoh: -2.9410296, 104.7142101';
+    if (isLink) hint = 'Link akan dibuka saat disimpan.';
+    else if (isPlusCode) hint = 'Plus code akan dibaca saat disimpan.';
+    setAbsenPointStatus(hint, isLink || isPlusCode ? 'neutral' : 'error');
+    if (saveBtn) saveBtn.disabled = !(isLink || isPlusCode);
     return null;
   }
   const dist = absenOfficePoint
@@ -13865,29 +13929,46 @@ async function saveAbsenPointFromSheet() {
   const raw = String(input?.value || '').trim();
   if (!raw) return;
   if (saveBtn) saveBtn.disabled = true;
-  let point = parseLocationInput(raw);
+  let point = absenPointPending || parseLocationInput(raw);
   if (!point) {
-    if (!/^https?:\/\//i.test(raw)) {
+    const isLink = /^https?:\/\//i.test(raw);
+    const isPlusCode = looksLikePlusCode(raw);
+    if (!isLink && !isPlusCode) {
       setAbsenPointStatus('Belum terbaca. Contoh: -2.9410296, 104.7142101', 'error');
       if (saveBtn) saveBtn.disabled = false;
       return;
     }
-    setAbsenPointStatus('Membuka link Google Maps…');
+    setAbsenPointStatus(isLink ? 'Membuka link Google Maps…' : 'Membaca plus code…');
     try {
       const res = await fetch('/api/bp/absen/resolve-location', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: raw }),
+        body: JSON.stringify(isLink ? { url: raw } : { text: raw }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setAbsenPointStatus(data.error || 'Link tidak memuat titik.', 'error');
+        setAbsenPointStatus(data.error || 'Titik tidak ditemukan.', 'error');
         if (saveBtn) saveBtn.disabled = false;
         return;
       }
       point = makeLocationPoint(data.lat, data.lon);
+      // Kode pendek tanpa alamat kota dipulihkan dari titik kantor — bisa meleset
+      // ke kota lain, jadi hasilnya diperlihatkan dulu (Simpan tetap diperlukan).
+      if (point && data.recovered_from === 'kantor') {
+        absenPointPending = point;
+        if (input) input.value = formatLocationPoint(point);
+        const dist = absenOfficePoint
+          ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
+          : null;
+        setAbsenPointStatus(
+          `Terbaca (acuan kantor): ${formatLocationPoint(point)}${dist == null ? '' : ` · ${formatLocationDistance(dist)} dari kantor`}. Periksa dulu — tambahkan nama kota bila titiknya di luar Palembang, lalu tekan Simpan.`,
+          'warning',
+        );
+        if (saveBtn) saveBtn.disabled = false;
+        return;
+      }
     } catch {
-      setAbsenPointStatus('Koneksi gagal saat membuka link.', 'error');
+      setAbsenPointStatus('Koneksi gagal saat membaca titik.', 'error');
       if (saveBtn) saveBtn.disabled = false;
       return;
     }
@@ -13898,6 +13979,7 @@ async function saveAbsenPointFromSheet() {
     return;
   }
   saveAbsenCustomPoint(point);
+  absenPointPending = null;
   updateClockPointLabel();
   if (input) input.value = formatLocationPoint(point);
   setAbsenPointStatus(`Tersimpan: ${formatLocationPoint(point)}`, 'success');
@@ -14046,6 +14128,7 @@ async function updateClockBarVisibility() {
   }
   const enabled = Boolean(session?.absenDev);
   bar.style.display = enabled ? 'flex' : 'none';
+  applyAbsenPointUiVisibility();
   if (enabled) { applyClockButtons('UNKNOWN_LOCKED'); updateClockPointLabel(); refreshClockState(); startClockPolling(); }
   else stopClockPolling();
 }
@@ -14953,6 +15036,8 @@ document.getElementById('btn-lembur-page')?.addEventListener('click', () => open
 document.getElementById('btn-clock-in')?.addEventListener('click', () => clockPunch('open'));
 document.getElementById('btn-clock-out')?.addEventListener('click', () => clockPunch('close'));
 document.getElementById('btn-clock-point')?.addEventListener('click', () => openAbsenPointSheet());
+bindAbsenPointLongPress();
+applyAbsenPointUiVisibility();
 document.getElementById('absen-point-input')?.addEventListener('input', () => applyAbsenPointInput());
 document.getElementById('absen-point-paste')?.addEventListener('click', () => { void pasteAbsenPointFromClipboard(); });
 document.getElementById('absen-point-save')?.addEventListener('click', () => { void saveAbsenPointFromSheet(); });

@@ -7,7 +7,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
-import { parseLocationInput, coerceCoordinatePair, makeLocationPoint } from '../backend/location-parse.js';
+import { parseLocationInput, coerceCoordinatePair, makeLocationPoint, looksLikePlusCode, extractPlusCode, decodePlusCode } from '../backend/location-parse.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const appSource = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
@@ -42,7 +42,7 @@ const context = vm.createContext({
   String, Number, Math, RegExp, Array, JSON, Date, decodeURIComponent, console,
 });
 for (const name of [
-  'locationToNumber', 'makeLocationPoint', 'looksLikeMapsLink', 'parseMapsLink',
+  'locationToNumber', 'makeLocationPoint', 'looksLikeMapsLink', 'looksLikePlusCode', 'parseMapsLink',
   'pickLatLonEntries', 'parseDmsPair', 'parseHemisphereDecimals', 'parseDecimalPair',
   'parseLocationInput', 'distanceMetersBetween', 'formatLocationPoint', 'formatLocationDistance',
 ]) {
@@ -133,6 +133,48 @@ test('jarak ke titik kantor dihitung wajar', () => {
   assert.ok(meters > 800 && meters < 860, `jarak ${meters}`);
   assert.equal(vm.runInContext("formatLocationDistance(828)", context), '828 m');
   assert.equal(vm.runInContext("formatLocationDistance(1530)", context), '1.53 km');
+});
+
+test('Plus Code: kode penuh & pendek diurai dengan benar', () => {
+  assert.equal(looksLikePlusCode('PVCW+XQM, Watervang, Kec. Lubuk Linggau Tim. I'), true);
+  assert.equal(looksLikePlusCode('6P84PVFW+2Q'), true);
+  assert.equal(looksLikePlusCode('-2.9410296, 104.7142101'), false);
+
+  const extracted = extractPlusCode('PVCW+XQM, Watervang, Kec. Lubuk Linggau Tim. I, Kota Lubuklinggau');
+  assert.equal(extracted.code, 'PVCW+XQM');
+  assert.equal(extracted.beforeLength, 4);
+  assert.ok(extracted.addressText.startsWith('Watervang'), extracted.addressText);
+
+  // Kode penuh tidak butuh acuan.
+  const full = decodePlusCode('6P84PVFW+2Q');
+  assert.ok(full && Math.abs(full.lat + 3.2774) < 0.002, JSON.stringify(full));
+  assert.ok(Math.abs(full.lon - 102.8969) < 0.002, JSON.stringify(full));
+
+  // Kode pendek dipulihkan memakai acuan terdekat (contoh user: -3.277473, 102.896960).
+  const short = decodePlusCode('PVCW+XQM', -3.277473, 102.89696);
+  assert.equal(short.recovered, '6P84PVCW+XQM');
+  assert.ok(Math.abs(short.lat + 3.2775375) < 1e-6, String(short.lat));
+  assert.ok(Math.abs(short.lon - 102.8969219) < 1e-6, String(short.lon));
+
+  // Kesalahan acuan = titik melenceng satu sel: sebab itu alamat dipakai sebagai acuan.
+  const farRef = decodePlusCode('PVCW+XQM', -2.9341389, 104.7170278);
+  assert.ok(Math.abs(farRef.lon - 104.8969219) < 1e-6, String(farRef.lon));
+});
+
+test('Parser teks tidak salah membaca angka di dalam Plus Code', () => {
+  // "6P84PVFW+2Q" dulu bisa terbaca lat 6, lon 84 oleh parser desimal.
+  assert.equal(parseLocationInput('6P84PVFW+2Q'), null);
+  assert.equal(frontendParse('6P84PVFW+2Q'), null);
+  // ...dan frontend juga mengenalinya supaya jalur server dipakai.
+  assert.equal(vm.runInContext("looksLikePlusCode('PVCW+XQM, Watervang')", context), true);
+});
+
+test('UI titik absen tersembunyi dan muncul lewat tekan lama 3 detik', () => {
+  assert.ok(/id="btn-clock-point"[^>]*style="display:none;"/.test(indexHtml), 'baris titik absen harus tersembunyi default');
+  assert.ok(appSource.includes('const ABSEN_POINT_HOLD_MS = 3000'), 'durasi tekan lama harus 3000 ms');
+  assert.ok(appSource.includes("'.lembur-subtab[data-lembur-tab=\"all\"]'"), 'tekan lama harus menempel di tab Semua Absen');
+  assert.ok(appSource.includes('function bindAbsenPointLongPress()'), 'handler tekan lama tidak ada');
+  assert.ok(appSource.includes('function applyAbsenPointUiVisibility()'), 'sinkronisasi visibilitas tidak ada');
 });
 
 test('UI titik absen terpasang: tombol, sheet, dan koordinat ikut dikirim', () => {

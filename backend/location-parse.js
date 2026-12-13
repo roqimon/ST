@@ -14,9 +14,17 @@
  * Modul ini murni (tanpa I/O) supaya bisa dipakai backend dan diuji langsung.
  */
 
+import openLocationCodePkg from 'open-location-code';
+
 const MAX_LAT = 90;
 const MAX_LON = 180;
 const DECIMALS = 1e7;
+
+// Plus Code (Open Location Code): "6P84PVFW+2Q" penuh, atau "PVCW+XQM" versi
+// pendek yang butuh titik acuan (alamat/kota) untuk memulihkan prefix-nya.
+const PLUS_CODE_ALPHABET = '23456789CFGHJMPQRVWX';
+const OpenLocationCode = new openLocationCodePkg.OpenLocationCode();
+const PLUS_CODE_RE = /(^|[^A-Za-z0-9])([23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3})(?![A-Za-z0-9])/i;
 
 function toNumber(value) {
   if (value === null || value === undefined) return NaN;
@@ -158,6 +166,8 @@ function parseDecimalPair(text) {
 
 /**
  * Titik dari teks bebas (tempelan Google Maps, ketikan manual, DMS).
+ * Plus Code sengaja TIDAK diurai di sini: butuh pustaka OLC dan (untuk kode
+ * pendek) titik acuan alamat, jadi ditangani `decodePlusCode` di route server.
  * @returns {{lat:number, lon:number}|null}
  */
 export function parseLocationInput(raw) {
@@ -175,9 +185,56 @@ export function parseLocationInput(raw) {
   // buka-link di server; jangan sampai angka pada kode tautan terbaca sebagai
   // koordinat (dulu "…/P4xtkK7Y…" menghasilkan lat 4, lon 7).
   if (looksLikeMapsLink(text)) return parseMapsLink(text);
+  // Plus code: serahkan ke jalur plus code, jangan diurai sebagai angka.
+  if (looksLikePlusCode(text)) return null;
   return parseDmsPair(text)
     || parseHemisphereDecimals(text)
     || parseDecimalPair(text);
+}
+
+/** Teks memuat Plus Code (Open Location Code)? */
+export function looksLikePlusCode(text) {
+  return PLUS_CODE_RE.test(String(text === null || text === undefined ? '' : text));
+}
+
+/**
+ * Pisahkan Plus Code dari teks tempelan Google Maps.
+ * "PVCW+XQM, Watervang, Kec. Lubuk Linggau…" →
+ * {code:'PVCW+XQM', addressText:'Watervang, Kec. Lubuk Linggau…'}
+ */
+export function extractPlusCode(raw) {
+  const text = String(raw === null || raw === undefined ? '' : raw).trim();
+  const match = text.match(PLUS_CODE_RE);
+  if (!match) return null;
+  const code = match[2].toUpperCase();
+  const start = match.index + match[1].length;
+  const addressText = `${text.slice(0, start)} ${text.slice(start + match[2].length)}`
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,;:•·|\-]+/, '')
+    .replace(/[\s,;:•·|\-]+$/, '')
+    .trim();
+  return { code, addressText, beforeLength: code.split('+')[0].length };
+}
+
+/**
+ * Koordinat dari Plus Code. Kode penuh (8 karakter sebelum '+') diurai langsung;
+ * kode pendek dipulihkan memakai titik acuan (alamat hasil geocode atau kantor).
+ */
+export function decodePlusCode(code, refLat, refLon) {
+  const normalized = String(code || '').toUpperCase().trim();
+  if (!PLUS_CODE_RE.test(normalized)) return null;
+  try {
+    if (normalized.split('+')[0].length >= 8) {
+      const area = OpenLocationCode.decode(normalized);
+      return { lat: roundCoord(area.latitudeCenter), lon: roundCoord(area.longitudeCenter), recovered: null };
+    }
+    if (!Number.isFinite(refLat) || !Number.isFinite(refLon)) return null;
+    const recovered = OpenLocationCode.recoverNearest(normalized, refLat, refLon);
+    const area = OpenLocationCode.decode(recovered);
+    return { lat: roundCoord(area.latitudeCenter), lon: roundCoord(area.longitudeCenter), recovered };
+  } catch {
+    return null;
+  }
 }
 
 /**

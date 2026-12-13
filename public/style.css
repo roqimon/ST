@@ -3050,6 +3050,7 @@ textarea:focus-visible {
 
 .absen-point-status[data-tone="success"] { color: #15803d; }
 .absen-point-status[data-tone="error"] { color: #b32d2d; }
+.absen-point-status[data-tone="warning"] { color: #b45309; }
 
 .absen-point-paste {
   display: inline-flex;
@@ -3168,6 +3169,34 @@ textarea:focus-visible {
   color: #1b2838;
   font-weight: 800;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+/* Indikator tekan lama (3 detik) pada tab "Semua Absen" untuk titik absen */
+.lembur-subtab {
+  position: relative;
+}
+
+.lembur-subtab.is-holding::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 5px;
+  height: 3px;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.5;
+  transform-origin: left center;
+  animation: absen-hold-progress 3s linear forwards;
+}
+
+@keyframes absen-hold-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lembur-subtab.is-holding::after { animation-duration: 0.01s; }
 }
 
 .lembur-ready-guide {
