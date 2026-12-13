@@ -13,6 +13,7 @@ import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orientation.js';
 import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
+import { parseLocationInput, isCoordinateValue, coerceCoordinatePair } from './location-parse.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -2107,9 +2108,16 @@ function randomOffsetMeters() {
   return [Math.sin(angle) * distance, Math.cos(angle) * distance];
 }
 
-function resolvePunchCoordinates(userId, lat, lon) {
-  if (lat !== undefined && lat !== null && lat !== '' && lon !== undefined && lon !== null && lon !== '') {
-    return { lat, lon, source: 'request' };
+function resolvePunchCoordinates(lat, lon) {
+  const supplied = isCoordinateValue(lat) || isCoordinateValue(lon);
+  if (supplied) {
+    const point = coerceCoordinatePair(lat, lon);
+    if (!point) {
+      return {
+        error: 'Titik lokasi tidak dikenali. Contoh: -2.9410296, 104.7142101 atau tempel link Google Maps.',
+      };
+    }
+    return { lat: point.lat, lon: point.lon, source: 'request' };
   }
   const [dx, dy] = randomOffsetMeters();
   return {
@@ -2142,10 +2150,70 @@ app.get('/api/bp/absen/status', async (req, res) => {
       lon_close: data.status.LON_CLOSE,
       ip_open: data.status.IP_OPEN,
       ip_close: data.status.IP_CLOSE,
+      // Titik kantor & sebaran default, dipakai UI untuk menampilkan jarak.
+      office_lat: ABSEN_BASE_LAT,
+      office_lon: ABSEN_BASE_LON,
+      radius_min: ABSEN_RADIUS_MIN,
+      radius_max: ABSEN_RADIUS_MAX,
     });
   } catch (err) {
     console.error('[BP Absen Status Error]', err.message);
     res.status(err.statusCode || 500).json({ error: err.message || 'Gagal mengambil status workday.' });
+  }
+});
+
+// Tautan pendek Google Maps (maps.app.goo.gl) tidak memuat koordinat sama sekali.
+// Endpoint ini membuka tautannya di server lalu membaca koordinat dari URL akhir
+// (atau dari isi halaman) sehingga tempelan dari aplikasi Maps tetap bisa dipakai.
+const MAPS_LINK_HOSTS = /(^|\.)(goo\.gl|google\.com|google\.co\.id|g\.co|maps\.google\.com)$/i;
+
+app.post('/api/bp/absen/resolve-location', async (req, res) => {
+  try {
+    assertAbsenDev(req.authUserId);
+    const raw = String(req.body?.url || req.body?.text || '').trim();
+    if (!raw) return res.status(400).json({ error: 'Tempel titik lokasi atau link Google Maps dulu.' });
+
+    const direct = parseLocationInput(raw);
+    if (direct) return res.json({ success: true, lat: direct.lat, lon: direct.lon, expanded: false, url: null });
+
+    if (!/^https?:\/\//i.test(raw)) {
+      return res.status(400).json({ error: 'Titik lokasi tidak dikenali. Contoh: -2.9410296, 104.7142101' });
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(raw);
+    } catch {
+      return res.status(400).json({ error: 'Link tidak valid.' });
+    }
+    if (!/^https?:$/.test(parsedUrl.protocol) || !MAPS_LINK_HOSTS.test(parsedUrl.hostname)) {
+      return res.status(400).json({ error: 'Hanya link Google Maps yang bisa dibuka otomatis.' });
+    }
+
+    const response = await fetch(parsedUrl.toString(), {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36' },
+      signal: AbortSignal.timeout(8000),
+    });
+    const finalUrl = response.url || parsedUrl.toString();
+    const html = await response.text().catch(() => '');
+
+    const fromUrl = parseLocationInput(finalUrl);
+    if (fromUrl) return res.json({ success: true, lat: fromUrl.lat, lon: fromUrl.lon, expanded: true, url: finalUrl });
+
+    // Cadangan: koordinat hanya ada di isi halaman (JSON peta / meta tag).
+    const bodyMatches = [
+      html.match(/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/),
+      html.match(/!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/),
+      html.match(/"latitude"\s*:\s*(-?\d{1,3}\.\d+)\s*,\s*"longitude"\s*:\s*(-?\d{1,3}\.\d+)/),
+    ].filter(Boolean);
+    for (const match of bodyMatches) {
+      const found = parseLocationInput(`${match[1]}, ${match[2]}`);
+      if (found) return res.json({ success: true, lat: found.lat, lon: found.lon, expanded: true, url: finalUrl });
+    }
+    return res.status(422).json({ error: 'Link tidak memuat koordinat. Buka link di Google Maps lalu salin titiknya.' });
+  } catch (err) {
+    console.error('[BP Absen Resolve Error]', err.message);
+    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal membuka link.' });
   }
 });
 
@@ -2156,12 +2224,9 @@ app.post('/api/bp/absen/punch', async (req, res) => {
     if (!ABSEN_ACTIONS.has(action)) {
       return res.status(400).json({ error: `Aksi harus salah satu dari: ${[...ABSEN_ACTIONS].join(', ')}.` });
     }
-    const coords = resolvePunchCoordinates(req.authUserId, req.body?.lat, req.body?.lon);
-    if (!coords.lat) {
-      return res.status(400).json({ error: 'Koordinat lat/lon wajib dikirim atau tarik data absen dulu untuk memakai koordinat terakhir.' });
-    }
-    if (!req.body?.lat && coords.source === 'none') {
-      return res.status(400).json({ error: 'Koordinat absen belum tersedia.' });
+    const coords = resolvePunchCoordinates(req.body?.lat, req.body?.lon);
+    if (coords.error) {
+      return res.status(400).json({ error: coords.error });
     }
 
     const creds = resolveUserBpCredentials(req.authUserId);

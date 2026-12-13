@@ -1,0 +1,147 @@
+// Regresi parser titik lokasi absen: format tempelan Google Maps, DMS, dan
+// desimal ber-koma Indonesia harus terbaca sama di backend maupun di app.js.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+import { parseLocationInput, coerceCoordinatePair, makeLocationPoint } from '../backend/location-parse.js';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const appSource = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+const indexHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+
+function sliceFunction(source, name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.ok(start > 0, `fungsi ${name} tidak ditemukan di app.js`);
+  let parenDepth = 0;
+  let i = source.indexOf('(', start);
+  for (; i < source.length; i++) {
+    if (source[i] === '(') parenDepth++;
+    else if (source[i] === ')') {
+      parenDepth--;
+      if (parenDepth === 0) break;
+    }
+  }
+  const braceStart = source.indexOf('{', i);
+  let depth = 0;
+  for (let j = braceStart; j < source.length; j++) {
+    if (source[j] === '{') depth++;
+    else if (source[j] === '}') {
+      depth--;
+      if (depth === 0) return source.slice(start, j + 1);
+    }
+  }
+  throw new Error(`fungsi ${name} tidak lengkap`);
+}
+
+// Fungsi frontend dijalankan apa adanya dari app.js yang dikirim ke browser.
+const context = vm.createContext({
+  String, Number, Math, RegExp, Array, JSON, Date, decodeURIComponent, console,
+});
+for (const name of [
+  'locationToNumber', 'makeLocationPoint', 'looksLikeMapsLink', 'parseMapsLink',
+  'pickLatLonEntries', 'parseDmsPair', 'parseHemisphereDecimals', 'parseDecimalPair',
+  'parseLocationInput', 'distanceMetersBetween', 'formatLocationPoint', 'formatLocationDistance',
+]) {
+  vm.runInContext(sliceFunction(appSource, name), context);
+}
+const frontendParse = (raw) => vm.runInContext(`parseLocationInput(${JSON.stringify(raw)})`, context);
+
+const SAMPLE = { lat: -2.9410296, lon: 104.7142101 };
+
+const CASES = [
+  ['desimal titik', '-2.9410296, 104.7142101'],
+  ['desimal koma Indonesia', '-2,9410296, 104,7142101'],
+  ['tanpa spasi', '-2.9410296,104.7142101'],
+  ['label titik dua', 'Titik: -2,9410296 / 104,7142101'],
+  ['label longitude/latitude', 'Latitude: -2.9410296 Longitude: 104.7142101'],
+  ['link google maps @', 'https://www.google.com/maps/place/Palembang/@-2.9410296,104.7142101,17z/data=!3m1!4b1'],
+  ['link google maps penanda tempat', 'https://www.google.com/maps/place/X/data=!4m5!3m4!1s0x0:0x0!8m2!3d-2.9410296!4d104.7142101'],
+  ['link q=', 'https://maps.google.com/?q=-2.9410296,104.7142101'],
+  ['link directions', 'https://www.google.com/maps/dir/?api=1&destination=-2.9410296,104.7142101'],
+  ['geo uri', 'geo:-2.9410296,104.7142101'],
+  ['DMS', `2°56'27.7"S 104°43'01.6"E`],
+  ['desimal dengan arah', '2.9410296S 104.7142101E'],
+  ['urutan tertukar', '104.7142101, -2.9410296'],
+  ['tempelan ter-encode', 'https%3A%2F%2Fwww.google.com%2Fmaps%2F%40-2.9410296%2C104.7142101%2C17z'],
+  ['ada tanggal di depan', '13-12-2026 -2.9410296, 104.7142101'],
+];
+
+test('backend membaca semua format tempelan titik lokasi', () => {
+  for (const [label, input] of CASES) {
+    const point = parseLocationInput(input);
+    assert.ok(point, `format "${label}" tidak terbaca`);
+    // DMS memang dibulatkan dari detik, jadi bandingkan dengan toleransi kecil.
+    assert.ok(Math.abs(point.lat - SAMPLE.lat) < 0.001, `${label}: lat ${point.lat}`);
+    assert.ok(Math.abs(point.lon - SAMPLE.lon) < 0.01, `${label}: lon ${point.lon}`);
+  }
+});
+
+test('parseLocationInput memakai titik dari penanda tempat, bukan pusat peta', () => {
+  const url = 'https://www.google.com/maps/place/X/@-2.9000000,104.7000000,15z/data=!3d-2.9410296!4d104.7142101';
+  assert.deepEqual(parseLocationInput(url), SAMPLE);
+});
+
+test('frontend (app.js) memberi hasil identik dengan backend', () => {
+  for (const [label, input] of CASES) {
+    const backend = parseLocationInput(input);
+    const frontend = frontendParse(input);
+    assert.ok(frontend, `frontend gagal membaca "${label}"`);
+    assert.ok(Math.abs(frontend.lat - backend.lat) < 1e-9, `${label}: lat beda`);
+    assert.ok(Math.abs(frontend.lon - backend.lon) < 1e-9, `${label}: lon beda`);
+  }
+});
+
+test('teks tanpa koordinat tidak menghasilkan titik', () => {
+  for (const input of ['', '   ', 'bukan koordinat', 'jalan merdeka no 5']) {
+    assert.equal(parseLocationInput(input), null, `"${input}" seharusnya null`);
+    assert.equal(frontendParse(input), null, `"${input}" seharusnya null di frontend`);
+  }
+});
+
+test('tautan pendek Maps tanpa koordinat tidak dibaca sebagai angka acak', () => {
+  // Dulu "…/P4xtkK7YvTFeQRPH6" menghasilkan lat 4, lon 7 dari digit di kode tautan.
+  for (const url of [
+    'https://maps.app.goo.gl/P4xtkK7YvTFeQRPH6',
+    'https://maps.app.goo.gl/QutjWFJWXW2Kv2ck6',
+  ]) {
+    assert.equal(parseLocationInput(url), null, `${url} seharusnya null (perlu dibuka server)`);
+    assert.equal(frontendParse(url), null, `${url} seharusnya null di frontend`);
+  }
+});
+
+test('pasangan mentah dari body request ikut dinormalisasi', () => {
+  assert.deepEqual(coerceCoordinatePair('-2,9410296', '104,7142101'), SAMPLE);
+  assert.deepEqual(coerceCoordinatePair(-2.9410296, 104.7142101), SAMPLE);
+  assert.deepEqual(coerceCoordinatePair('-2.9410296, 104.7142101', ''), SAMPLE);
+  assert.equal(coerceCoordinatePair(undefined, undefined), null);
+  assert.equal(coerceCoordinatePair('', ''), null);
+  assert.equal(coerceCoordinatePair(0, 0)?.lat, 0, 'titik 0,0 tetap dianggap koordinat sah');
+});
+
+test('lat/lon di luar rentang bumi ditolak', () => {
+  assert.equal(makeLocationPoint(120, 200), null);
+  assert.equal(parseLocationInput('95.5, 200.7'), null);
+});
+
+test('jarak ke titik kantor dihitung wajar', () => {
+  const meters = vm.runInContext('distanceMetersBetween(-2.9341389, 104.7170278, -2.9410296, 104.7142101)', context);
+  // Hasil haversine untuk titik contoh: ~828 m dari titik kantor Palembang.
+  assert.ok(meters > 800 && meters < 860, `jarak ${meters}`);
+  assert.equal(vm.runInContext("formatLocationDistance(828)", context), '828 m');
+  assert.equal(vm.runInContext("formatLocationDistance(1530)", context), '1.53 km');
+});
+
+test('UI titik absen terpasang: tombol, sheet, dan koordinat ikut dikirim', () => {
+  assert.ok(indexHtml.includes('id="btn-clock-point"'), 'tombol titik absen tidak ada');
+  assert.ok(indexHtml.includes('id="modal-absen-point"'), 'sheet titik absen tidak ada');
+  assert.ok(indexHtml.includes('id="absen-point-input"'), 'input titik absen tidak ada');
+  const punchStart = appSource.indexOf('async function clockPunch(');
+  const punchBody = appSource.slice(punchStart, punchStart + 1400);
+  assert.ok(punchBody.includes('payload.lat = point.lat'), 'clockPunch tidak mengirim lat');
+  assert.ok(punchBody.includes('payload.lon = point.lon'), 'clockPunch tidak mengirim lon');
+  assert.ok(appSource.includes("fetch('/api/bp/absen/resolve-location'"), 'resolusi link pendek tidak terpasang');
+});

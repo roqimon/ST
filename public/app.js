@@ -13595,6 +13595,327 @@ function isLemburDateHoliday(workDate) {
   return lemburHolidays.some((h) => h.holiday_date === workDate);
 }
 
+// ==================== TITIK ABSEN (KOORDINAT MANUAL) ====================
+// Salinan logika backend/location-parse.js. Satu parser untuk semua bentuk
+// tempelan: link Google Maps, DMS, desimal ber-koma Indonesia, urutan tertukar.
+// Regresi: test/location-parse.test.js (menjalankan fungsi ini langsung dari app.js).
+const ABSEN_POINT_KEY = 'st_absen_point';
+let absenOfficePoint = null;
+let absenOfficeRadius = { min: 5, max: 20 };
+
+function locationToNumber(value) {
+  if (value === null || value === undefined) return NaN;
+  if (typeof value === 'number') return value;
+  const text = String(value).trim().replace(/\u2212/g, '-').replace(/\u00a0/g, ' ');
+  if (!text) return NaN;
+  return Number(text.replace(',', '.'));
+}
+
+function makeLocationPoint(lat, lon) {
+  let a = locationToNumber(lat);
+  let b = locationToNumber(lon);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (Math.abs(a) > 90 && Math.abs(b) <= 90) {
+    const swap = a;
+    a = b;
+    b = swap;
+  }
+  if (Math.abs(a) > 90 || Math.abs(b) > 180) return null;
+  return { lat: Math.round(a * 1e7) / 1e7, lon: Math.round(b * 1e7) / 1e7 };
+}
+
+function looksLikeMapsLink(text) {
+  return /^geo:/i.test(text)
+    || /maps\.app\.goo\.gl/i.test(text)
+    || /goo\.gl\/maps/i.test(text)
+    || (/google\./i.test(text) && /\/maps/i.test(text));
+}
+
+function parseMapsLink(text) {
+  if (!looksLikeMapsLink(text)) return null;
+  const patterns = [
+    /!3d(-?\d{1,3}(?:[.,]\d+)?)!4d(-?\d{1,3}(?:[.,]\d+)?)/i,
+    /@(-?\d{1,3}(?:[.,]\d+)?),(-?\d{1,3}(?:[.,]\d+)?)/,
+    /[?&](?:q|ll|query|sll|daddr|destination|center)=(-?\d{1,3}(?:[.,]\d+)?)(?:,|%2C|\s)(-?\d{1,3}(?:[.,]\d+)?)/i,
+    /geo:(-?\d{1,3}(?:[.,]\d+)?)[,;](-?\d{1,3}(?:[.,]\d+)?)/i,
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const point = makeLocationPoint(match[1], match[2]);
+    if (point) return point;
+  }
+  return null;
+}
+
+function pickLatLonEntries(entries) {
+  const latEntry = entries.find((entry) => entry.hemi === 'N' || entry.hemi === 'S');
+  const lonEntry = entries.find((entry) => entry.hemi === 'E' || entry.hemi === 'W');
+  const lat = latEntry ? latEntry.value : entries[0].value;
+  const lon = lonEntry ? lonEntry.value : entries[1].value;
+  return makeLocationPoint(lat, lon);
+}
+
+function parseDmsPair(text) {
+  if (!/[°º]/.test(text)) return null;
+  const re = /(\d{1,3}(?:[.,]\d+)?)\s*[°º]\s*(?:(\d{1,2}(?:[.,]\d+)?)\s*(?:'|′|’)\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*(?:"|″|”|''|′′)\s*)?([NSEW])?/gi;
+  const entries = [];
+  let match;
+  while (entries.length < 2 && (match = re.exec(text)) !== null) {
+    const deg = locationToNumber(match[1]);
+    const min = locationToNumber(match[2] || 0);
+    const sec = locationToNumber(match[3] || 0);
+    if (!Number.isFinite(deg)) continue;
+    let value = deg + (Number.isFinite(min) ? min : 0) / 60 + (Number.isFinite(sec) ? sec : 0) / 3600;
+    const hemi = String(match[4] || '').toUpperCase();
+    if (hemi === 'S' || hemi === 'W') value = -value;
+    entries.push({ value, hemi });
+  }
+  if (entries.length < 2) return null;
+  return pickLatLonEntries(entries);
+}
+
+function parseHemisphereDecimals(text) {
+  const re = /(\d{1,3}(?:[.,]\d+)?)\s*([NSEW])(?![A-Za-z])/gi;
+  const entries = [];
+  let match;
+  while (entries.length < 2 && (match = re.exec(text)) !== null) {
+    const value = locationToNumber(match[1]);
+    if (!Number.isFinite(value)) continue;
+    const hemi = match[2].toUpperCase();
+    entries.push({ value: hemi === 'S' || hemi === 'W' ? -value : value, hemi });
+  }
+  if (entries.length < 2) return null;
+  return pickLatLonEntries(entries);
+}
+
+function parseDecimalPair(text) {
+  const cleaned = String(text || '').replace(
+    /(?:lat(?:itude)?|lon(?:gitude)?|lng|long|koordinat|coordinate|coordinates|location|loc|titik|point)\s*[:=]?/gi,
+    ' ',
+  );
+  const tokenRe = /[-+]?\d{1,3}(?:[.,]\d+)?/g;
+  const tokens = [];
+  let match;
+  while ((match = tokenRe.exec(cleaned)) !== null) tokens.push(match[0]);
+  let best = null;
+  for (let i = 0; i + 1 < tokens.length; i += 1) {
+    const point = makeLocationPoint(tokens[i], tokens[i + 1]);
+    if (!point) continue;
+    const score = (/[.,]/.test(tokens[i]) ? 1 : 0)
+      + (/[.,]/.test(tokens[i + 1]) ? 1 : 0)
+      + (Math.abs(point.lon) > 90 ? 1 : 0);
+    if (!best || score > best.score) best = { point, score };
+  }
+  return best ? best.point : null;
+}
+
+function parseLocationInput(raw) {
+  let text = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (!text) return null;
+  if (/%[0-9a-f]{2}/i.test(text)) {
+    try {
+      text = decodeURIComponent(text.replace(/\+/g, ' ')).trim();
+    } catch {
+      /* biarkan teks asli */
+    }
+  }
+  // Tautan Maps tanpa koordinat (mis. maps.app.goo.gl/AbCd12) dibuka lewat server;
+  // angka pada kode tautan tidak boleh terbaca sebagai koordinat.
+  if (looksLikeMapsLink(text)) return parseMapsLink(text);
+  return parseDmsPair(text)
+    || parseHemisphereDecimals(text)
+    || parseDecimalPair(text);
+}
+
+function distanceMetersBetween(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const h = Math.sin(dLat / 2) ** 2
+    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function formatLocationPoint(point) {
+  if (!point) return '';
+  return `${point.lat}, ${point.lon}`;
+}
+
+function formatLocationDistance(meters) {
+  if (!Number.isFinite(meters)) return '';
+  return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(2)} km`;
+}
+
+function getAbsenCustomPoint() {
+  try {
+    const raw = localStorage.getItem(ABSEN_POINT_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    const userId = window.getStSession?.()?.userId;
+    if (saved && saved.userId != null && userId != null && String(saved.userId) !== String(userId)) return null;
+    return makeLocationPoint(saved?.lat, saved?.lon);
+  } catch {
+    return null;
+  }
+}
+
+function saveAbsenCustomPoint(point) {
+  try {
+    const userId = window.getStSession?.()?.userId ?? null;
+    localStorage.setItem(ABSEN_POINT_KEY, JSON.stringify({
+      userId, lat: point.lat, lon: point.lon, savedAt: Date.now(),
+    }));
+  } catch {
+    /* penyimpanan penuh: titik tetap dipakai pada sesi ini */
+  }
+}
+
+function clearAbsenCustomPoint() {
+  try { localStorage.removeItem(ABSEN_POINT_KEY); } catch { /* abaikan */ }
+}
+
+function updateClockPointLabel() {
+  const label = document.getElementById('clock-point-label');
+  if (!label) return;
+  const point = getAbsenCustomPoint();
+  if (!point) {
+    label.textContent = `Titik: kantor (acak ${absenOfficeRadius.min}–${absenOfficeRadius.max} m)`;
+    return;
+  }
+  const dist = absenOfficePoint
+    ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
+    : null;
+  label.textContent = dist == null
+    ? `Titik: ${formatLocationPoint(point)}`
+    : `Titik: ${formatLocationPoint(point)} · ${formatLocationDistance(dist)} dari kantor`;
+}
+
+function setAbsenPointStatus(text, tone = 'neutral') {
+  const el = document.getElementById('absen-point-status');
+  if (!el) return;
+  el.textContent = text;
+  el.dataset.tone = tone;
+}
+
+function applyAbsenPointInput() {
+  const input = document.getElementById('absen-point-input');
+  const saveBtn = document.getElementById('absen-point-save');
+  const raw = String(input?.value || '').trim();
+  if (!raw) {
+    setAbsenPointStatus('Tempel titik atau link Google Maps di atas.');
+    if (saveBtn) saveBtn.disabled = true;
+    return null;
+  }
+  const point = parseLocationInput(raw);
+  if (!point) {
+    const isLink = /^https?:\/\//i.test(raw);
+    setAbsenPointStatus(
+      isLink ? 'Link akan dibuka saat disimpan.' : 'Belum terbaca. Contoh: -2.9410296, 104.7142101',
+      isLink ? 'neutral' : 'error',
+    );
+    if (saveBtn) saveBtn.disabled = !isLink;
+    return null;
+  }
+  const dist = absenOfficePoint
+    ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
+    : null;
+  setAbsenPointStatus(
+    `Terbaca: ${formatLocationPoint(point)}${dist == null ? '' : ` · ${formatLocationDistance(dist)} dari kantor`}`,
+    'success',
+  );
+  if (saveBtn) saveBtn.disabled = false;
+  return point;
+}
+
+function openAbsenPointSheet() {
+  const sheet = document.getElementById('modal-absen-point');
+  const input = document.getElementById('absen-point-input');
+  const saved = getAbsenCustomPoint();
+  if (input) input.value = saved ? formatLocationPoint(saved) : '';
+  applyAbsenPointInput();
+  if (sheet) sheet.style.display = 'flex';
+  if (input) setTimeout(() => { try { input.focus(); } catch { /* abaikan */ } }, 80);
+}
+
+function closeAbsenPointSheet() {
+  const sheet = document.getElementById('modal-absen-point');
+  if (sheet) sheet.style.display = 'none';
+}
+
+async function pasteAbsenPointFromClipboard() {
+  const input = document.getElementById('absen-point-input');
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text || !text.trim()) {
+      setAbsenPointStatus('Clipboard kosong. Tekan lama kolom input lalu pilih Tempel.', 'error');
+      return;
+    }
+    if (input) input.value = text.trim();
+    applyAbsenPointInput();
+  } catch {
+    setAbsenPointStatus('Clipboard tidak bisa dibaca. Tekan lama kolom input lalu pilih Tempel.', 'error');
+    if (input) input.focus();
+  }
+}
+
+async function saveAbsenPointFromSheet() {
+  const input = document.getElementById('absen-point-input');
+  const saveBtn = document.getElementById('absen-point-save');
+  const raw = String(input?.value || '').trim();
+  if (!raw) return;
+  if (saveBtn) saveBtn.disabled = true;
+  let point = parseLocationInput(raw);
+  if (!point) {
+    if (!/^https?:\/\//i.test(raw)) {
+      setAbsenPointStatus('Belum terbaca. Contoh: -2.9410296, 104.7142101', 'error');
+      if (saveBtn) saveBtn.disabled = false;
+      return;
+    }
+    setAbsenPointStatus('Membuka link Google Maps…');
+    try {
+      const res = await fetch('/api/bp/absen/resolve-location', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: raw }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAbsenPointStatus(data.error || 'Link tidak memuat titik.', 'error');
+        if (saveBtn) saveBtn.disabled = false;
+        return;
+      }
+      point = makeLocationPoint(data.lat, data.lon);
+    } catch {
+      setAbsenPointStatus('Koneksi gagal saat membuka link.', 'error');
+      if (saveBtn) saveBtn.disabled = false;
+      return;
+    }
+  }
+  if (!point) {
+    setAbsenPointStatus('Titik tidak valid.', 'error');
+    if (saveBtn) saveBtn.disabled = false;
+    return;
+  }
+  saveAbsenCustomPoint(point);
+  updateClockPointLabel();
+  if (input) input.value = formatLocationPoint(point);
+  setAbsenPointStatus(`Tersimpan: ${formatLocationPoint(point)}`, 'success');
+  if (saveBtn) saveBtn.disabled = false;
+  closeAbsenPointSheet();
+  void showAppNotice(`Titik absen disimpan: ${formatLocationPoint(point)}`);
+}
+
+function resetAbsenPointToOffice() {
+  clearAbsenCustomPoint();
+  updateClockPointLabel();
+  const input = document.getElementById('absen-point-input');
+  if (input) input.value = '';
+  applyAbsenPointInput();
+  closeAbsenPointSheet();
+  void showAppNotice('Titik absen kembali ke titik kantor.');
+}
+
 function formatClockTime(iso) {
   const m = String(iso || '').match(/T(\d{2}):(\d{2})/);
   return m ? `${m[1]}:${m[2]}` : '';
@@ -13644,6 +13965,17 @@ async function refreshClockState() {
     }
     const open = data.status === 'OPENED' || data.status === 'PAUSED';
     const since = formatClockTime(data.time_start);
+    const officeLat = Number(data.office_lat);
+    const officeLon = Number(data.office_lon);
+    if (Number.isFinite(officeLat) && Number.isFinite(officeLon)) {
+      absenOfficePoint = { lat: officeLat, lon: officeLon };
+    }
+    const radiusMin = Number(data.radius_min);
+    const radiusMax = Number(data.radius_max);
+    if (Number.isFinite(radiusMin) && Number.isFinite(radiusMax) && radiusMax >= radiusMin) {
+      absenOfficeRadius = { min: radiusMin, max: radiusMax };
+    }
+    updateClockPointLabel();
     setClockBarState(open
       ? `Sedang Clock In${since ? ` sejak ${since}` : ''} — klik Clock Out lebih dulu.`
       : `Belum Clock In hari ini${since ? ` · terakhir ${since}` : ''}.`);
@@ -13672,12 +14004,18 @@ async function clockPunch(action) {
   const label = action === 'open' ? 'Clock In' : 'Clock Out';
   if (inBtn) inBtn.disabled = true;
   if (outBtn) outBtn.disabled = true;
+  const point = getAbsenCustomPoint();
+  const payload = { action };
+  if (point) {
+    payload.lat = point.lat;
+    payload.lon = point.lon;
+  }
   setClockBarState(`Mengirim ${label} ke BP NET…`);
   try {
     const res = await fetch('/api/bp/absen/punch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -13686,7 +14024,8 @@ async function clockPunch(action) {
       return;
     }
     const at = formatClockTime(data.time_start || data.time_finish);
-    setClockBarState(`${label} berhasil${at ? ` pukul ${at}` : ''} · lokasi ${Number(data.lat).toFixed(5)}, ${Number(data.lon).toFixed(5)}`);
+    const sourceNote = data.coord_source === 'request' ? 'manual' : 'kantor';
+    setClockBarState(`${label} berhasil${at ? ` pukul ${at}` : ''} · lokasi ${Number(data.lat).toFixed(5)}, ${Number(data.lon).toFixed(5)} (${sourceNote})`);
     applyClockButtons(data.action === 'open' ? 'OPENED' : 'CLOSED');
     await refreshClockState();
     await loadLemburPageData();
@@ -13707,7 +14046,7 @@ async function updateClockBarVisibility() {
   }
   const enabled = Boolean(session?.absenDev);
   bar.style.display = enabled ? 'flex' : 'none';
-  if (enabled) { applyClockButtons('UNKNOWN_LOCKED'); refreshClockState(); startClockPolling(); }
+  if (enabled) { applyClockButtons('UNKNOWN_LOCKED'); updateClockPointLabel(); refreshClockState(); startClockPolling(); }
   else stopClockPolling();
 }
 
@@ -14613,6 +14952,15 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
 document.getElementById('btn-lembur-page')?.addEventListener('click', () => openLemburPage());
 document.getElementById('btn-clock-in')?.addEventListener('click', () => clockPunch('open'));
 document.getElementById('btn-clock-out')?.addEventListener('click', () => clockPunch('close'));
+document.getElementById('btn-clock-point')?.addEventListener('click', () => openAbsenPointSheet());
+document.getElementById('absen-point-input')?.addEventListener('input', () => applyAbsenPointInput());
+document.getElementById('absen-point-paste')?.addEventListener('click', () => { void pasteAbsenPointFromClipboard(); });
+document.getElementById('absen-point-save')?.addEventListener('click', () => { void saveAbsenPointFromSheet(); });
+document.getElementById('absen-point-reset')?.addEventListener('click', () => resetAbsenPointToOffice());
+document.getElementById('absen-point-close')?.addEventListener('click', () => closeAbsenPointSheet());
+document.getElementById('modal-absen-point')?.addEventListener('click', (event) => {
+  if (event.target?.id === 'modal-absen-point') closeAbsenPointSheet();
+});
 document.getElementById('btn-back-lembur')?.addEventListener('click', () => showInlinePage('home'));
 document.getElementById('btn-lembur-prev-month')?.addEventListener('click', () => shiftLemburMonth(-1));
 document.getElementById('btn-lembur-next-month')?.addEventListener('click', () => shiftLemburMonth(1));

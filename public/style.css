@@ -2968,6 +2968,122 @@ textarea:focus-visible {
   color: #7b8595;
 }
 
+/* Baris titik absen (koordinat manual) */
+.lembur-clock-point {
+  flex: 1 1 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 140, 26, 0.35);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.lembur-clock-point svg {
+  flex-shrink: 0;
+  color: var(--bp-orange-deep);
+}
+
+.lembur-clock-point #clock-point-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.lembur-clock-point-edit {
+  flex-shrink: 0;
+  color: var(--bp-orange-deep);
+  font-weight: 800;
+}
+
+.lembur-clock-point:active { transform: scale(0.995); }
+
+/* Sheet titik absen */
+.absen-point-card {
+  max-width: 372px;
+  text-align: left;
+}
+
+.absen-point-card .app-dialog-icon { margin-left: 0; }
+.absen-point-card .app-dialog-title { font-size: 17px; }
+
+.absen-point-input {
+  width: 100%;
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid #dbe2ea;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.45;
+  color: #0f172a;
+  resize: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.absen-point-input:focus {
+  outline: none;
+  border-color: var(--bp-orange-deep);
+  background: #ffffff;
+}
+
+.absen-point-status {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: #64748b;
+}
+
+.absen-point-status[data-tone="success"] { color: #15803d; }
+.absen-point-status[data-tone="error"] { color: #b32d2d; }
+
+.absen-point-paste {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 38px;
+  margin-top: 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 11px;
+  background: #ffffff;
+  color: #475569;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.absen-point-paste:active { transform: scale(0.99); }
+
+.absen-point-close {
+  width: 100%;
+  height: 38px;
+  margin-top: 8px;
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
 @media (max-width: 480px) {
   .lembur-clock-actions { width: 100%; }
   .lembur-clock-btn { flex: 1 1 0; justify-content: center; }
