@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v124-riwayat-bulan';
+const CACHE_NAME = 'st-bp-v125-range-noyear';
 const APP_SHELL = [
   './',
   './index.html',

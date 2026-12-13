@@ -1212,6 +1212,15 @@ function formatShortDate(dStr) {
   return `${dd}-${mm}-${d.getFullYear()}`;
 }
 
+// YYYY-MM-DD -> '23 Nov': tanggal + bulan singkat tanpa tahun.
+// Dipakai badge periode ST di kartu atas (user: tahun tidak perlu).
+function formatDayMonth(dStr) {
+  const d = parseLocalIsoDate(dStr);
+  if (!d) return '';
+  return `${d.getDate()} ${monthNamesShort[d.getMonth()]}`;
+}
+
+
 function getTodayDateStr() {
   return getWibTodayIso();
 }
@@ -1904,11 +1913,11 @@ async function loadStDetail(stId) {
       const sortedDates = currentDays.map(d => d.date).sort();
       const first = sortedDates[0];
       const last = sortedDates[sortedDates.length - 1];
-      document.getElementById('st-date-badge').textContent = `${formatShortDate(first)} – ${formatShortDate(last)}`;
+      document.getElementById('st-date-badge').textContent = `${formatDayMonth(first)} – ${formatDayMonth(last)}`;
     } else if (allExpenses.length > 0) {
       const sortedExpDates = allExpenses.map(e => e.date).filter(Boolean).sort();
       if (sortedExpDates.length > 0) {
-        document.getElementById('st-date-badge').textContent = `${formatShortDate(sortedExpDates[0])} – ${formatShortDate(sortedExpDates[sortedExpDates.length - 1])}`;
+        document.getElementById('st-date-badge').textContent = `${formatDayMonth(sortedExpDates[0])} – ${formatDayMonth(sortedExpDates[sortedExpDates.length - 1])}`;
       }
     }
     if (currentDays.length > 0) {
@@ -2361,8 +2370,8 @@ async function loadNonStDetail() {
 
     const uniqueDates = [...new Set(list.map(i => i.date).filter(Boolean))].sort();
     const dateRangeText = uniqueDates.length > 1
-      ? `${formatShortDate(uniqueDates[0])} – ${formatShortDate(uniqueDates[uniqueDates.length - 1])}`
-      : (uniqueDates.length === 1 ? formatShortDate(uniqueDates[0]) : 'Belum ada tanggal');
+      ? `${formatDayMonth(uniqueDates[0])} – ${formatDayMonth(uniqueDates[uniqueDates.length - 1])}`
+      : (uniqueDates.length === 1 ? formatDayMonth(uniqueDates[0]) : 'Belum ada tanggal');
 
     const dateBadgeEl = document.getElementById('st-date-badge');
     if (dateBadgeEl) {
