@@ -13578,11 +13578,7 @@ function validateLemburRowAttendance(row) {
   if (startMin === null || endMin === null || mins < 60) {
     // Masuk pagi / pulang tidak tercatat: durasi belum cukup, tapi jendelanya masih memenuhi 1 jam.
     if (mins >= 0 && windowMin >= 60 && minStartMin !== null && startMin !== null && startMin > minStartMin) {
-      return {
-        valid: false,
-        label: 'Atur jam mulai',
-        reason: `Jam Mulai bisa diturunkan sampai ${row.min_start_time} (selesai ${row.max_end_time}) supaya lembur minimal 1 jam.`,
-      };
+      return { valid: false, label: 'Atur jam mulai', reason: '' };
     }
     return { valid: false, label: mins > 0 ? `${Math.floor(mins / 60)}j ${mins % 60}m (< 1j)` : 'Jam tdk valid', reason: 'Durasi lembur minimal 1 jam.' };
   }
@@ -14611,10 +14607,6 @@ function renderLemburAllAbsenList() {
   el.innerHTML = orderedCandidates.map((c) => {
     const reqStatus = c.existing_request?.status || '';
     const isHol = isLemburDateHoliday(c.work_date);
-    // Jendela lembur yang tersedia (jam mulai paling awal s/d jam selesai paling akhir).
-    const winStart = lemburTimeToMinutes(c.min_start_time);
-    const winEnd = lemburTimeToMinutes(c.end_time);
-    const windowMin = (winStart !== null && winEnd !== null) ? (winEnd - winStart) : 0;
     const statusBadge = c.already_requested
       ? (reqStatus === 'APPROVED'
           ? '<span class="lembur-status-badge lembur-status-badge--approved">✓ Disetujui</span>'
@@ -14622,15 +14614,8 @@ function renderLemburAllAbsenList() {
               ? '<span class="lembur-status-badge lembur-status-badge--draft">Draft</span>'
               : '<span class="lembur-status-badge lembur-status-badge--submitted">Sudah Ajukan</span>'))
       : (c.eligible
-          ? (c.duration_minutes >= 60
-              ? `<span class="lembur-status-badge lembur-status-badge--valid">Siap ${Math.floor(c.duration_minutes / 60)}j ${c.duration_minutes % 60}m</span>`
-              : (windowMin >= 60
-                  ? `<span class="lembur-status-badge lembur-status-badge--valid">Bisa diajukan</span>`
-                  : '<span class="lembur-status-badge lembur-status-badge--muted">Tidak Memenuhi</span>'))
+          ? '<span class="lembur-status-badge lembur-status-badge--valid">Bisa diajukan</span>'
           : '<span class="lembur-status-badge lembur-status-badge--muted">Tidak Memenuhi</span>');
-
-    const subReason = c.reason && !c.already_requested ? `<div class="lembur-att-reason">${escapeHtml(c.reason)}</div>` : '';
-    const outLabel = c.is_forgotten_checkout && c.clock_out ? `${c.clock_out} (auto)` : (c.clock_out || '-');
 
     return `
       <div class="lembur-att-row${c.eligible && !c.already_requested ? ' lembur-att-row--eligible' : ''}">
@@ -14640,9 +14625,8 @@ function renderLemburAllAbsenList() {
             <span class="lembur-day-chip ${isHol ? 'lembur-day-chip--holiday' : 'lembur-day-chip--work'}">${isHol ? 'Libur' : 'Kerja'}</span>
           </div>
           <div class="lembur-att-times">
-            Masuk <strong>${escapeHtml(c.clock_in || '-')}</strong> &middot; Pulang <strong>${escapeHtml(outLabel)}</strong>
+            Masuk <strong>${escapeHtml(c.clock_in || '-')}</strong> &middot; Pulang <strong>${escapeHtml(c.clock_out || '-')}</strong>
           </div>
-          ${subReason}
         </div>
         ${statusBadge}
       </div>
@@ -14794,7 +14778,8 @@ async function saveLemburEditorToServer() {
     row.keperluan = ensureCustomerEntityInText(row.keperluan, linkedWo);
     const check = validateLemburRowAttendance(row);
     if (!check.valid) {
-      throw new Error(`Tanggal ${formatIsoShortId(row.work_date)}: ${check.reason}`);
+      const hint = check.reason || `lengkapi jam lembur (${row.min_start_time || '-'}–${row.max_end_time || '-'})`;
+      throw new Error(`Tanggal ${formatIsoShortId(row.work_date)}: ${hint}`);
     }
     if (String(row.keperluan || '').trim().split(/\s+/).filter(Boolean).length < 2) {
       throw new Error(`Tanggal ${formatIsoShortId(row.work_date)}: Keperluan lembur minimal 2 kata.`);

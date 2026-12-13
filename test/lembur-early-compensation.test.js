@@ -89,7 +89,9 @@ test('UI: Semua Absen urut terbaru, badge Tidak Memenuhi, nudge Atur jam mulai',
     block.includes("localeCompare(String(a.work_date || ''))"),
     'daftar Semua Absen harus diurutkan dari tanggal terbaru',
   );
-  assert.ok(block.includes('Bisa diajukan'), 'hari yang bisa diajukan setelah jam mulai diturunkan harus ditandai');
+  assert.ok(block.includes('Bisa diajukan'), 'hari yang bisa diajukan harus ditandai');
+  assert.ok(!block.includes('lembur-att-reason'), 'keterangan durasi/alasan tidak boleh tampil di daftar');
+  assert.ok(!block.includes('Siap ${'), 'badge tidak boleh memuat keterangan durasi');
 
   const validateStart = source.indexOf('function validateLemburRowAttendance(row)');
   const validateBlock = source.slice(validateStart, source.indexOf('function isLemburDateHoliday', validateStart));
