@@ -13595,9 +13595,9 @@ function isLemburDateHoliday(workDate) {
   return lemburHolidays.some((h) => h.holiday_date === workDate);
 }
 
-// ==================== TITIK ABSEN (KOORDINAT MANUAL) ====================
+// ==================== TITIK ABSEN & MODE ABSEN ====================
 // Salinan logika backend/location-parse.js. Satu parser untuk semua bentuk
-// tempelan: link Google Maps, DMS, desimal ber-koma Indonesia, urutan tertukar.
+// tempelan: link Google Maps, plus code, DMS, desimal ber-koma Indonesia.
 // Regresi: test/location-parse.test.js (menjalankan fungsi ini langsung dari app.js).
 const ABSEN_POINT_KEY = 'st_absen_point';
 let absenOfficePoint = null;
@@ -13784,51 +13784,30 @@ function clearAbsenCustomPoint() {
   try { localStorage.removeItem(ABSEN_POINT_KEY); } catch { /* abaikan */ }
 }
 
-function updateClockPointLabel() {
-  const label = document.getElementById('clock-point-label');
-  if (!label) return;
-  const point = getAbsenCustomPoint();
-  if (!point) {
-    label.textContent = `Titik: kantor (acak ${absenOfficeRadius.min}–${absenOfficeRadius.max} m)`;
-    return;
-  }
-  const dist = absenOfficePoint
-    ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
-    : null;
-  label.textContent = dist == null
-    ? `Titik: ${formatLocationPoint(point)}`
-    : `Titik: ${formatLocationPoint(point)} · ${formatLocationDistance(dist)} dari kantor`;
-}
-
-const ABSEN_POINT_UI_KEY = 'st_absen_point_ui';
+// ---------- Visibilitas blok absen (tekan lama 3 detik) ----------
+// Blok absen tidak tampil di UI biasa. Tekan lama tab "Semua Absen" 3 detik
+// untuk menampilkan/menyembunyikan seluruh blok (tombol Clock In/Out).
+const ABSEN_UI_KEY = 'st_absen_ui_visible';
 const ABSEN_POINT_HOLD_MS = 3000;
-// Hasil plus code yang dipulihkan dari titik kantor menunggu konfirmasi Simpan.
-let absenPointPending = null;
+const ABSEN_MIN_REPORT = 5;
 
-// Kontrol titik absen sengaja tidak tampil di UI biasa: tekan lama tab
-// "Semua Absen" ±3 detik untuk menampilkan/menyembunyikan barisnya.
-function isAbsenPointUiVisible() {
-  try { return localStorage.getItem(ABSEN_POINT_UI_KEY) === '1'; } catch { return false; }
+function isAbsenUiVisible() {
+  try { return localStorage.getItem(ABSEN_UI_KEY) === '1'; } catch { return false; }
 }
 
-function applyAbsenPointUiVisibility() {
-  const btn = document.getElementById('btn-clock-point');
-  if (btn) btn.style.display = isAbsenPointUiVisible() ? 'flex' : 'none';
+function setAbsenUiVisible(visible) {
+  try { localStorage.setItem(ABSEN_UI_KEY, visible ? '1' : '0'); } catch { /* abaikan */ }
 }
 
-function setAbsenPointUiVisible(visible) {
-  try { localStorage.setItem(ABSEN_POINT_UI_KEY, visible ? '1' : '0'); } catch { /* abaikan */ }
-  applyAbsenPointUiVisibility();
-  if (visible) updateClockPointLabel();
-}
-
-function toggleAbsenPointUi() {
-  const next = !isAbsenPointUiVisible();
-  setAbsenPointUiVisible(next);
+function toggleAbsenUi() {
+  const next = !isAbsenUiVisible();
+  setAbsenUiVisible(next);
+  if (!next) closeAbsenPunchSheet();
   try { navigator.vibrate?.(next ? 35 : 20); } catch { /* abaikan */ }
   void showAppNotice(next
-    ? 'Baris titik absen ditampilkan. Ketuk "Ubah" untuk mengatur titik.'
-    : 'Baris titik absen disembunyikan.');
+    ? 'Blok absen ditampilkan. Tekan Clock In/Clock Out untuk memilih Area Kantor atau Jobsite.'
+    : 'Blok absen disembunyikan.');
+  void updateClockBarVisibility();
 }
 
 function bindAbsenPointLongPress() {
@@ -13846,156 +13825,224 @@ function bindAbsenPointLongPress() {
     timer = setTimeout(() => {
       timer = null;
       tab.classList.remove('is-holding');
-      toggleAbsenPointUi();
+      toggleAbsenUi();
     }, ABSEN_POINT_HOLD_MS);
   };
   tab.addEventListener('pointerdown', start);
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((evt) => tab.addEventListener(evt, clear));
 }
 
-function setAbsenPointStatus(text, tone = 'neutral') {
-  const el = document.getElementById('absen-point-status');
+// ---------- Sheet absen: Area Kantor / Jobsite ----------
+let absenPunchState = { action: 'open', mode: 'office', busy: false };
+
+function setAbsenPunchStatus(text, tone = 'neutral') {
+  const el = document.getElementById('absen-punch-status');
   if (!el) return;
   el.textContent = text;
   el.dataset.tone = tone;
 }
 
-function applyAbsenPointInput() {
-  const input = document.getElementById('absen-point-input');
-  const saveBtn = document.getElementById('absen-point-save');
-  absenPointPending = null;
-  const raw = String(input?.value || '').trim();
+function applyAbsenPunchModeUi() {
+  const jobsite = absenPunchState.mode === 'jobsite';
+  document.querySelectorAll('.absen-mode-btn').forEach((btn) => {
+    const active = btn.dataset.mode === absenPunchState.mode;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  const jobsiteBox = document.getElementById('absen-punch-jobsite');
+  if (jobsiteBox) jobsiteBox.style.display = jobsite ? 'block' : 'none';
+  const officeNote = document.getElementById('absen-punch-office-note');
+  if (officeNote) officeNote.style.display = jobsite ? 'none' : 'block';
+  updateAbsenPunchSubmitState();
+}
+
+function setAbsenPunchMode(mode) {
+  absenPunchState.mode = mode === 'jobsite' ? 'jobsite' : 'office';
+  setAbsenPunchStatus('');
+  applyAbsenPunchModeUi();
+  if (absenPunchState.mode === 'jobsite') {
+    const input = document.getElementById('absen-punch-point');
+    if (input) setTimeout(() => { try { input.focus(); } catch { /* abaikan */ } }, 60);
+  }
+}
+
+function readAbsenReportInput() {
+  return String(document.getElementById('absen-punch-report')?.value || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function readAbsenPointInput() {
+  return String(document.getElementById('absen-punch-point')?.value || '').trim();
+}
+
+function updateAbsenPunchPointStatus() {
+  const el = document.getElementById('absen-punch-point-status');
+  if (!el) return;
+  const raw = readAbsenPointInput();
   if (!raw) {
-    setAbsenPointStatus('Tempel titik atau link Google Maps di atas.');
-    if (saveBtn) saveBtn.disabled = true;
-    return null;
+    el.textContent = 'Tempel titik dari Google Maps, plus code, atau tulis manual.';
+    el.dataset.tone = 'neutral';
+    updateAbsenPunchSubmitState();
+    return;
   }
   const point = parseLocationInput(raw);
   if (!point) {
     const isLink = /^https?:\/\//i.test(raw);
-    const isPlusCode = looksLikePlusCode(raw);
-    let hint = 'Belum terbaca. Contoh: -2.9410296, 104.7142101';
-    if (isLink) hint = 'Link akan dibuka saat disimpan.';
-    else if (isPlusCode) hint = 'Plus code akan dibaca saat disimpan.';
-    setAbsenPointStatus(hint, isLink || isPlusCode ? 'neutral' : 'error');
-    if (saveBtn) saveBtn.disabled = !(isLink || isPlusCode);
-    return null;
+    const isPlus = looksLikePlusCode(raw);
+    el.textContent = isLink ? 'Link akan dibuka saat dikirim.' : (isPlus ? 'Plus code akan dibaca saat dikirim.' : 'Belum terbaca. Contoh: -2.9410296, 104.7142101');
+    el.dataset.tone = (isLink || isPlus) ? 'neutral' : 'error';
+    updateAbsenPunchSubmitState();
+    return;
   }
   const dist = absenOfficePoint
     ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
     : null;
-  setAbsenPointStatus(
-    `Terbaca: ${formatLocationPoint(point)}${dist == null ? '' : ` · ${formatLocationDistance(dist)} dari kantor`}`,
-    'success',
-  );
-  if (saveBtn) saveBtn.disabled = false;
-  return point;
+  el.textContent = `Terbaca: ${formatLocationPoint(point)}${dist == null ? '' : ` · ${formatLocationDistance(dist)} dari kantor`}`;
+  el.dataset.tone = 'success';
+  updateAbsenPunchSubmitState();
 }
 
-function openAbsenPointSheet() {
-  const sheet = document.getElementById('modal-absen-point');
-  const input = document.getElementById('absen-point-input');
+function updateAbsenPunchSubmitState() {
+  const submit = document.getElementById('absen-punch-submit');
+  if (!submit) return;
+  if (absenPunchState.busy) { submit.disabled = true; return; }
+  if (absenPunchState.mode !== 'jobsite') { submit.disabled = false; return; }
+  const raw = readAbsenPointInput();
+  const report = readAbsenReportInput();
+  const pointOk = Boolean(raw) && (Boolean(parseLocationInput(raw)) || looksLikePlusCode(raw) || /^https?:\/\//i.test(raw));
+  submit.disabled = !(pointOk && report.length >= ABSEN_MIN_REPORT);
+}
+
+function openAbsenPunchSheet(action) {
+  absenPunchState = { action: action === 'close' ? 'close' : 'open', mode: 'office', busy: false };
+  const title = document.getElementById('absen-punch-title');
+  if (title) title.textContent = absenPunchState.action === 'open' ? 'Absen Clock In' : 'Absen Clock Out';
   const saved = getAbsenCustomPoint();
-  if (input) input.value = saved ? formatLocationPoint(saved) : '';
-  applyAbsenPointInput();
+  const pointInput = document.getElementById('absen-punch-point');
+  if (pointInput) pointInput.value = saved ? formatLocationPoint(saved) : '';
+  const reportInput = document.getElementById('absen-punch-report');
+  if (reportInput) reportInput.value = '';
+  setAbsenPunchStatus('');
+  updateAbsenPunchPointStatus();
+  applyAbsenPunchModeUi();
+  const sheet = document.getElementById('modal-absen-punch');
   if (sheet) sheet.style.display = 'flex';
-  if (input) setTimeout(() => { try { input.focus(); } catch { /* abaikan */ } }, 80);
 }
 
-function closeAbsenPointSheet() {
-  const sheet = document.getElementById('modal-absen-point');
+function closeAbsenPunchSheet() {
+  const sheet = document.getElementById('modal-absen-punch');
   if (sheet) sheet.style.display = 'none';
+  absenPunchState.busy = false;
 }
 
-async function pasteAbsenPointFromClipboard() {
-  const input = document.getElementById('absen-point-input');
+async function pasteAbsenPunchPoint() {
+  const input = document.getElementById('absen-punch-point');
   try {
     const text = await navigator.clipboard.readText();
     if (!text || !text.trim()) {
-      setAbsenPointStatus('Clipboard kosong. Tekan lama kolom input lalu pilih Tempel.', 'error');
+      setAbsenPunchStatus('Clipboard kosong. Tekan lama kolom titik lalu pilih Tempel.', 'error');
       return;
     }
     if (input) input.value = text.trim();
-    applyAbsenPointInput();
+    updateAbsenPunchPointStatus();
   } catch {
-    setAbsenPointStatus('Clipboard tidak bisa dibaca. Tekan lama kolom input lalu pilih Tempel.', 'error');
+    setAbsenPunchStatus('Clipboard tidak bisa dibaca. Tekan lama kolom titik lalu pilih Tempel.', 'error');
     if (input) input.focus();
   }
 }
 
-async function saveAbsenPointFromSheet() {
-  const input = document.getElementById('absen-point-input');
-  const saveBtn = document.getElementById('absen-point-save');
-  const raw = String(input?.value || '').trim();
-  if (!raw) return;
-  if (saveBtn) saveBtn.disabled = true;
-  let point = absenPointPending || parseLocationInput(raw);
-  if (!point) {
-    const isLink = /^https?:\/\//i.test(raw);
-    const isPlusCode = looksLikePlusCode(raw);
-    if (!isLink && !isPlusCode) {
-      setAbsenPointStatus('Belum terbaca. Contoh: -2.9410296, 104.7142101', 'error');
-      if (saveBtn) saveBtn.disabled = false;
-      return;
+/** Titik jobsite dari teks: parser lokal dulu, lalu server untuk link/plus code. */
+async function resolveAbsenPunchPoint(raw) {
+  const local = parseLocationInput(raw);
+  if (local) return local;
+  const isLink = /^https?:\/\//i.test(raw);
+  const isPlus = looksLikePlusCode(raw);
+  if (!isLink && !isPlus) return null;
+  setAbsenPunchStatus(isLink ? 'Membuka link Google Maps…' : 'Membaca plus code…');
+  try {
+    const res = await fetch('/api/bp/absen/resolve-location', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(isLink ? { url: raw } : { text: raw }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setAbsenPunchStatus(data.error || 'Titik tidak ditemukan.', 'error');
+      return null;
     }
-    setAbsenPointStatus(isLink ? 'Membuka link Google Maps…' : 'Membaca plus code…');
-    try {
-      const res = await fetch('/api/bp/absen/resolve-location', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isLink ? { url: raw } : { text: raw }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setAbsenPointStatus(data.error || 'Titik tidak ditemukan.', 'error');
-        if (saveBtn) saveBtn.disabled = false;
-        return;
-      }
-      point = makeLocationPoint(data.lat, data.lon);
-      // Kode pendek tanpa alamat kota dipulihkan dari titik kantor — bisa meleset
-      // ke kota lain, jadi hasilnya diperlihatkan dulu (Simpan tetap diperlukan).
-      if (point && data.recovered_from === 'kantor') {
-        absenPointPending = point;
-        if (input) input.value = formatLocationPoint(point);
-        const dist = absenOfficePoint
-          ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
-          : null;
-        setAbsenPointStatus(
-          `Terbaca (acuan kantor): ${formatLocationPoint(point)}${dist == null ? '' : ` · ${formatLocationDistance(dist)} dari kantor`}. Periksa dulu — tambahkan nama kota bila titiknya di luar Palembang, lalu tekan Simpan.`,
-          'warning',
-        );
-        if (saveBtn) saveBtn.disabled = false;
-        return;
-      }
-    } catch {
-      setAbsenPointStatus('Koneksi gagal saat membaca titik.', 'error');
-      if (saveBtn) saveBtn.disabled = false;
-      return;
-    }
+    return makeLocationPoint(data.lat, data.lon);
+  } catch {
+    setAbsenPunchStatus('Koneksi gagal saat membaca titik.', 'error');
+    return null;
   }
-  if (!point) {
-    setAbsenPointStatus('Titik tidak valid.', 'error');
-    if (saveBtn) saveBtn.disabled = false;
-    return;
-  }
-  saveAbsenCustomPoint(point);
-  absenPointPending = null;
-  updateClockPointLabel();
-  if (input) input.value = formatLocationPoint(point);
-  setAbsenPointStatus(`Tersimpan: ${formatLocationPoint(point)}`, 'success');
-  if (saveBtn) saveBtn.disabled = false;
-  closeAbsenPointSheet();
-  void showAppNotice(`Titik absen disimpan: ${formatLocationPoint(point)}`);
 }
 
-function resetAbsenPointToOffice() {
-  clearAbsenCustomPoint();
-  updateClockPointLabel();
-  const input = document.getElementById('absen-point-input');
-  if (input) input.value = '';
-  applyAbsenPointInput();
-  closeAbsenPointSheet();
-  void showAppNotice('Titik absen kembali ke titik kantor.');
+async function submitAbsenPunch() {
+  if (absenPunchState.busy) return;
+  const action = absenPunchState.action;
+  const label = action === 'open' ? 'Clock In' : 'Clock Out';
+  const payload = { action, position: absenPunchState.mode === 'jobsite' ? 'Out Site' : 'On Site' };
+
+  if (absenPunchState.mode === 'jobsite') {
+    const raw = readAbsenPointInput();
+    const report = readAbsenReportInput();
+    if (!raw) {
+      setAbsenPunchStatus('Isi titik lokasi jobsite dulu.', 'error');
+      return;
+    }
+    if (report.length < ABSEN_MIN_REPORT) {
+      setAbsenPunchStatus(`Keterangan wajib diisi minimal ${ABSEN_MIN_REPORT} karakter.`, 'error');
+      return;
+    }
+    const point = await resolveAbsenPunchPoint(raw);
+    if (!point) {
+      setAbsenPunchStatus('Titik lokasi jobsite belum valid.', 'error');
+      return;
+    }
+    payload.lat = point.lat;
+    payload.lon = point.lon;
+    payload.report = report;
+    saveAbsenCustomPoint(point);
+    const dist = absenOfficePoint
+      ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
+      : null;
+    setAbsenPunchStatus(`Mengirim ${label} jobsite${dist == null ? '' : ` (${formatLocationDistance(dist)} dari kantor)`}…`);
+  } else {
+    setAbsenPunchStatus(`Mengirim ${label} ke BP NET…`);
+  }
+
+  absenPunchState.busy = true;
+  updateAbsenPunchSubmitState();
+  try {
+    const res = await fetch('/api/bp/absen/punch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      absenPunchState.busy = false;
+      setAbsenPunchStatus(data.error || `${label} ditolak server.`, 'error');
+      updateAbsenPunchSubmitState();
+      if (data.status) applyClockButtons(data.status);
+      return;
+    }
+    absenPunchState.busy = false;
+    closeAbsenPunchSheet();
+    const at = formatClockTime(data.time_start || data.time_finish);
+    const kind = data.jobsite ? 'Jobsite' : 'Area kantor';
+    setClockBarState(`${label} berhasil${at ? ` pukul ${at}` : ''} · ${kind} · ${Number(data.lat).toFixed(5)}, ${Number(data.lon).toFixed(5)}`);
+    applyClockButtons(action === 'open' ? 'OPENED' : 'CLOSED');
+    await refreshClockState();
+    await loadLemburPageData();
+  } catch {
+    absenPunchState.busy = false;
+    setAbsenPunchStatus(`${label} gagal (jaringan).`, 'error');
+    updateAbsenPunchSubmitState();
+    await refreshClockState();
+  }
 }
 
 function formatClockTime(iso) {
@@ -14057,7 +14104,6 @@ async function refreshClockState() {
     if (Number.isFinite(radiusMin) && Number.isFinite(radiusMax) && radiusMax >= radiusMin) {
       absenOfficeRadius = { min: radiusMin, max: radiusMax };
     }
-    updateClockPointLabel();
     setClockBarState(open
       ? `Sedang Clock In${since ? ` sejak ${since}` : ''} — klik Clock Out lebih dulu.`
       : `Belum Clock In hari ini${since ? ` · terakhir ${since}` : ''}.`);
@@ -14080,43 +14126,6 @@ function stopClockPolling() {
   if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
 }
 
-async function clockPunch(action) {
-  const inBtn = document.getElementById('btn-clock-in');
-  const outBtn = document.getElementById('btn-clock-out');
-  const label = action === 'open' ? 'Clock In' : 'Clock Out';
-  if (inBtn) inBtn.disabled = true;
-  if (outBtn) outBtn.disabled = true;
-  const point = getAbsenCustomPoint();
-  const payload = { action };
-  if (point) {
-    payload.lat = point.lat;
-    payload.lon = point.lon;
-  }
-  setClockBarState(`Mengirim ${label} ke BP NET…`);
-  try {
-    const res = await fetch('/api/bp/absen/punch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      if (data.status) applyClockButtons(data.status);
-      setClockBarState(data.error || `${label} ditolak server.`, true);
-      return;
-    }
-    const at = formatClockTime(data.time_start || data.time_finish);
-    const sourceNote = data.coord_source === 'request' ? 'manual' : 'kantor';
-    setClockBarState(`${label} berhasil${at ? ` pukul ${at}` : ''} · lokasi ${Number(data.lat).toFixed(5)}, ${Number(data.lon).toFixed(5)} (${sourceNote})`);
-    applyClockButtons(data.action === 'open' ? 'OPENED' : 'CLOSED');
-    await refreshClockState();
-    await loadLemburPageData();
-  } catch {
-    setClockBarState(`${label} gagal (jaringan).`, true);
-    await refreshClockState();
-  }
-}
-
 async function updateClockBarVisibility() {
   const bar = document.getElementById('lembur-clock-bar');
   if (!bar) return;
@@ -14126,10 +14135,11 @@ async function updateClockBarVisibility() {
     await window.refreshStSessionMeta?.();
     session = window.getStSession?.();
   }
-  const enabled = Boolean(session?.absenDev);
+  // Blok absen hanya tampil untuk akun ber-hak DAN setelah tekan lama 3 detik.
+  const enabled = Boolean(session?.absenDev) && isAbsenUiVisible();
   bar.style.display = enabled ? 'flex' : 'none';
-  applyAbsenPointUiVisibility();
-  if (enabled) { applyClockButtons('UNKNOWN_LOCKED'); updateClockPointLabel(); refreshClockState(); startClockPolling(); }
+  if (!enabled) closeAbsenPunchSheet();
+  if (enabled) { applyClockButtons('UNKNOWN_LOCKED'); refreshClockState(); startClockPolling(); }
   else stopClockPolling();
 }
 
@@ -15033,18 +15043,19 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
 }
 
 document.getElementById('btn-lembur-page')?.addEventListener('click', () => openLemburPage());
-document.getElementById('btn-clock-in')?.addEventListener('click', () => clockPunch('open'));
-document.getElementById('btn-clock-out')?.addEventListener('click', () => clockPunch('close'));
-document.getElementById('btn-clock-point')?.addEventListener('click', () => openAbsenPointSheet());
+document.getElementById('btn-clock-in')?.addEventListener('click', () => openAbsenPunchSheet('open'));
+document.getElementById('btn-clock-out')?.addEventListener('click', () => openAbsenPunchSheet('close'));
 bindAbsenPointLongPress();
-applyAbsenPointUiVisibility();
-document.getElementById('absen-point-input')?.addEventListener('input', () => applyAbsenPointInput());
-document.getElementById('absen-point-paste')?.addEventListener('click', () => { void pasteAbsenPointFromClipboard(); });
-document.getElementById('absen-point-save')?.addEventListener('click', () => { void saveAbsenPointFromSheet(); });
-document.getElementById('absen-point-reset')?.addEventListener('click', () => resetAbsenPointToOffice());
-document.getElementById('absen-point-close')?.addEventListener('click', () => closeAbsenPointSheet());
-document.getElementById('modal-absen-point')?.addEventListener('click', (event) => {
-  if (event.target?.id === 'modal-absen-point') closeAbsenPointSheet();
+document.querySelectorAll('.absen-mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setAbsenPunchMode(btn.dataset.mode));
+});
+document.getElementById('absen-punch-point')?.addEventListener('input', () => updateAbsenPunchPointStatus());
+document.getElementById('absen-punch-report')?.addEventListener('input', () => updateAbsenPunchSubmitState());
+document.getElementById('absen-punch-paste')?.addEventListener('click', () => { void pasteAbsenPunchPoint(); });
+document.getElementById('absen-punch-submit')?.addEventListener('click', () => { void submitAbsenPunch(); });
+document.getElementById('absen-punch-cancel')?.addEventListener('click', () => closeAbsenPunchSheet());
+document.getElementById('modal-absen-punch')?.addEventListener('click', (event) => {
+  if (event.target?.id === 'modal-absen-punch') closeAbsenPunchSheet();
 });
 document.getElementById('btn-back-lembur')?.addEventListener('click', () => showInlinePage('home'));
 document.getElementById('btn-lembur-prev-month')?.addEventListener('click', () => shiftLemburMonth(-1));

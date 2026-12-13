@@ -13,7 +13,8 @@ import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orientation.js';
 import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
-import { parseLocationInput, isCoordinateValue, coerceCoordinatePair, extractPlusCode, decodePlusCode } from './location-parse.js';
+import { parseLocationInput, extractPlusCode, decodePlusCode } from './location-parse.js';
+import { buildAbsenPlan } from './absen-plan.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -2108,25 +2109,6 @@ function randomOffsetMeters() {
   return [Math.sin(angle) * distance, Math.cos(angle) * distance];
 }
 
-function resolvePunchCoordinates(lat, lon) {
-  const supplied = isCoordinateValue(lat) || isCoordinateValue(lon);
-  if (supplied) {
-    const point = coerceCoordinatePair(lat, lon);
-    if (!point) {
-      return {
-        error: 'Titik lokasi tidak dikenali. Contoh: -2.9410296, 104.7142101 atau tempel link Google Maps.',
-      };
-    }
-    return { lat: point.lat, lon: point.lon, source: 'request' };
-  }
-  const [dx, dy] = randomOffsetMeters();
-  return {
-    lat: ABSEN_BASE_LAT + metersToLat(dy),
-    lon: ABSEN_BASE_LON + metersToLon(dx, ABSEN_BASE_LAT),
-    source: 'office_random',
-  };
-}
-
 app.get('/api/bp/absen/status', async (req, res) => {
   try {
     assertAbsenDev(req.authUserId);
@@ -2298,10 +2280,28 @@ app.post('/api/bp/absen/punch', async (req, res) => {
     if (!ABSEN_ACTIONS.has(action)) {
       return res.status(400).json({ error: `Aksi harus salah satu dari: ${[...ABSEN_ACTIONS].join(', ')}.` });
     }
-    const coords = resolvePunchCoordinates(req.body?.lat, req.body?.lon);
-    if (coords.error) {
-      return res.status(400).json({ error: coords.error });
+    // Rencana absen: Area Kantor (titik kantor acak 5-20 m, tanpa keterangan)
+    // atau Jobsite (titik + keterangan wajib). Validasi terjadi SEBELUM BP dipanggil.
+    const plan = buildAbsenPlan({
+      position: req.body?.position,
+      lat: req.body?.lat,
+      lon: req.body?.lon,
+      report: req.body?.report,
+      office: { lat: ABSEN_BASE_LAT, lon: ABSEN_BASE_LON },
+    });
+    if (plan.error) {
+      return res.status(400).json({ error: plan.error, code: plan.code });
     }
+    const coords = plan.mode === 'jobsite'
+      ? { lat: plan.lat, lon: plan.lon, source: 'request' }
+      : (() => {
+        const [dx, dy] = randomOffsetMeters();
+        return {
+          lat: ABSEN_BASE_LAT + metersToLat(dy),
+          lon: ABSEN_BASE_LON + metersToLon(dx, ABSEN_BASE_LAT),
+          source: 'office_random',
+        };
+      })();
 
     const creds = resolveUserBpCredentials(req.authUserId);
 
@@ -2349,8 +2349,8 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       action,
       lat: coords.lat,
       lon: coords.lon,
-      report: req.body?.report || '',
-      position: req.body?.position || '',
+      report: plan.report || '',
+      position: plan.position,
       cookies: creds.bpCookies,
       username: creds.bpLogin,
       password: creds.bpPassword,
@@ -2365,6 +2365,10 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       step: coords.step || null,
       lat: Number(coords.lat),
       lon: Number(coords.lon),
+      position: plan.position,
+      jobsite: plan.mode === 'jobsite',
+      distance_m: plan.distance_m ?? null,
+      report: plan.report || '',
       status: data.status.STATUS,
       time_start: data.status.TIME_START,
       time_finish: data.status.TIME_FINISH,

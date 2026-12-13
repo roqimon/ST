@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261213_absen6" />
+  <link rel="stylesheet" href="style.css?v=20261213_absen7" />
   <link rel="stylesheet" href="surat-tugas.css?v=20261213_absen2" />
 </head>
 <body>
@@ -686,11 +686,6 @@
             <span>Clock Out</span>
           </button>
         </div>
-        <button type="button" id="btn-clock-point" class="lembur-clock-point" aria-haspopup="dialog" title="Atur titik lokasi absen" style="display:none;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-5.686 7-11a7 7 0 1 0-14 0c0 5.314 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/></svg>
-          <span id="clock-point-label">Titik: kantor (acak 5–20 m)</span>
-          <span class="lembur-clock-point-edit">Ubah</span>
-        </button>
       </div>
       <div id="lembur-all-list" class="lembur-list-stack"></div>
     </div>
@@ -1816,25 +1811,41 @@
   </div>
 </div>
 
-<!-- ==================== SHEET TITIK ABSEN (KOORDINAT MANUAL) ==================== -->
-<div class="modal-backdrop app-dialog-backdrop" id="modal-absen-point" role="dialog" aria-modal="true" aria-labelledby="absen-point-title" style="display:none;">
-  <div class="app-dialog-card absen-point-card">
+<!-- ==================== SHEET ABSEN (AREA KANTOR / JOBSITE) ==================== -->
+<div class="modal-backdrop app-dialog-backdrop" id="modal-absen-punch" role="dialog" aria-modal="true" aria-labelledby="absen-punch-title" style="display:none;">
+  <div class="app-dialog-card absen-punch-card">
     <div class="app-dialog-icon" data-tone="info" aria-hidden="true">
       <svg viewBox="0 0 24 24"><path d="M12 21s7-5.686 7-11a7 7 0 1 0-14 0c0 5.314 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/></svg>
     </div>
-    <h3 class="app-dialog-title" id="absen-point-title">Titik Absen</h3>
-    <p class="app-dialog-message">Tempel titik dari Google Maps atau tulis manual. Berlaku untuk Clock In &amp; Clock Out.</p>
-    <textarea id="absen-point-input" class="absen-point-input" rows="2" placeholder="-2.9410296, 104.7142101" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done"></textarea>
-    <p class="absen-point-status" id="absen-point-status" data-tone="neutral">Tempel titik atau link Google Maps di atas.</p>
-    <button type="button" id="absen-point-paste" class="absen-point-paste">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="4" rx="1.4"/><path d="M15 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>
-      <span>Tempel dari clipboard</span>
-    </button>
-    <div class="app-dialog-actions absen-point-actions">
-      <button type="button" class="app-dialog-btn app-dialog-btn--secondary" id="absen-point-reset">Titik Kantor</button>
-      <button type="button" class="app-dialog-btn app-dialog-btn--primary" id="absen-point-save" disabled>Simpan</button>
+    <h3 class="app-dialog-title" id="absen-punch-title">Absen Clock In</h3>
+    <div class="absen-mode-group" role="group" aria-label="Pilih lokasi absen">
+      <button type="button" class="absen-mode-btn is-active" data-mode="office" aria-pressed="true">
+        <span class="absen-mode-name">Area Kantor</span>
+        <span class="absen-mode-desc">Titik kantor 5&ndash;20 m</span>
+      </button>
+      <button type="button" class="absen-mode-btn" data-mode="jobsite" aria-pressed="false">
+        <span class="absen-mode-name">Jobsite</span>
+        <span class="absen-mode-desc">Di luar area kantor</span>
+      </button>
     </div>
-    <button type="button" class="absen-point-close" id="absen-point-close">Tutup</button>
+    <p class="absen-office-note" id="absen-punch-office-note">Absen memakai titik kantor (acak 5&ndash;20 m). Tidak perlu keterangan.</p>
+    <div class="absen-jobsite" id="absen-punch-jobsite" style="display:none;">
+      <label class="absen-field-label" for="absen-punch-point">Titik lokasi</label>
+      <textarea id="absen-punch-point" class="absen-point-input" rows="2" placeholder="-2.9410296, 104.7142101 atau tempel dari Google Maps" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
+      <p class="absen-point-status" id="absen-punch-point-status" data-tone="neutral">Tempel titik dari Google Maps, plus code, atau tulis manual.</p>
+      <button type="button" id="absen-punch-paste" class="absen-point-paste">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="4" rx="1.4"/><path d="M15 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>
+        <span>Tempel dari clipboard</span>
+      </button>
+      <label class="absen-field-label" for="absen-punch-report">Keterangan</label>
+      <textarea id="absen-punch-report" class="absen-point-input absen-report-input" rows="3" maxlength="500" placeholder="Contoh: Jobsite PT Sumber Indah Perkasa, kunjungan pelanggan di Lubuklinggau" autocomplete="off" spellcheck="true"></textarea>
+      <p class="absen-report-hint" id="absen-punch-report-hint">Isi alasan sebenarnya di lapangan (minimal 5 karakter). Absen luar area akan masuk persetujuan atasan.</p>
+    </div>
+    <p class="absen-point-status" id="absen-punch-status" data-tone="neutral"></p>
+    <div class="app-dialog-actions absen-point-actions">
+      <button type="button" class="app-dialog-btn app-dialog-btn--secondary" id="absen-punch-cancel">Batal</button>
+      <button type="button" class="app-dialog-btn app-dialog-btn--primary" id="absen-punch-submit">Kirim</button>
+    </div>
   </div>
 </div>
 
@@ -1927,6 +1938,6 @@
 <script src="offline-expenses.js?v=20261213_orient2"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
 <script src="receipt-pdf-render.js?v=20261212_st19"></script>
-<script src="app.js?v=20261213_absen6"></script>
+<script src="app.js?v=20261213_absen7"></script>
 </body>
 </html>

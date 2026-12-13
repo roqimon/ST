@@ -169,21 +169,31 @@ test('Parser teks tidak salah membaca angka di dalam Plus Code', () => {
   assert.equal(vm.runInContext("looksLikePlusCode('PVCW+XQM, Watervang')", context), true);
 });
 
-test('UI titik absen tersembunyi dan muncul lewat tekan lama 3 detik', () => {
-  assert.ok(/id="btn-clock-point"[^>]*style="display:none;"/.test(indexHtml), 'baris titik absen harus tersembunyi default');
+test('Blok absen tersembunyi total dan muncul lewat tekan lama 3 detik', () => {
+  assert.ok(!indexHtml.includes('btn-clock-point'), 'baris titik terpisah sudah tidak dipakai');
   assert.ok(appSource.includes('const ABSEN_POINT_HOLD_MS = 3000'), 'durasi tekan lama harus 3000 ms');
-  assert.ok(appSource.includes("'.lembur-subtab[data-lembur-tab=\"all\"]'"), 'tekan lama harus menempel di tab Semua Absen');
+  assert.ok(appSource.includes("'.lembur-subtab[data-lembur-tab=\"all\"]'"), 'tekan lama menempel di tab Semua Absen');
   assert.ok(appSource.includes('function bindAbsenPointLongPress()'), 'handler tekan lama tidak ada');
-  assert.ok(appSource.includes('function applyAbsenPointUiVisibility()'), 'sinkronisasi visibilitas tidak ada');
+  assert.ok(appSource.includes("localStorage.getItem(ABSEN_UI_KEY) === '1'"), 'flag visibilitas perangkat tidak ada');
+  assert.ok(
+    /const enabled = Boolean\(session\?\.absenDev\) && isAbsenUiVisible\(\)/.test(appSource),
+    'blok absen harus butuh absenDev DAN tekan lama',
+  );
 });
 
-test('UI titik absen terpasang: tombol, sheet, dan koordinat ikut dikirim', () => {
-  assert.ok(indexHtml.includes('id="btn-clock-point"'), 'tombol titik absen tidak ada');
-  assert.ok(indexHtml.includes('id="modal-absen-point"'), 'sheet titik absen tidak ada');
-  assert.ok(indexHtml.includes('id="absen-point-input"'), 'input titik absen tidak ada');
-  const punchStart = appSource.indexOf('async function clockPunch(');
-  const punchBody = appSource.slice(punchStart, punchStart + 1400);
-  assert.ok(punchBody.includes('payload.lat = point.lat'), 'clockPunch tidak mengirim lat');
-  assert.ok(punchBody.includes('payload.lon = point.lon'), 'clockPunch tidak mengirim lon');
-  assert.ok(appSource.includes("fetch('/api/bp/absen/resolve-location'"), 'resolusi link pendek tidak terpasang');
+test('Sheet absen punya dua mode dan mengirim POSITION + keterangan', () => {
+  for (const snippet of [
+    'id="modal-absen-punch"',
+    'data-mode="office"',
+    'data-mode="jobsite"',
+    'id="absen-punch-point"',
+    'id="absen-punch-report"',
+    'id="absen-punch-submit"',
+  ]) {
+    assert.ok(indexHtml.includes(snippet), `index.html tidak memuat ${snippet}`);
+  }
+  assert.ok(appSource.includes("absenPunchState.mode === 'jobsite' ? 'Out Site' : 'On Site'"), 'POSITION tidak dikirim');
+  assert.ok(appSource.includes('payload.report = report'), 'keterangan tidak dikirim sebagai report');
+  assert.ok(appSource.includes('const ABSEN_MIN_REPORT = 5'), 'batas minimal keterangan tidak ada');
+  assert.ok(appSource.includes("fetch('/api/bp/absen/resolve-location'"), 'resolusi link/plus code tidak terpasang');
 });

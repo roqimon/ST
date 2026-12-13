@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v118-absen-pluscode';
+const CACHE_NAME = 'st-bp-v119-absen-mode';
 const APP_SHELL = [
   './',
   './index.html',
