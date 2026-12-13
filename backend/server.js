@@ -2083,16 +2083,12 @@ function assertAbsenDev(userId) {
   }
 }
 
-// Geseran tetap per absen (meter). Absen ke-1, ke-2, ... bergeser 10 meter
-// mengelilingi titik kantor dengan arah berputar, sehingga dua absen berurutan
-// tidak pernah identik namun tetap dekat (maksimum ~14 meter dari titik dasar).
-const ABSEN_STEP_METER = Number(process.env.ABSEN_STEP_METER || 10);
-
-// Arah geser mengikuti cincin 8 titik; tiap langkah tepat ABSEN_STEP_METER.
-const ABSEN_STEP_RING = [
-  [1, 0], [1, 1], [0, 1], [-1, 1],
-  [-1, 0], [-1, -1], [0, -1], [1, -1],
-];
+// Sebaran lokasi absen: acak pada cincin antara radius minimum dan maksimum
+// dari titik kantor. Arah bebas 360 derajat, jarak diacak merata pada luas
+// (bukan menumpuk di tengah) supaya tidak ada pola yang berulang.
+// Default 5-20 m: cukup bervariasi, tetap di dalam halaman kantor.
+const ABSEN_RADIUS_MIN = Math.max(1, Number(process.env.ABSEN_RADIUS_MIN || 5));
+const ABSEN_RADIUS_MAX = Math.max(ABSEN_RADIUS_MIN, Number(process.env.ABSEN_RADIUS_MAX || 20));
 
 function metersToLat(meters) {
   return meters / 111320;
@@ -2102,34 +2098,24 @@ function metersToLon(meters, lat) {
   return meters / (111320 * Math.cos((lat * Math.PI) / 180));
 }
 
-/** Ambil nomor langkah berikutnya untuk user ini (naik satu tiap absen). */
-function nextAbsenStep(userId) {
-  const row = db.prepare('SELECT step FROM absen_offset_state WHERE user_id = ?').get(userId);
-  const step = Number(row?.step || 0) + 1;
-  db.prepare(`
-    INSERT INTO absen_offset_state (user_id, step, updated_at)
-    VALUES (?, ?, CURRENT_TIMESTAMP)
-    ON CONFLICT(user_id) DO UPDATE SET step = excluded.step, updated_at = CURRENT_TIMESTAMP
-  `).run(userId, step % 8);
-  return step;
+/** Geseran acak (meter) pada cincin annulus [MIN, MAX], merata pada luas. */
+function randomOffsetMeters() {
+  const angle = Math.random() * Math.PI * 2;
+  const minSq = ABSEN_RADIUS_MIN ** 2;
+  const maxSq = ABSEN_RADIUS_MAX ** 2;
+  const distance = Math.sqrt(minSq + Math.random() * (maxSq - minSq));
+  return [Math.sin(angle) * distance, Math.cos(angle) * distance];
 }
 
 function resolvePunchCoordinates(userId, lat, lon) {
   if (lat !== undefined && lat !== null && lat !== '' && lon !== undefined && lon !== null && lon !== '') {
     return { lat, lon, source: 'request' };
   }
-  const step = nextAbsenStep(userId);
-  const [dx, dy] = ABSEN_STEP_RING[(step - 1) % ABSEN_STEP_RING.length];
-  const baseLat = ABSEN_BASE_LAT + metersToLat(dy * ABSEN_STEP_METER);
-  const baseLon = ABSEN_BASE_LON + metersToLon(dx * ABSEN_STEP_METER, ABSEN_BASE_LAT);
-  // sisa jitter kecil (default 0) kalau mau ditambah tekstur acak
-  const jLo = (Math.random() - 0.5) * 2 * ABSEN_JITTER_METER;
-  const jLa = (Math.random() - 0.5) * 2 * ABSEN_JITTER_METER;
+  const [dx, dy] = randomOffsetMeters();
   return {
-    lat: baseLat + metersToLat(jLa),
-    lon: baseLon + metersToLon(jLo, ABSEN_BASE_LAT),
-    source: 'office_step',
-    step,
+    lat: ABSEN_BASE_LAT + metersToLat(dy),
+    lon: ABSEN_BASE_LON + metersToLon(dx, ABSEN_BASE_LAT),
+    source: 'office_random',
   };
 }
 
