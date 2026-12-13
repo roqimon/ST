@@ -2067,8 +2067,8 @@ const ABSEN_DEV_LOGIN = String(process.env.ABSEN_DEV_LOGIN || '30114027').trim()
 // Titik kantor Palembang sebagai default koordinat clock in/out dari aplikasi.
 const ABSEN_BASE_LAT = Number(process.env.ABSEN_BASE_LAT || -2.9341389);
 const ABSEN_BASE_LON = Number(process.env.ABSEN_BASE_LON || 104.7170278);
-// Radius sebaran acak (meter) supaya koordinat tidak identik tiap absen.
-const ABSEN_JITTER_METER = Number(process.env.ABSEN_JITTER_METER || 4);
+// Jitter acak tambahan (meter) di atas geseran tetap; 0 = geseran saja.
+const ABSEN_JITTER_METER = Number(process.env.ABSEN_JITTER_METER || 0);
 
 function userOwnsAbsenDev(bpLogin) {
   return Boolean(bpLogin) && String(bpLogin).trim() === ABSEN_DEV_LOGIN;
@@ -2083,20 +2083,53 @@ function assertAbsenDev(userId) {
   }
 }
 
-// Jitter ±4 meter supaya koordinat tidak identik setiap kali absen.
-function jitterCoordinate(base, spanMeters = ABSEN_JITTER_METER) {
-  const delta = (Math.random() - 0.5) * 2 * spanMeters;
-  return base + delta / 111320;
+// Geseran tetap per absen (meter). Absen ke-1, ke-2, ... bergeser 5 meter
+// mengelilingi titik kantor dengan arah berputar, sehingga dua absen berurutan
+// tidak pernah identik namun tetap dekat (maksimum ~7 meter dari titik dasar).
+const ABSEN_STEP_METER = Number(process.env.ABSEN_STEP_METER || 5);
+
+// Arah geser mengikuti cincin 8 titik; tiap langkah tepat ABSEN_STEP_METER.
+const ABSEN_STEP_RING = [
+  [1, 0], [1, 1], [0, 1], [-1, 1],
+  [-1, 0], [-1, -1], [0, -1], [1, -1],
+];
+
+function metersToLat(meters) {
+  return meters / 111320;
+}
+
+function metersToLon(meters, lat) {
+  return meters / (111320 * Math.cos((lat * Math.PI) / 180));
+}
+
+/** Ambil nomor langkah berikutnya untuk user ini (naik satu tiap absen). */
+function nextAbsenStep(userId) {
+  const row = db.prepare('SELECT step FROM absen_offset_state WHERE user_id = ?').get(userId);
+  const step = Number(row?.step || 0) + 1;
+  db.prepare(`
+    INSERT INTO absen_offset_state (user_id, step, updated_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(user_id) DO UPDATE SET step = excluded.step, updated_at = CURRENT_TIMESTAMP
+  `).run(userId, step % 8);
+  return step;
 }
 
 function resolvePunchCoordinates(userId, lat, lon) {
   if (lat !== undefined && lat !== null && lat !== '' && lon !== undefined && lon !== null && lon !== '') {
     return { lat, lon, source: 'request' };
   }
+  const step = nextAbsenStep(userId);
+  const [dx, dy] = ABSEN_STEP_RING[(step - 1) % ABSEN_STEP_RING.length];
+  const baseLat = ABSEN_BASE_LAT + metersToLat(dy * ABSEN_STEP_METER);
+  const baseLon = ABSEN_BASE_LON + metersToLon(dx * ABSEN_STEP_METER, ABSEN_BASE_LAT);
+  // sisa jitter kecil (default 0) kalau mau ditambah tekstur acak
+  const jLo = (Math.random() - 0.5) * 2 * ABSEN_JITTER_METER;
+  const jLa = (Math.random() - 0.5) * 2 * ABSEN_JITTER_METER;
   return {
-    lat: jitterCoordinate(ABSEN_BASE_LAT),
-    lon: jitterCoordinate(ABSEN_BASE_LON),
-    source: 'office_default',
+    lat: baseLat + metersToLat(jLa),
+    lon: baseLon + metersToLon(jLo, ABSEN_BASE_LAT),
+    source: 'office_step',
+    step,
   };
 }
 
@@ -2163,6 +2196,7 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       success: true,
       action,
       coord_source: coords.source,
+      step: coords.step || null,
       lat: Number(coords.lat),
       lon: Number(coords.lon),
       status: data.status.STATUS,
