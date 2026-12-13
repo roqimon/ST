@@ -11,3 +11,6 @@ Thumbs.db
 .app-secret.*.tmp
 .deepseek-key
 .env
+
+# Materi presentasi besar (simpan lokal, jangan di repo)
+*.pptx
