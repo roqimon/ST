@@ -169,31 +169,27 @@ test('Parser teks tidak salah membaca angka di dalam Plus Code', () => {
   assert.equal(vm.runInContext("looksLikePlusCode('PVCW+XQM, Watervang')", context), true);
 });
 
-test('Blok absen tersembunyi total dan muncul lewat tekan lama 3 detik', () => {
-  assert.ok(!indexHtml.includes('btn-clock-point'), 'baris titik terpisah sudah tidak dipakai');
+test('Absen hanya berupa modal yang dibuka tekan lama 3 detik, tanpa bar permanen', () => {
+  assert.ok(!indexHtml.includes('lembur-clock-bar'), 'bar absen permanen harus dihapus');
+  assert.ok(!indexHtml.includes('btn-clock-in'), 'tombol Clock In di bar harus dihapus');
+  assert.ok(indexHtml.includes('id="absen-punch-status-line"'), 'baris status di modal tidak ada');
   assert.ok(appSource.includes('const ABSEN_POINT_HOLD_MS = 3000'), 'durasi tekan lama harus 3000 ms');
+  assert.ok(appSource.includes('async function openAbsenModal()'), 'pembuka modal absen tidak ada');
   assert.ok(appSource.includes("'.lembur-subtab[data-lembur-tab=\"all\"]'"), 'tekan lama menempel di tab Semua Absen');
-  assert.ok(appSource.includes('function bindAbsenPointLongPress()'), 'handler tekan lama tidak ada');
-  assert.ok(appSource.includes("localStorage.getItem(ABSEN_UI_KEY) === '1'"), 'flag visibilitas perangkat tidak ada');
-  assert.ok(
-    /const enabled = Boolean\(session\?\.absenDev\) && isAbsenUiVisible\(\)/.test(appSource),
-    'blok absen harus butuh absenDev DAN tekan lama',
-  );
+  // Tekan lama tidak boleh memunculkan menu copy teks tab.
+  assert.ok(appSource.includes("tab.addEventListener('contextmenu'"), 'contextmenu tab belum dicegah');
+  assert.ok(appSource.includes("tab.addEventListener('selectstart'"), 'selectstart tab belum dicegah');
+  assert.ok(/user-select: none/.test(fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8')), 'CSS tab belum user-select:none');
 });
 
-test('Sheet absen punya dua mode dan mengirim POSITION + keterangan', () => {
-  for (const snippet of [
-    'id="modal-absen-punch"',
-    'data-mode="office"',
-    'data-mode="jobsite"',
-    'id="absen-punch-point"',
-    'id="absen-punch-report"',
-    'id="absen-punch-submit"',
-  ]) {
-    assert.ok(indexHtml.includes(snippet), `index.html tidak memuat ${snippet}`);
-  }
+test('Modal absen menutup sendiri setelah terkirim dan mengirim POSITION + keterangan', () => {
+  assert.ok(appSource.includes("Modal menutup sendiri setelah absen terkirim"), 'catatan auto-hide hilang');
+  const submitStart = appSource.indexOf('async function submitAbsenPunch()');
+  const submitBody = appSource.slice(submitStart, submitStart + 2600);
+  assert.ok(submitBody.includes('closeAbsenPunchSheet();'), 'modal tidak ditutup setelah sukses');
   assert.ok(appSource.includes("absenPunchState.mode === 'jobsite' ? 'Out Site' : 'On Site'"), 'POSITION tidak dikirim');
   assert.ok(appSource.includes('payload.report = report'), 'keterangan tidak dikirim sebagai report');
   assert.ok(appSource.includes('const ABSEN_MIN_REPORT = 5'), 'batas minimal keterangan tidak ada');
   assert.ok(appSource.includes("fetch('/api/bp/absen/resolve-location'"), 'resolusi link/plus code tidak terpasang');
+  assert.ok(appSource.includes('loadAbsenStatus'), 'status absen tidak dimuat saat modal dibuka');
 });
