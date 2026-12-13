@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v121-absen-modal2';
+const CACHE_NAME = 'st-bp-v122-lembur-pagi';
 const APP_SHELL = [
   './',
   './index.html',

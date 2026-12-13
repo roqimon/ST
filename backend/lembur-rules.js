@@ -129,6 +129,7 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
     estimated_faktor: 0,
     eligible: false,
     is_forgotten_checkout: false,
+    is_auto_close_early: false,
     reason: '',
   };
 
@@ -142,8 +143,26 @@ export function evaluateAttendanceOvertime(record, holidayMap = new Map()) {
 
   // Bitrix Timeman otomatis mengisi 17:00/17:30 dengan status C/Out kosong bila lupa check-out.
   // Pada hari kerja dianggap tidak lembur; pada hari libur/Sabtu/Minggu tetap dihitung s/d jam auto-close.
+  // Pengecualian hari kerja: bila masuk lebih dari 1 jam sebelum 08:00, kompensasi masuk pagi
+  // tetap bisa diajukan (jam mulai boleh diturunkan sebesar selisihnya, selesai di jam auto-close).
   const isAutoClose = !clockOutStatus && (clockOut === '17:00' || clockOut === '17:30');
   if (isAutoClose && !dayInfo.isHoliday) {
+    const standardStart = dayInfo.dow === 5 ? '17:30' : '17:00';
+    const clockInMin = timeToMinutes(clockIn);
+    const earlyDiffMin = (clockIn && clockIn !== '00:00' && clockInMin !== null) ? (8 * 60 - clockInMin) : 0;
+    if (earlyDiffMin > 60) {
+      const minStartTime = minutesToTime(Math.max(0, timeToMinutes(standardStart) - earlyDiffMin));
+      return {
+        ...base,
+        is_forgotten_checkout: true,
+        is_auto_close_early: true,
+        start_time: standardStart,
+        min_start_time: minStartTime,
+        end_time: clockOut,
+        eligible: true,
+        reason: `Pulang tidak tercatat (auto-close ${clockOut}). Kompensasi masuk pagi ${clockIn}: turunkan Jam Mulai sampai ${minStartTime}.`,
+      };
+    }
     return {
       ...base,
       is_forgotten_checkout: true,

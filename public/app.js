@@ -13572,8 +13572,18 @@ function validateLemburRowAttendance(row) {
   const endMin = lemburTimeToMinutes(row.end_time);
   const minStartMin = row.min_start_time ? lemburTimeToMinutes(row.min_start_time) : null;
   const maxEndMin = row.max_end_time ? lemburTimeToMinutes(row.max_end_time) : null;
+  // Jendela yang boleh dipakai: jam mulai paling awal s/d jam selesai paling akhir.
+  const windowMin = (minStartMin !== null && maxEndMin !== null) ? (maxEndMin - minStartMin) : 0;
 
   if (startMin === null || endMin === null || mins < 60) {
+    // Masuk pagi / pulang tidak tercatat: durasi belum cukup, tapi jendelanya masih memenuhi 1 jam.
+    if (mins >= 0 && windowMin >= 60 && minStartMin !== null && startMin !== null && startMin > minStartMin) {
+      return {
+        valid: false,
+        label: 'Atur jam mulai',
+        reason: `Jam Mulai bisa diturunkan sampai ${row.min_start_time} (selesai ${row.max_end_time}) supaya lembur minimal 1 jam.`,
+      };
+    }
     return { valid: false, label: mins > 0 ? `${Math.floor(mins / 60)}j ${mins % 60}m (< 1j)` : 'Jam tdk valid', reason: 'Durasi lembur minimal 1 jam.' };
   }
   if ((minStartMin !== null && startMin < minStartMin) || (maxEndMin !== null && endMin > maxEndMin)) {
@@ -14595,9 +14605,16 @@ function renderLemburAllAbsenList() {
     return;
   }
 
-  el.innerHTML = lemburCandidates.map((c) => {
+  // Terbaru di atas: tanggal paling akhir dulu.
+  const orderedCandidates = [...lemburCandidates].sort((a, b) => String(b.work_date || '').localeCompare(String(a.work_date || '')));
+
+  el.innerHTML = orderedCandidates.map((c) => {
     const reqStatus = c.existing_request?.status || '';
     const isHol = isLemburDateHoliday(c.work_date);
+    // Jendela lembur yang tersedia (jam mulai paling awal s/d jam selesai paling akhir).
+    const winStart = lemburTimeToMinutes(c.min_start_time);
+    const winEnd = lemburTimeToMinutes(c.end_time);
+    const windowMin = (winStart !== null && winEnd !== null) ? (winEnd - winStart) : 0;
     const statusBadge = c.already_requested
       ? (reqStatus === 'APPROVED'
           ? '<span class="lembur-status-badge lembur-status-badge--approved">✓ Disetujui</span>'
@@ -14605,12 +14622,15 @@ function renderLemburAllAbsenList() {
               ? '<span class="lembur-status-badge lembur-status-badge--draft">Draft</span>'
               : '<span class="lembur-status-badge lembur-status-badge--submitted">Sudah Ajukan</span>'))
       : (c.eligible
-          ? `<span class="lembur-status-badge lembur-status-badge--valid">Siap ${Math.floor(c.duration_minutes / 60)}j ${c.duration_minutes % 60}m</span>`
-          : (c.is_forgotten_checkout
-              ? '<span class="lembur-status-badge lembur-status-badge--invalid">Lupa C/Out</span>'
-              : '<span class="lembur-status-badge lembur-status-badge--muted">Tidak Memenuhi</span>'));
+          ? (c.duration_minutes >= 60
+              ? `<span class="lembur-status-badge lembur-status-badge--valid">Siap ${Math.floor(c.duration_minutes / 60)}j ${c.duration_minutes % 60}m</span>`
+              : (windowMin >= 60
+                  ? `<span class="lembur-status-badge lembur-status-badge--valid">Bisa diajukan</span>`
+                  : '<span class="lembur-status-badge lembur-status-badge--muted">Tidak Memenuhi</span>'))
+          : '<span class="lembur-status-badge lembur-status-badge--muted">Tidak Memenuhi</span>');
 
     const subReason = c.reason && !c.already_requested ? `<div class="lembur-att-reason">${escapeHtml(c.reason)}</div>` : '';
+    const outLabel = c.is_forgotten_checkout && c.clock_out ? `${c.clock_out} (auto)` : (c.clock_out || '-');
 
     return `
       <div class="lembur-att-row${c.eligible && !c.already_requested ? ' lembur-att-row--eligible' : ''}">
@@ -14620,7 +14640,7 @@ function renderLemburAllAbsenList() {
             <span class="lembur-day-chip ${isHol ? 'lembur-day-chip--holiday' : 'lembur-day-chip--work'}">${isHol ? 'Libur' : 'Kerja'}</span>
           </div>
           <div class="lembur-att-times">
-            Masuk <strong>${escapeHtml(c.clock_in || '-')}</strong> &middot; Pulang <strong>${escapeHtml(c.clock_out || '-')}</strong>
+            Masuk <strong>${escapeHtml(c.clock_in || '-')}</strong> &middot; Pulang <strong>${escapeHtml(outLabel)}</strong>
           </div>
           ${subReason}
         </div>
