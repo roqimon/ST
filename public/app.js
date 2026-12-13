@@ -13607,28 +13607,63 @@ function setClockBarState(text, isError = false) {
   el.style.color = isError ? '#b32d2d' : '';
 }
 
-async function refreshClockState() {
+/**
+ * Kunci/buka tombol sesuai status workday. Tombol yang tidak berlaku dibuat abu-abu
+ * dan benar-benar disabled, bukan sekadar diabaikan saat diklik.
+ */
+function applyClockButtons(status) {
   const inBtn = document.getElementById('btn-clock-in');
   const outBtn = document.getElementById('btn-clock-out');
+  const state = String(status || '').toUpperCase();
+  const unknown = state === 'UNKNOWN_LOCKED';
+  const open = state === 'OPENED' || state === 'PAUSED';
+  if (inBtn) {
+    inBtn.disabled = open || unknown;
+    inBtn.classList.toggle('is-done', open);
+    const label = inBtn.querySelector('span');
+    if (label) label.textContent = open ? 'Sudah Clock In' : 'Clock In';
+  }
+  if (outBtn) {
+    outBtn.disabled = !open || unknown;
+    outBtn.classList.toggle('is-done', !open);
+    const label = outBtn.querySelector('span');
+    if (label) label.textContent = open ? 'Clock Out' : 'Belum Clock In';
+  }
+}
+
+async function refreshClockState() {
   try {
     const res = await fetch('/api/bp/absen/status');
     const data = await res.json();
     if (!res.ok) {
+      // Tetap pakai status yang dikirim server kalau ada; kalau tidak, kunci semua.
+      if (data.status) applyClockButtons(data.status);
+      else applyClockButtons('UNKNOWN_LOCKED');
       setClockBarState(data.error || 'Gagal memuat status absen.', true);
       return;
     }
     const open = data.status === 'OPENED' || data.status === 'PAUSED';
     const since = formatClockTime(data.time_start);
     setClockBarState(open
-      ? `Sedang Clock In${since ? ` sejak ${since}` : ''} — absen keluar dulu sebelum clock in lagi.`
+      ? `Sedang Clock In${since ? ` sejak ${since}` : ''} — klik Clock Out lebih dulu.`
       : `Belum Clock In hari ini${since ? ` · terakhir ${since}` : ''}.`);
-    if (inBtn) inBtn.disabled = open;
-    if (outBtn) outBtn.disabled = !open;
+    applyClockButtons(data.status);
   } catch {
+    applyClockButtons('UNKNOWN_LOCKED');
     setClockBarState('Gagal memuat status absen (jaringan) — tombol dimatikan sementara.', true);
-    if (inBtn) inBtn.disabled = true;
-    if (outBtn) outBtn.disabled = true;
   }
+}
+
+let clockTimer = null;
+function startClockPolling() {
+  stopClockPolling();
+  clockTimer = setInterval(() => {
+    const bar = document.getElementById('lembur-clock-bar');
+    if (bar && bar.style.display !== 'none') refreshClockState();
+  }, 25000);
+}
+function stopClockPolling() {
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
 }
 
 async function clockPunch(action) {
@@ -13646,12 +13681,13 @@ async function clockPunch(action) {
     });
     const data = await res.json();
     if (!res.ok) {
+      if (data.status) applyClockButtons(data.status);
       setClockBarState(data.error || `${label} ditolak server.`, true);
-      await refreshClockState();
       return;
     }
     const at = formatClockTime(data.time_start || data.time_finish);
     setClockBarState(`${label} berhasil${at ? ` pukul ${at}` : ''} · lokasi ${Number(data.lat).toFixed(5)}, ${Number(data.lon).toFixed(5)}`);
+    applyClockButtons(data.action === 'open' ? 'OPENED' : 'CLOSED');
     await refreshClockState();
     await loadLemburPageData();
   } catch {
@@ -13671,7 +13707,8 @@ async function updateClockBarVisibility() {
   }
   const enabled = Boolean(session?.absenDev);
   bar.style.display = enabled ? 'flex' : 'none';
-  if (enabled) refreshClockState();
+  if (enabled) { applyClockButtons('UNKNOWN_LOCKED'); refreshClockState(); startClockPolling(); }
+  else stopClockPolling();
 }
 
 window.setLemburSubTab = (tabName) => {
