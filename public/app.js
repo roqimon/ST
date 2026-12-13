@@ -13824,6 +13824,16 @@ function setAbsenAction(action) {
   absenPunchState.action = action === 'close' ? 'close' : 'open';
   const title = document.getElementById('absen-punch-title');
   if (title) title.textContent = absenPunchState.action === 'open' ? 'Absen Clock In' : 'Absen Clock Out';
+  syncAbsenSubmitLabel();
+}
+
+// Label tombol utama mengikuti aksi (Clock In / Clock Out) dan mode lokasi.
+function syncAbsenSubmitLabel() {
+  const submit = document.getElementById('absen-punch-submit');
+  if (!submit) return;
+  const label = absenPunchState.action === 'open' ? 'Clock In' : 'Clock Out';
+  submit.textContent = absenPunchState.mode === 'jobsite' ? `Kirim ${label} Jobsite` : label;
+  submit.classList.toggle('is-out', absenPunchState.action === 'close');
 }
 
 async function loadAbsenStatus() {
@@ -13872,6 +13882,12 @@ async function openAbsenModal() {
   setAbsenPunchStatus('');
   updateAbsenPunchPointStatus();
   setAbsenPunchMode('office');
+  // Selalu mulai dari formulir, bukan dari kartu hasil absen sebelumnya.
+  if (absenResultTimer) { clearTimeout(absenResultTimer); absenResultTimer = null; }
+  const formEl = document.getElementById('absen-punch-form');
+  const resultEl = document.getElementById('absen-punch-result');
+  if (formEl) formEl.style.display = '';
+  if (resultEl) { resultEl.style.display = 'none'; resultEl.classList.remove('is-timing'); }
   sheet.style.display = 'flex';
   void loadAbsenStatus();
 }
@@ -13906,6 +13922,7 @@ function bindAbsenPointLongPress() {
 
 // ---------- Sheet absen: Area Kantor / Jobsite ----------
 let absenPunchState = { action: 'open', mode: 'office', busy: false };
+let absenResultTimer = null;
 
 function setAbsenPunchStatus(text, tone = 'neutral') {
   const el = document.getElementById('absen-punch-status');
@@ -13916,15 +13933,13 @@ function setAbsenPunchStatus(text, tone = 'neutral') {
 
 function applyAbsenPunchModeUi() {
   const jobsite = absenPunchState.mode === 'jobsite';
-  document.querySelectorAll('.absen-mode-btn').forEach((btn) => {
-    const active = btn.dataset.mode === absenPunchState.mode;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  });
+  const modeSelect = document.getElementById('absen-mode-select');
+  if (modeSelect) modeSelect.value = absenPunchState.mode;
   const jobsiteBox = document.getElementById('absen-punch-jobsite');
   if (jobsiteBox) jobsiteBox.style.display = jobsite ? 'block' : 'none';
   const officeNote = document.getElementById('absen-punch-office-note');
   if (officeNote) officeNote.style.display = jobsite ? 'none' : 'block';
+  syncAbsenSubmitLabel();
   updateAbsenPunchSubmitState();
 }
 
@@ -13990,7 +14005,39 @@ function updateAbsenPunchSubmitState() {
 function closeAbsenPunchSheet() {
   const sheet = document.getElementById('modal-absen-punch');
   if (sheet) sheet.style.display = 'none';
+  if (absenResultTimer) { clearTimeout(absenResultTimer); absenResultTimer = null; }
   absenPunchState.busy = false;
+}
+
+// Kartu hasil absen: tampil 3 detik, lalu halaman kembali sendiri.
+function showAbsenResult({ label, time, modeLabel, lat, lon }) {
+  const formEl = document.getElementById('absen-punch-form');
+  const resultEl = document.getElementById('absen-punch-result');
+  const titleEl = document.getElementById('absen-result-title');
+  const timeEl = document.getElementById('absen-result-time');
+  const metaEl = document.getElementById('absen-result-meta');
+  const coordEl = document.getElementById('absen-result-coord');
+  if (!resultEl) return;
+  if (titleEl) titleEl.textContent = `${label} berhasil`;
+  if (timeEl) timeEl.textContent = time || '--:--';
+  if (metaEl) metaEl.textContent = modeLabel || '';
+  if (coordEl) {
+    coordEl.textContent = Number.isFinite(lat) && Number.isFinite(lon)
+      ? `${lat.toFixed(5)}, ${lon.toFixed(5)}`
+      : '';
+  }
+  if (formEl) formEl.style.display = 'none';
+  resultEl.style.display = 'flex';
+  // Ulangi animasi bilah waktu walau kartu hasil dibuka berkali-kali.
+  resultEl.classList.remove('is-timing');
+  void resultEl.offsetWidth;
+  resultEl.classList.add('is-timing');
+  if (absenResultTimer) clearTimeout(absenResultTimer);
+  absenResultTimer = setTimeout(() => {
+    absenResultTimer = null;
+    closeAbsenPunchSheet();
+    void loadLemburPageData();
+  }, 3000);
 }
 
 async function pasteAbsenPunchPoint() {
@@ -14085,12 +14132,14 @@ async function submitAbsenPunch() {
       return;
     }
     absenPunchState.busy = false;
-    // Modal menutup sendiri setelah absen terkirim.
-    closeAbsenPunchSheet();
-    const at = formatClockTime(data.time_start || data.time_finish);
-    const kind = data.jobsite ? 'Jobsite' : 'Area kantor';
-    void showAppNotice(`${label} berhasil${at ? ` pukul ${at}` : ''} · ${kind} · ${Number(data.lat).toFixed(5)}, ${Number(data.lon).toFixed(5)}`);
-    void loadLemburPageData();
+    // Hasil tampil 3 detik di halaman, lalu halaman kembali sendiri.
+    showAbsenResult({
+      label,
+      time: formatClockTime(data.time_start || data.time_finish),
+      modeLabel: data.jobsite ? 'Jobsite' : 'Area kantor',
+      lat: Number(data.lat),
+      lon: Number(data.lon),
+    });
   } catch {
     absenPunchState.busy = false;
     setAbsenPunchStatus(`${label} gagal (jaringan).`, 'error');
@@ -15014,17 +15063,14 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
 
 document.getElementById('btn-lembur-page')?.addEventListener('click', () => openLemburPage());
 bindAbsenPointLongPress();
-document.querySelectorAll('.absen-mode-btn').forEach((btn) => {
-  btn.addEventListener('click', () => setAbsenPunchMode(btn.dataset.mode));
+document.getElementById('absen-mode-select')?.addEventListener('change', (event) => {
+  setAbsenPunchMode(event.target.value);
 });
 document.getElementById('absen-punch-point')?.addEventListener('input', () => updateAbsenPunchPointStatus());
 document.getElementById('absen-punch-report')?.addEventListener('input', () => updateAbsenPunchSubmitState());
 document.getElementById('absen-punch-paste')?.addEventListener('click', () => { void pasteAbsenPunchPoint(); });
 document.getElementById('absen-punch-submit')?.addEventListener('click', () => { void submitAbsenPunch(); });
 document.getElementById('absen-punch-cancel')?.addEventListener('click', () => closeAbsenPunchSheet());
-document.getElementById('modal-absen-punch')?.addEventListener('click', (event) => {
-  if (event.target?.id === 'modal-absen-punch') closeAbsenPunchSheet();
-});
 document.getElementById('btn-back-lembur')?.addEventListener('click', () => showInlinePage('home'));
 document.getElementById('btn-lembur-prev-month')?.addEventListener('click', () => shiftLemburMonth(-1));
 document.getElementById('btn-lembur-next-month')?.addEventListener('click', () => shiftLemburMonth(1));

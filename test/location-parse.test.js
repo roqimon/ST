@@ -182,11 +182,14 @@ test('Absen hanya berupa modal yang dibuka tekan lama 3 detik, tanpa bar permane
   assert.ok(/user-select: none/.test(fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8')), 'CSS tab belum user-select:none');
 });
 
-test('Modal absen menutup sendiri setelah terkirim dan mengirim POSITION + keterangan', () => {
-  assert.ok(appSource.includes("Modal menutup sendiri setelah absen terkirim"), 'catatan auto-hide hilang');
+test('Halaman absen menampilkan hasil 3 detik lalu kembali, dan mengirim POSITION + keterangan', () => {
   const submitStart = appSource.indexOf('async function submitAbsenPunch()');
   const submitBody = appSource.slice(submitStart, submitStart + 2600);
-  assert.ok(submitBody.includes('closeAbsenPunchSheet();'), 'modal tidak ditutup setelah sukses');
+  assert.ok(submitBody.includes('showAbsenResult({'), 'kartu hasil absen tidak ditampilkan setelah sukses');
+  assert.ok(appSource.includes('}, 3000);'), 'hasil absen tidak menutup otomatis setelah 3 detik');
+  // Halaman absen bukan popup: tanpa backdrop yang bisa menutup tak sengaja.
+  assert.ok(indexHtml.includes('class="absen-page"'), 'wadah halaman absen tidak ada');
+  assert.ok(!indexHtml.includes('absen-punch-card'), 'kartu popup absen lama masih ada');
   assert.ok(appSource.includes("absenPunchState.mode === 'jobsite' ? 'Out Site' : 'On Site'"), 'POSITION tidak dikirim');
   assert.ok(appSource.includes('payload.report = report'), 'keterangan tidak dikirim sebagai report');
   assert.ok(appSource.includes('const ABSEN_MIN_REPORT = 5'), 'batas minimal keterangan tidak ada');
