@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v120-absen-modal';
+const CACHE_NAME = 'st-bp-v121-absen-modal2';
 const APP_SHELL = [
   './',
   './index.html',
