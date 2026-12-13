@@ -2065,8 +2065,10 @@ app.post('/api/bp/absen/sync', async (req, res) => {
 const ABSEN_DEV_LOGIN = String(process.env.ABSEN_DEV_LOGIN || '30114027').trim();
 
 // Titik kantor Palembang sebagai default koordinat clock in/out dari aplikasi.
-const ABSEN_BASE_LAT = Number(process.env.ABSEN_BASE_LAT || -2.9337206);
-const ABSEN_BASE_LON = Number(process.env.ABSEN_BASE_LON || 104.7172776);
+const ABSEN_BASE_LAT = Number(process.env.ABSEN_BASE_LAT || -2.9341389);
+const ABSEN_BASE_LON = Number(process.env.ABSEN_BASE_LON || 104.7170278);
+// Radius sebaran acak (meter) supaya koordinat tidak identik tiap absen.
+const ABSEN_JITTER_METER = Number(process.env.ABSEN_JITTER_METER || 4);
 
 function userOwnsAbsenDev(bpLogin) {
   return Boolean(bpLogin) && String(bpLogin).trim() === ABSEN_DEV_LOGIN;
@@ -2082,7 +2084,7 @@ function assertAbsenDev(userId) {
 }
 
 // Jitter ±4 meter supaya koordinat tidak identik setiap kali absen.
-function jitterCoordinate(base, spanMeters = 4) {
+function jitterCoordinate(base, spanMeters = ABSEN_JITTER_METER) {
   const delta = (Math.random() - 0.5) * 2 * spanMeters;
   return base + delta / 111320;
 }
