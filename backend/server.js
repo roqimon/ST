@@ -3321,6 +3321,14 @@ function normalizeReceiptLabel(raw, merchant = '', category = '') {
   // Nominal/tanggal bukan keterangan.
   if (/^rp?\s*[\d.,\s]+$/i.test(text) || /^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}$/.test(text)) return null;
   const clipped = text.slice(0, 60).trim();
+  // Nota BBM: user hanya ingin "BBM" di keterangan, tanpa jenis bahan bakar
+  // (Pertalite/Pertamax/Dexlite/Solar/Biosolar). Berlaku untuk transaksi baru;
+  // data lama sengaja tidak diubah. Bila nota memang bukan BBM, kategori lain
+  // tidak tersentuh oleh aturan ini.
+  if (String(category || '').toLowerCase() === 'fuel'
+      && /^(bbm|fuel)$|\bbbm\b|bensin|biosolar|solar|pertalite|pertamax|dexlite|pertamina|shell|vivo|revvo/i.test(clipped)) {
+    return 'BBM';
+  }
   // Model kadang hanya mengulang kategori; simpan tetap boleh untuk kategori
   // yang memang sudah spesifik (Hotel/Ticket/Fuel/Airport Tax), tapi bukan untuk
   // Taxi/UPD yang cakupannya luas — di situ merchant lebih informatif.
@@ -3507,7 +3515,8 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       '- Bila hanya tertulis jumlah malam (mis. "2 malam", "3 nights"), tulis angkanya ke "nights", isi "checkIn" bila tanggal mulai tercetak, dan biarkan "checkOut" null.',
       '- Untuk nota selain penginapan/sewa (struk kasir, tiket, BBM), set "checkIn": null, "nights": null dan "checkOut": null.',
       'ATURAN KETERANGAN (label): tulis keterangan singkat 2-4 kata Bahasa Indonesia yang menjelaskan JENIS pengeluaran sesuai isi nota — bukan mengulang nama kategori, dan bukan nama merchant bila jenisnya sudah jelas.',
-      '- Contoh: nota tol -> "Tol"; karcis parkir -> "Parkir"; tambal ban -> "Tambal Ban"; cuci mobil -> "Cuci Mobil"; SPBU -> "BBM Pertalite" / "BBM Solar"; nota hotel -> "Hotel"; laundry -> "Laundry"; tiket kapal -> "Tiket Kapal"; taksi/grab/gojek -> "Taksi" / "Grab" / "Gojek"; makan/resto -> "Makan".',
+      '- Contoh: nota tol -> "Tol"; karcis parkir -> "Parkir"; tambal ban -> "Tambal Ban"; cuci mobil -> "Cuci Mobil"; SPBU/nota BBM -> "BBM"; nota hotel -> "Hotel"; laundry -> "Laundry"; tiket kapal -> "Tiket Kapal"; taksi/grab/gojek -> "Taksi" / "Grab" / "Gojek"; makan/resto -> "Makan".',
+      '- Nota BBM/SPBU: keterangan cukup "BBM". JANGAN sebut jenis bahan bakar (Pertalite, Pertamax, Dexlite, Solar, Biosolar, Shell) walau tercetak di nota.',
       '- Jangan mengarang nama tempat, rute, atau tujuan yang tidak tercetak di nota. Bila jenis pengeluarannya tidak jelas, pakai nama merchant yang tercetak (dipendekkan).',
       '- Nota penginapan/sewa: label cukup "Hotel" (atau "Penginapan"/"Sewa Mobil"/"Kontrakan") tanpa jumlah malam.',
       '- Maksimal 60 karakter, tanpa tanda kutip, tanpa nominal, tanpa tanggal.',
