@@ -1245,12 +1245,20 @@ const displayCategory = (cat) => (cat === 'Upah Perjalanan Dinas' ? 'UPD' : (cat
 
 function getUpdDailyRate() {
   try {
+    const eff = Number(updRatesInfo?.effective?.daily);
+    if (Number.isFinite(eff) && eff > 0) return eff;
+  } catch {}
+  try {
     const val = parseInt(window.getStSetting('st_upd_daily') || '', 10);
     return Number.isFinite(val) && val > 0 ? val : 79500;
   } catch { return 79500; }
 }
 
 function getUpdOvernightRate() {
+  try {
+    const eff = Number(updRatesInfo?.effective?.overnight);
+    if (Number.isFinite(eff) && eff > 0) return eff;
+  } catch {}
   try {
     const val = parseInt(window.getStSetting('st_upd_overnight') || '', 10);
     return Number.isFinite(val) && val > 0 ? val : 132500;
@@ -10505,9 +10513,10 @@ function updatePengajuanDateSummary() {
 
 function getPengajuanUpdRateByActivity(activityCode) {
   switch (String(activityCode || '').trim()) {
-    case 'A': // Bermalam di Hotel
-    case 'B': // Bermalam di Mess
+    case 'A': // Bermalam di Hotel → menginap, UPD full
       return getUpdOvernightRate(); // UPD full (default Rp 132.500)
+    case 'B': // Bermalam di Mess → tidak menginap, UPD biasa
+      return getUpdDailyRate(); // UPD tidak full (default Rp 79.500)
     case 'C': // Bermalam di Mess/Htl+Mkn.
       return 55000;
     case 'D': // Tidak Bermalam
@@ -10520,7 +10529,7 @@ function getPengajuanUpdRateByActivity(activityCode) {
 function getPengajuanUpdActivityLabel(activityCode) {
   switch (String(activityCode || '').trim()) {
     case 'A': return 'Hotel · UPD Full';
-    case 'B': return 'Mess · UPD Full';
+    case 'B': return 'Mess · UPD Biasa';
     case 'C': return 'Mess/Htl+Mkn';
     case 'D': return 'Tidak Bermalam';
     default: return '';
