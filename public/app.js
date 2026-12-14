@@ -7522,6 +7522,10 @@ function setupEventListeners() {
     }
     const cat = multiBatchCat || ready[0].parsed.category || 'Hotel';
     multiSaving = true;
+    // Peta tanggal→hari ST dibangun lokal: `dayByIso` hanya ada di scope
+    // render kalender, bukan di sini (dulu bikin ReferenceError → tombol simpan
+    // gagal diam-diam).
+    const multiDayFor = (iso) => (Array.isArray(currentDays) ? currentDays : []).find((d) => d.date === iso) || null;
     const saveBtn = document.getElementById('btn-save-split');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Menyimpan…'; }
     const results = { saved: 0, failed: [] };
@@ -7530,7 +7534,7 @@ function setupEventListeners() {
         const p = item.parsed;
         const date = p.checkIn || p.date;
         const nights = Number(p.nights) > 1 ? Number(p.nights) : 0;
-        const day = dayByIso.get(date);
+        const day = multiDayFor(date);
         const wo = item.woNumber || day?.wo_number || '';
         const keterangan = p.label || cat;
         try {
@@ -7541,10 +7545,10 @@ function setupEventListeners() {
             const splits = dates.map((d, i) => ({
               st_id: currentSt?.id || null,
               is_non_st: !currentSt?.id,
-              daily_plan_id: dayByIso.get(d)?.id || null,
+              daily_plan_id: multiDayFor(d)?.id || null,
               date: d,
               amount: base + (i < rest ? 1 : 0),
-              wo_number: dayByIso.get(d)?.wo_number || wo,
+              wo_number: multiDayFor(d)?.wo_number || wo,
               keterangan,
             }));
             await saveExpenseWithOfflineFallback({
