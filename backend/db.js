@@ -268,6 +268,13 @@ export function initDatabase() {
     db.exec('ALTER TABLE users ADD COLUMN bp_cookies_updated_at DATETIME;');
   }
 
+  // Auto-migration expenses: penanda versi untuk mencegah dua perangkat saling menimpa.
+  const expenseColumns = db.prepare('PRAGMA table_info(expenses)').all().map(c => c.name);
+  if (!expenseColumns.includes('updated_at')) {
+    db.exec('ALTER TABLE expenses ADD COLUMN updated_at DATETIME;');
+    db.exec("UPDATE expenses SET updated_at = created_at WHERE updated_at IS NULL;");
+  }
+
   // Auto-migration columns for surat_tugas table
   const stColumns = db.prepare('PRAGMA table_info(surat_tugas)').all().map(c => c.name);
   if (!stColumns.includes('ess_form_id')) {

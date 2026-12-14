@@ -1268,6 +1268,35 @@ function saveUpdRates(daily, overnight) {
 }
 
 // ==================== APP INIT ====================
+/**
+ * Kirim job autofill. Kalau server menjawab NEEDS_CHECK (proses sebelumnya
+ * terputus karena restart), user harus memverifikasi di BP NET dulu, lalu
+ * boleh kirim ulang dengan force_retry supaya tidak jadi deklarasi ganda.
+ */
+async function startAutofillJobPost(url, payload) {
+  const send = (body) => fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let res = await send(payload);
+  let data = await res.json().catch(() => ({}));
+  if (res.status === 409 && data.code === 'NEEDS_CHECK') {
+    const confirmed = await showAppDialog({
+      title: 'Proses sebelumnya terputus',
+      message: data.error || 'Proses sebelumnya terputus karena server restart dan mungkin sudah terkirim ke BP NET. Cek dulu di BP NET sebelum menjalankan ulang.',
+      confirmText: 'Sudah dicek, jalankan ulang',
+      cancelText: 'Batal',
+      showCancel: true,
+      danger: true,
+    });
+    if (!confirmed) return { ok: false, cancelled: true, data };
+    res = await send({ ...payload, force_retry: true });
+    data = await res.json().catch(() => ({}));
+  }
+  return { ok: res.ok, data };
+}
+
 // Minta penyimpanan persisten supaya antrean nota offline tidak dihapus browser
 // saat disk menipis / Safari membersihkan storage situs.
 async function requestPersistentStorage() {
@@ -3112,6 +3141,8 @@ function escapeHtml(str) {
 // ==================== 2-LEVEL HIERARCHY RENDERING ====================
 let expandedDayIds = new Set(['staging-group']); // Track expanded date accordion, default buka staging jika ada
 let activeEditingExpenseId = null;
+// Versi baris nota saat form edit dibuka (optimistic locking).
+let editExpVersion = '';
 let isBulkSelectMode = false;
 let selectedExpenseIds = new Set();
 
@@ -3987,6 +4018,7 @@ function openEditExpenseModal(expOrId) {
     return;
   }
   activeEditingExpenseId = exp.id;
+  editExpVersion = exp.updated_at || '';
   editExpSelectedFile = null;
 
   // Set Tanggal
@@ -8530,6 +8562,8 @@ function setupEventListeners() {
       formData.append('wo_number', document.getElementById('edit-exp-wo').value.trim());
       formData.append('keterangan', document.getElementById('edit-exp-notes').value.trim());
       formData.append('st_id', document.getElementById('edit-exp-st-select')?.value || '');
+      // Sertakan versi yang dipegang form; server menolak bila sudah berubah.
+      formData.append('expected_updated_at', editExpVersion || '');
 
       if (editExpSelectedFile) {
         formData.append('receipt', await compressReceiptImage(editExpSelectedFile));
@@ -8542,6 +8576,17 @@ function setupEventListeners() {
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
+        // Nota sudah diubah dari perangkat lain: jangan timpa, muat ulang.
+        if (errJson.code === 'VERSION_CONFLICT') {
+          await showAppAlert({
+            title: 'Data sudah berubah',
+            message: errJson.error || 'Nota ini sudah diubah dari perangkat lain. Data akan dimuat ulang.',
+            tone: 'warning'
+          });
+          closeModal?.('modal-edit-expense');
+          if (currentSt?.id) void loadStDetail(currentSt.id);
+          return;
+        }
         // Nota yang diganti ternyata sudah dipakai pengeluaran lain.
         if (errJson.code === 'DUPLICATE_RECEIPT') {
           const proceed = await showDuplicateReceiptSheet(errJson.detail || null);
@@ -8891,13 +8936,8 @@ function setupEventListeners() {
     };
 
     try {
-      const res = await fetch(`/api/st/${currentSt.id}/declare`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ autoSubmit }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+      const { ok, data } = await startAutofillJobPost(`/api/st/${currentSt.id}/declare`, { autoSubmit });
+      if (!ok) {
         statusEl.style.background = '#fef2f2';
         statusEl.style.borderColor = '#fecaca';
         statusEl.style.color = '#991b1b';
@@ -8964,7 +9004,7 @@ function setupEventListeners() {
 
             renderJobScreenshot(job.screenshot_path, '📸 Preview Form Bitrix24', '#cbd5e1', '#475569');
             okBtn.style.display = 'inline-block';
-          } else if (job.status === 'failed') {
+          } else if (job.status === 'failed' || job.status === 'needs_check') {
             clearInterval(pollTimer);
             statusEl.style.background = '#fef2f2';
             statusEl.style.borderColor = '#fecaca';
@@ -11475,13 +11515,8 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
   };
 
   try {
-    const res = await fetch(`/api/pengajuan-st/${pengajuanId}/submit`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ autoSubmit }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    const { ok, data } = await startAutofillJobPost(`/api/pengajuan-st/${pengajuanId}/submit`, { autoSubmit });
+    if (!ok) {
       statusEl.style.background = '#fef2f2';
       statusEl.style.borderColor = '#fecaca';
       statusEl.style.color = '#991b1b';
@@ -11543,7 +11578,7 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
               </a>`;
           }
           okBtn.style.display = 'inline-block';
-        } else if (job.status === 'failed') {
+        } else if (job.status === 'failed' || job.status === 'needs_check') {
           clearInterval(pollTimer);
           statusEl.style.background = '#fef2f2';
           statusEl.style.borderColor = '#fecaca';
@@ -15617,13 +15652,8 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
   };
 
   try {
-    const res = await fetch(`/api/lembur/${lemburId}/submit-bitrix`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ autoSubmit }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    const { ok, data } = await startAutofillJobPost(`/api/lembur/${lemburId}/submit-bitrix`, { autoSubmit });
+    if (!ok) {
       statusEl.style.background = '#fef2f2';
       statusEl.style.borderColor = '#fecaca';
       statusEl.style.color = '#991b1b';
@@ -15678,7 +15708,7 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
               </a>`;
           }
           okBtn.style.display = 'inline-block';
-        } else if (job.status === 'failed') {
+        } else if (job.status === 'failed' || job.status === 'needs_check') {
           clearInterval(pollTimer);
           statusEl.style.background = '#fef2f2';
           statusEl.style.borderColor = '#fecaca';

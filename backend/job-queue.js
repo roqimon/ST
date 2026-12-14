@@ -222,43 +222,47 @@ let activeJobCount = 0;
  * sedangkan job 'pending' akan diproses ulang oleh antrean.
  */
 export function recoverStaleJobs() {
+  // Job 'running' tidak bisa dipastikan sudah terkirim ke BP atau belum saat
+  // server restart. Tandai 'needs_check' (bukan 'failed') supaya user wajib
+  // memverifikasi di BP NET dulu sebelum menjalankan ulang — mencegah deklarasi/
+  // lembur ganda di sisi BP.
   const staleRunning = db.prepare(`
     UPDATE deklarasi_jobs
-    SET status = 'failed',
+    SET status = 'needs_check',
         progress = 'Proses terhenti karena server restart.',
-        error_message = 'Proses deklarasi terputus karena server restart. Silakan jalankan ulang.',
+        error_message = 'Proses deklarasi terputus karena server restart dan MUNGKIN sudah terkirim ke BP NET. Cek dulu di BP NET, baru jalankan ulang.',
         updated_at = CURRENT_TIMESTAMP
     WHERE status = 'running'
   `).run();
 
   if (staleRunning.changes > 0) {
-    console.warn(`[JobQueue] Menandai ${staleRunning.changes} job 'running' yang tertinggal sebagai 'failed'.`);
+    console.warn(`[JobQueue] Menandai ${staleRunning.changes} job 'running' sebagai 'needs_check'.`);
   }
 
   const stalePengRunning = db.prepare(`
     UPDATE pengajuan_jobs
-    SET status = 'failed',
+    SET status = 'needs_check',
         progress = 'Proses terhenti karena server restart.',
-        error_message = 'Proses pengajuan terputus karena server restart. Silakan jalankan ulang.',
+        error_message = 'Proses pengajuan terputus karena server restart dan MUNGKIN sudah terkirim ke BP NET. Cek dulu di BP NET, baru jalankan ulang.',
         updated_at = CURRENT_TIMESTAMP
     WHERE status = 'running'
   `).run();
 
   if (stalePengRunning.changes > 0) {
-    console.warn(`[JobQueue] Menandai ${stalePengRunning.changes} job pengajuan 'running' yang tertinggal sebagai 'failed'.`);
+    console.warn(`[JobQueue] Menandai ${stalePengRunning.changes} job pengajuan sebagai 'needs_check'.`);
   }
 
   const staleLemburRunning = db.prepare(`
     UPDATE lembur_jobs
-    SET status = 'failed',
+    SET status = 'needs_check',
         progress = 'Proses terhenti karena server restart.',
-        error_message = 'Proses lembur terputus karena server restart. Silakan jalankan ulang.',
+        error_message = 'Proses lembur terputus karena server restart dan MUNGKIN sudah terkirim ke BP NET. Cek dulu di BP NET, baru jalankan ulang.',
         updated_at = CURRENT_TIMESTAMP
     WHERE status = 'running'
   `).run();
 
   if (staleLemburRunning.changes > 0) {
-    console.warn(`[JobQueue] Menandai ${staleLemburRunning.changes} job lembur 'running' yang tertinggal sebagai 'failed'.`);
+    console.warn(`[JobQueue] Menandai ${staleLemburRunning.changes} job lembur sebagai 'needs_check'.`);
   }
 
   const pendingCount = db.prepare("SELECT COUNT(*) as cnt FROM deklarasi_jobs WHERE status = 'pending'").get();
@@ -271,8 +275,32 @@ export function recoverStaleJobs() {
   }
 }
 
-export function enqueueDeclarationJob(stId, userId, autoSubmit = false) {
+/**
+ * Blokir enqueue baru kalau ada job 'needs_check' untuk target yang sama:
+ * proses lama mungkin sudah terkirim ke BP saat server restart. User harus
+ * memverifikasi dulu, lalu kirim ulang dengan force=true.
+ * Nama tabel/kolom adalah konstanta internal (bukan input user).
+ */
+function assertNoUnverifiedInterrupted(table, column, targetId, userId, force) {
+  const row = db.prepare(`
+    SELECT id FROM ${table}
+    WHERE ${column} = ? AND user_id = ? AND status = 'needs_check'
+    ORDER BY id DESC LIMIT 1
+  `).get(targetId, userId);
+  if (!row) return;
+  if (!force) {
+    const err = new Error('Proses sebelumnya terputus karena server restart dan mungkin sudah terkirim ke BP NET. Cek dulu di BP NET, lalu jalankan ulang dengan konfirmasi.');
+    err.statusCode = 409;
+    err.code = 'NEEDS_CHECK';
+    err.jobId = Number(row.id);
+    throw err;
+  }
+  db.prepare(`UPDATE ${table} SET status = 'failed', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(row.id);
+}
+
+export function enqueueDeclarationJob(stId, userId, autoSubmit = false, force = false) {
   const autoSubmitInt = autoSubmit ? 1 : 0;
+  assertNoUnverifiedInterrupted('deklarasi_jobs', 'st_id', stId, userId, force);
 
   // Cegah duplikasi antrean untuk ST yang sama saat masih pending/running
   const existing = db.prepare(`
@@ -481,8 +509,9 @@ function processQueue(uploadsDir = DEFAULT_UPLOADS_DIR) {
   }
 }
 
-export function enqueuePengajuanJob(pengajuanId, userId, autoSubmit = false) {
+export function enqueuePengajuanJob(pengajuanId, userId, autoSubmit = false, force = false) {
   const autoSubmitInt = autoSubmit ? 1 : 0;
+  assertNoUnverifiedInterrupted('pengajuan_jobs', 'pengajuan_id', pengajuanId, userId, force);
 
   const existing = db.prepare(`
     SELECT id, status, auto_submit
@@ -617,8 +646,9 @@ async function runSinglePengajuanJob(job, uploadsDir) {
   }
 }
 
-export function enqueueLemburJob(lemburId, userId, autoSubmit = false) {
+export function enqueueLemburJob(lemburId, userId, autoSubmit = false, force = false) {
   const autoSubmitInt = autoSubmit ? 1 : 0;
+  assertNoUnverifiedInterrupted('lembur_jobs', 'lembur_id', lemburId, userId, force);
 
   const existing = db.prepare(`
     SELECT id, status, auto_submit

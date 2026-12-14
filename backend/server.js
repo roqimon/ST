@@ -193,6 +193,41 @@ function uploadViewLimiter(req, res, next) {
   return next();
 }
 
+// Antrean orientasi nota: satu pekerja, agar OCR tidak menumpuk di CPU.
+const receiptUprightQueue = [];
+const receiptUprightPending = new Set();
+let receiptUprightWorker = false;
+
+function enqueueReceiptUpright(targetPath) {
+  if (receiptUprightPending.has(targetPath)) return;
+  receiptUprightPending.add(targetPath);
+  receiptUprightQueue.push(targetPath);
+  if (receiptUprightQueue.length > 200) {
+    const dropped = receiptUprightQueue.shift();
+    receiptUprightPending.delete(dropped);
+  }
+  void runReceiptUprightWorker();
+}
+
+async function runReceiptUprightWorker() {
+  if (receiptUprightWorker) return;
+  receiptUprightWorker = true;
+  try {
+    while (receiptUprightQueue.length > 0) {
+      const next = receiptUprightQueue.shift();
+      try {
+        await ensureReceiptUpright(next);
+      } catch {
+        /* berkas rusak / OCR gagal: biarkan apa adanya */
+      } finally {
+        receiptUprightPending.delete(next);
+      }
+    }
+  } finally {
+    receiptUprightWorker = false;
+  }
+}
+
 app.use('/uploads', uploadViewLimiter, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const session = readSession(req);
@@ -214,16 +249,11 @@ app.use('/uploads', uploadViewLimiter, async (req, res) => {
   if (!isOwner) {
     return res.status(403).json({ error: 'Akses ditolak. Anda tidak memiliki izin melihat file ini.' });
   }
-  // Nota dilihat: posisikan berkas ke orientasi terbaik dulu (tegak + EXIF
-  // dibakar). Sekali per berkas, hasilnya ditandai, jadi view berikutnya tidak
-  // ada OCR lagi. Screenshot BP dilewati (selalu tegak, bukan nota).
-  // Dibatasi 8 detik: kalau OCR lambat, berkas asli tetap disajikan dan
-  // pemeriksaan diulang pada view berikutnya.
+  // Nota dilihat: ratakan orientasi di ANTREAN latar (bukan di jalur request),
+  // supaya membuka banyak nota tidak membebani CPU. View pertama menyajikan
+  // berkas apa adanya; view berikutnya sudah tegak.
   if (!relPath.startsWith('screenshots/')) {
-    await Promise.race([
-      ensureReceiptUpright(targetPath),
-      new Promise((resolve) => setTimeout(resolve, 8000)),
-    ]).catch(() => {});
+    enqueueReceiptUpright(targetPath);
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "sandbox");
@@ -1044,10 +1074,14 @@ app.post('/api/pengajuan-st/:id/submit', jobSubmitLimiter, async (req, res) => {
         error: elig.reason || 'Akses Ditolak! Ada Deklarasi Surat Tugas yang belum Anda selesaikan / belum clear di SAP.',
       });
     }
-    const jobInfo = enqueuePengajuanJob(id, userId, autoSubmit);
+    const jobInfo = enqueuePengajuanJob(id, userId, autoSubmit, Boolean(req.body?.force_retry));
     res.json({ success: true, ...jobInfo });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memasukkan job pengajuan ke antrean.' });
+    res.status(err.statusCode || 500).json({
+      error: err.message || 'Gagal memasukkan job pengajuan ke antrean.',
+      code: err.code || undefined,
+      job_id: err.jobId || undefined,
+    });
   }
 });
 
@@ -2028,11 +2062,11 @@ function upsertAttendanceRecords(userId, records) {
       employee_position = COALESCE(NULLIF(excluded.employee_position, ''), bp_attendance.employee_position),
       department = COALESCE(NULLIF(excluded.department, ''), bp_attendance.department),
       day_label = COALESCE(NULLIF(excluded.day_label, ''), bp_attendance.day_label),
-      duration = excluded.duration,
-      clock_in = excluded.clock_in,
-      clock_out = excluded.clock_out,
-      clock_in_status = excluded.clock_in_status,
-      clock_out_status = excluded.clock_out_status,
+      duration = COALESCE(NULLIF(excluded.duration, ''), bp_attendance.duration),
+      clock_in = COALESCE(NULLIF(excluded.clock_in, ''), bp_attendance.clock_in),
+      clock_out = COALESCE(NULLIF(excluded.clock_out, ''), bp_attendance.clock_out),
+      clock_in_status = COALESCE(NULLIF(excluded.clock_in_status, ''), bp_attendance.clock_in_status),
+      clock_out_status = COALESCE(NULLIF(excluded.clock_out_status, ''), bp_attendance.clock_out_status),
       clock_in_lat = COALESCE(NULLIF(excluded.clock_in_lat, ''), bp_attendance.clock_in_lat),
       clock_in_lon = COALESCE(NULLIF(excluded.clock_in_lon, ''), bp_attendance.clock_in_lon),
       clock_out_lat = COALESCE(NULLIF(excluded.clock_out_lat, ''), bp_attendance.clock_out_lat),
@@ -3124,10 +3158,14 @@ app.post('/api/lembur/:id/submit-bitrix', jobSubmitLimiter, (req, res) => {
     validateLemburItemsAgainstAttendance(userId, items, holidayMap);
 
     const autoSubmit = Boolean(req.body?.autoSubmit);
-    const jobInfo = enqueueLemburJob(id, userId, autoSubmit);
+    const jobInfo = enqueueLemburJob(id, userId, autoSubmit, Boolean(req.body?.force_retry));
     res.json({ success: true, ...jobInfo });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memulai proses Playwright lembur.' });
+    res.status(err.statusCode || 500).json({
+      error: err.message || 'Gagal memulai proses Playwright lembur.',
+      code: err.code || undefined,
+      job_id: err.jobId || undefined,
+    });
   }
 });
 
@@ -4622,6 +4660,28 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
     cleanupTempUpload();
     return res.status(404).json({ error: 'Pengeluaran tidak ditemukan' });
   }
+
+  // Optimistic locking: klien mengirim versi yang dipegangnya. Kalau sudah
+  // berubah (diedit perangkat lain), tolak agar tidak saling menimpa.
+  const expectedVersion = req.body?.expected_updated_at;
+  if (expectedVersion !== undefined && expectedVersion !== null && String(expectedVersion) !== '') {
+    const currentVersion = String(existing.updated_at || '');
+    if (currentVersion && String(expectedVersion) !== currentVersion) {
+      cleanupTempUpload();
+      return res.status(409).json({
+        error: 'Nota ini sudah diubah dari perangkat lain. Muat ulang dulu, lalu ulangi perubahan Anda.',
+        code: 'VERSION_CONFLICT',
+        current: {
+          id: existing.id,
+          amount: existing.amount,
+          category: existing.category,
+          keterangan: existing.keterangan,
+          date: existing.date,
+          updated_at: existing.updated_at,
+        },
+      });
+    }
+  }
   if (existing.st_id) {
     const oldSt = db.prepare('SELECT status, raw_status FROM visible_surat_tugas WHERE id = ? AND user_id = ?').get(existing.st_id, userId);
     if (oldSt && isStFinishedBackend(oldSt)) {
@@ -4753,7 +4813,7 @@ app.put('/api/expenses/:id', upload.single('receipt'), (req, res) => {
 
     db.prepare(`
       UPDATE expenses 
-      SET st_id = ?, category = ?, amount = ?, keterangan = ?, wo_number = ?, date = ?, daily_plan_id = ?, receipt_path = ?, receipt_hash = ?, duplicate_of_id = ?, is_manual_non_st = ?
+      SET st_id = ?, category = ?, amount = ?, keterangan = ?, wo_number = ?, date = ?, daily_plan_id = ?, receipt_path = ?, receipt_hash = ?, duplicate_of_id = ?, is_manual_non_st = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ? AND user_id = ?
     `).run(
       targetStId,
@@ -5021,7 +5081,7 @@ app.post('/api/st/:id/declare', jobSubmitLimiter, (req, res) => {
 
   const autoSubmit = Boolean(req.body?.autoSubmit);
   try {
-    const jobInfo = enqueueDeclarationJob(stId, userId, autoSubmit);
+    const jobInfo = enqueueDeclarationJob(stId, userId, autoSubmit, Boolean(req.body?.force_retry));
     // Peringatan (non-blocking): nota hasil import portal boleh berada di luar periode,
     // tapi user perlu tahu apa yang ikut terkirim saat deklarasi.
     const outOfPeriod = db.prepare(`
@@ -5033,7 +5093,11 @@ app.post('/api/st/:id/declare', jobSubmitLimiter, (req, res) => {
       : null;
     res.json({ success: true, ...jobInfo, ...(periodWarnings ? { period_warnings: periodWarnings } : {}) });
   } catch (err) {
-    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal memasukkan job deklarasi ke antrean.' });
+    res.status(err.statusCode || 500).json({
+      error: err.message || 'Gagal memasukkan job deklarasi ke antrean.',
+      code: err.code || undefined,
+      job_id: err.jobId || undefined,
+    });
   }
 });
 
