@@ -6224,6 +6224,14 @@ function setupEventListeners() {
   });
 
   inputGallery?.addEventListener('change', () => {
+    // Beberapa nota sekaligus dari galeri → tampilkan daftar multi (pola yang
+    // sama dengan Bulk Input), bukan form satu nota.
+    if (inputGallery.files.length > 1) {
+      if (typeof window.startMultiNotaFromQuick === 'function') {
+        window.startMultiNotaFromQuick(Array.from(inputGallery.files));
+      }
+      return;
+    }
     if (inputGallery.files.length > 0) {
       handleSelectedFile(inputGallery.files[0], 'Galeri');
     }
@@ -6276,6 +6284,12 @@ function setupEventListeners() {
 
   document.getElementById('btn-save-camera').onclick = async () => {
     const saveBtn = document.getElementById('btn-save-camera');
+    // Mode banyak-nota aktif di Catat Cepat → simpan parsial per nota (bulk).
+    const quickMulti = document.getElementById('multi-nota-list');
+    if (quickMulti && quickMulti.style.display !== 'none' && quickMulti.querySelector('.multi-card')) {
+      await window.__multiSaveAll?.();
+      return;
+    }
     const amount = parseAmountShorthand(document.getElementById('camera-amount-input').value);
     if (!amount || parseInt(amount) <= 0) {
       void showAppNotice('Masukkan nominal pengeluaran terlebih dahulu.');
@@ -7313,6 +7327,30 @@ function setupEventListeners() {
     if (saveBtn && !on) saveBtn.textContent = 'Simpan Bulk';
   };
   window.__setMultiMode = setMultiMode;
+
+  // Jalur multi-nota dari Catat Cepat: galeri multi-pilih → array File langsung.
+  window.startMultiNotaFromQuick = (files) => {
+    const list = (files || []).filter((f) => f && (String(f.type || '').startsWith('image/') || f.type === 'application/pdf'));
+    if (!list.length) return;
+    if (list.length === 1) { handleSelectedFile(list[0]); return; }
+    setMultiMode(true);
+    multiItems = [];
+    const seen = new Set();
+    (async () => {
+      for (const f of list) {
+        const hash = await multiFileHash(f);
+        if (hash && seen.has(hash)) {
+          multiItems.push({ file: f, status: 'skipped', error: 'identik dengan nota lain di pilihan ini', parsed: null, thumb: '' });
+        } else {
+          if (hash) seen.add(hash);
+          multiItems.push({ file: f, status: 'pending', error: '', parsed: null, thumb: '' });
+        }
+      }
+      multiBatchCat = '';
+      renderMultiList();
+      multiScanAll();
+    })();
+  };
 
   const multiRowHtml = (item, idx) => {
     const st = item.status;
