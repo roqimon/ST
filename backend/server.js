@@ -3259,14 +3259,14 @@ function buildDuplicateReceiptPayload(dup) {
 }
 
 // Provider pembacaan nota (server-side proxy). Sejak 2026-12-14 memakai
-// Aethera (gateway OpenAI-compatible) karena saldo DeepSeek resmi habis
-// (upstream 402 → semua scan gagal). Bisa dikembalikan ke DeepSeek resmi
-// lewat env DEEPSEEK_BASE_URL=https://api.deepseek.com + model + kunci.
+// Oni (oni.lio.id, gateway OpenAI-compatible) setelah saldo DeepSeek resmi
+// habis (upstream 402 → semua scan gagal) dan Aethera hanya dipakai sebentar.
+// Bisa dikembalikan ke provider lain lewat env DEEPSEEK_BASE_URL + model + kunci.
 const AI_KEY_PATHS = [path.join(ROOT_DIR, '.ai-key'), path.join(ROOT_DIR, '.deepseek-key')];
 const EXTERNAL_AI_ENABLED = process.env.ALLOW_EXTERNAL_AI === '1';
-const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://aethera.biz.id/v1').replace(/\/+$/, '');
-const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'JB/deepseek-v4.1-flash-1017';
-const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'JB/deepseek-v4.1-flash-1017';
+const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://oni.lio.id/v1').replace(/\/+$/, '');
+const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek/deepseek-v4.1-flash';
+const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'deepseek/deepseek-v4.1-flash';
 const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
 const RECEIPT_CATEGORY_RULES = [
   { category: 'Taxi', keywords: ['tiket parkir', 'karcis parkir', 'struk parkir', 'tiket tol', 'karcis tol', 'parkir hotel', 'parkir bandara', 'parkir stasiun', 'cuci mobil', 'car wash', 'doorsmeer', 'sewa mobil', 'rental mobil', 'rent car', 'sewa motor', 'top up tol', 'topup tol', 'isi tol', 'isi e-toll', 'isi etoll', 'isi flazz'] },
