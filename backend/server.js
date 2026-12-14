@@ -3258,11 +3258,15 @@ function buildDuplicateReceiptPayload(dup) {
   };
 }
 
-const DEEPSEEK_KEY_PATH = path.join(ROOT_DIR, '.deepseek-key');
+// Provider pembacaan nota (server-side proxy). Sejak 2026-12-14 memakai
+// Aethera (gateway OpenAI-compatible) karena saldo DeepSeek resmi habis
+// (upstream 402 → semua scan gagal). Bisa dikembalikan ke DeepSeek resmi
+// lewat env DEEPSEEK_BASE_URL=https://api.deepseek.com + model + kunci.
+const AI_KEY_PATHS = [path.join(ROOT_DIR, '.ai-key'), path.join(ROOT_DIR, '.deepseek-key')];
 const EXTERNAL_AI_ENABLED = process.env.ALLOW_EXTERNAL_AI === '1';
-const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
-const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek-flash';
-const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'deepseek-chat';
+const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://aethera.biz.id/v1').replace(/\/+$/, '');
+const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'JB/deepseek-v4.1-flash-1017';
+const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'JB/deepseek-v4.1-flash-1017';
 const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
 const RECEIPT_CATEGORY_RULES = [
   { category: 'Taxi', keywords: ['tiket parkir', 'karcis parkir', 'struk parkir', 'tiket tol', 'karcis tol', 'parkir hotel', 'parkir bandara', 'parkir stasiun', 'cuci mobil', 'car wash', 'doorsmeer', 'sewa mobil', 'rental mobil', 'rent car', 'sewa motor', 'top up tol', 'topup tol', 'isi tol', 'isi e-toll', 'isi etoll', 'isi flazz'] },
@@ -3278,13 +3282,15 @@ function resolveDeepseekApiKey() {
   if (process.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_API_KEY.trim()) {
     return process.env.DEEPSEEK_API_KEY.trim();
   }
-  try {
-    if (fs.existsSync(DEEPSEEK_KEY_PATH)) {
-      const key = fs.readFileSync(DEEPSEEK_KEY_PATH, 'utf8').trim();
-      if (key) return key;
+  for (const keyPath of AI_KEY_PATHS) {
+    try {
+      if (fs.existsSync(keyPath)) {
+        const key = fs.readFileSync(keyPath, 'utf8').trim();
+        if (key) return key;
+      }
+    } catch (err) {
+      console.warn(`[ReceiptScan] Gagal membaca ${path.basename(keyPath)}:`, err.message);
     }
-  } catch (err) {
-    console.warn('[ReceiptScan] Gagal membaca .deepseek-key:', err.message);
   }
   return '';
 }
@@ -3453,7 +3459,7 @@ function shiftIsoDays(iso, delta) {
   return dt.toISOString().slice(0, 10);
 }
 
-// Scan Nota / Struk menggunakan DeepSeek Vision (server-side proxy)
+// Scan Nota / Struk menggunakan model vision lewat gateway AI (server-side proxy)
 app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
     if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan otomatis dinonaktifkan.' });
@@ -3633,7 +3639,7 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   }
 });
 
-// Parse & Kroscek Transkrip Suara Pengeluaran menggunakan DeepSeek
+// Parse & Kroscek Transkrip Suara Pengeluaran menggunakan model teks gateway AI
 app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
   try {
     if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan otomatis dinonaktifkan.' });
