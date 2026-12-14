@@ -6670,3 +6670,89 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
 }
 .cal-chip svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .cal-chip:active { background: #f1f5f9; }
+
+/* ==================== MODE BANYAK NOTA (Bulk multi-file) ==================== */
+.multi-card { background:#ffffff; border-radius:16px; box-shadow:0 1px 3px rgba(15,23,42,.07); overflow:hidden; }
+.multi-summary { display:flex; align-items:center; gap:10px; padding:12px 14px; }
+.multi-chip {
+  display:inline-flex; align-items:center; gap:5px; padding:6px 12px; border-radius:999px;
+  background:#fff7ed; border:1px solid #fed7aa; color:#c2410c; font-size:12px; font-weight:800; white-space:nowrap;
+}
+.multi-chip--cat { flex-shrink:0; }
+.multi-sum-tot { margin-left:auto; text-align:right; }
+.multi-sum-tot b { display:block; font-size:16px; font-weight:850; color:#0f172a; font-variant-numeric:tabular-nums; letter-spacing:-.3px; }
+.multi-sum-tot span { font-size:10.5px; color:#94a3b8; font-weight:650; }
+.multi-notice { padding:10px 13px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:11.5px; font-weight:700; line-height:1.45; }
+.multi-row { display:flex; gap:11px; padding:11px 12px; align-items:center; }
+.multi-row + .multi-row, .multi-sub + .multi-row { border-top:1px solid #f1f5f9; }
+.multi-row--failed, .multi-row--duplicate { background:#fef2f2; }
+.multi-row--saved { background:#f0fdf4; }
+.multi-row--saved .multi-t { color:#166534; }
+.multi-row--skipped { opacity:.62; background:#f8fafc; }
+.multi-thumb {
+  width:44px; height:44px; border-radius:11px; flex-shrink:0; object-fit:cover;
+  background:linear-gradient(145deg,#e2e8f0,#cbd5e1); display:flex; align-items:center;
+  justify-content:center; font-size:18px;
+}
+.multi-mid { flex:1; min-width:0; }
+.multi-t { font-size:12.5px; font-weight:800; color:#0f172a; letter-spacing:-.1px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.multi-t--warn { color:#b91c1c; }
+.multi-s { font-size:10.5px; color:#94a3b8; font-weight:600; margin-top:2px; line-height:1.4; }
+.multi-badge {
+  display:inline-flex; align-items:center; gap:3px; font-size:9.5px; font-weight:800;
+  color:#16a34a; background:#f0fdf4; padding:2.5px 8px; border-radius:999px; margin-top:4px;
+}
+.multi-amt { text-align:right; flex-shrink:0; }
+.multi-amt b { font-size:13px; font-weight:850; color:#0f172a; font-variant-numeric:tabular-nums; display:block; }
+.multi-amt .multi-d { display:block; font-size:10px; color:#94a3b8; font-weight:650; margin-top:2px; }
+.multi-fix-btn {
+  font-size:10.5px; font-weight:800; color:#fff; background:#f97316;
+  border:none; padding:8px 13px; border-radius:10px; flex-shrink:0; cursor:pointer;
+}
+.multi-fix-btn:active { background:#ea580c; }
+.multi-sub {
+  display:flex; align-items:center; gap:8px; padding:0 12px 11px 67px; margin-top:-3px;
+}
+.multi-sub + .multi-sub { padding-top:0; }
+.multi-sub .multi-chip { font-size:10.5px; padding:4px 10px; }
+.multi-wo-link {
+  font-size:10.5px; font-weight:800; color:#c2410c; background:none; border:none; padding:4px 2px; cursor:pointer; margin-left:auto;
+}
+.multi-wo-card { display:flex; align-items:center; gap:10px; padding:11px 14px; }
+.multi-wo-title { font-size:11.5px; font-weight:800; color:#334155; }
+.multi-wo-card .multi-wo-link { margin-left:auto; background:#fff7ed; padding:7px 13px; border-radius:10px; border:1px solid #fed7aa; }
+.multi-row .multi-wo-chip {
+  font-size:10.5px; font-weight:750; color:#475569; background:#f8fafc;
+  border:1px dashed #cbd5e1; padding:5px 11px; border-radius:999px; display:inline-flex; gap:5px; align-items:center; cursor:pointer;
+}
+.multi-row .multi-wo-chip.is-set { color:#c2410c; background:#fff7ed; border:1px solid #fed7aa; border-style:solid; }
+/* popup isi manual */
+.multi-manual-backdrop {
+  position:fixed; inset:0; background:rgba(15,23,42,.5); z-index:9999;
+  display:flex; align-items:flex-end; justify-content:center;
+}
+.multi-manual-sheet {
+  background:#fff; width:100%; max-width:430px; border-radius:22px 22px 0 0;
+  padding:10px 18px 26px; box-shadow:0 -8px 30px rgba(15,23,42,.3);
+  animation:multiSheetUp .22s ease-out;
+}
+@keyframes multiSheetUp { from { transform:translateY(40px); opacity:.4; } to { transform:none; opacity:1; } }
+.multi-manual-handle { width:38px; height:4px; background:#e2e8f0; border-radius:99px; margin:0 auto 12px; }
+.multi-manual-ic { width:46px; height:46px; border-radius:14px; background:#fffbeb; display:flex; align-items:center; justify-content:center; font-size:21px; margin:2px auto 8px; }
+.multi-manual-sheet h4 { font-size:14.5px; font-weight:850; color:#0f172a; text-align:center; letter-spacing:-.2px; margin:0; }
+.multi-manual-sub { font-size:10.5px; color:#94a3b8; font-weight:600; text-align:center; margin:3px 0 12px; }
+.multi-manual-sheet label {
+  font-size:10px; font-weight:800; color:#94a3b8; text-transform:uppercase; letter-spacing:.4px;
+  display:block; margin:10px 0 4px;
+}
+.multi-manual-sheet input {
+  width:100%; background:#f8fafc; border:1.5px solid #e2e8f0; border-radius:11px;
+  padding:11px 12px; font-size:13px; font-weight:750; color:#0f172a; outline:none;
+}
+.multi-manual-sheet input:focus { border-color:#f97316; }
+.multi-manual-btns { display:flex; gap:10px; margin-top:16px; }
+.multi-manual-btns button {
+  flex:1; padding:13px; border-radius:14px; font-size:13px; font-weight:850; border:none; cursor:pointer;
+}
+.multi-manual-cancel { background:#fff; color:#475569; border:1.5px solid #e2e8f0 !important; }
+.multi-manual-save { background:linear-gradient(135deg,#f97316,#ea580c); color:#fff; box-shadow:0 4px 14px rgba(249,115,22,.38); }

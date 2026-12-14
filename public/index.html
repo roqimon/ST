@@ -1126,13 +1126,15 @@
               </div>
               <button type="button" id="btn-split-nota-file" class="quick-file-link">📄 Nota PDF / file lain</button>
               <input type="file" id="split-file-camera" accept="image/*" capture="environment" style="display:none;" />
-              <input type="file" id="split-file-gallery" accept="image/*" style="display:none;" />
-              <input type="file" id="split-file-file" accept="application/pdf" style="display:none;" />
+              <input type="file" id="split-file-gallery" accept="image/*" multiple style="display:none;" />
+              <input type="file" id="split-file-file" accept="application/pdf" multiple style="display:none;" />
               <div id="split-nota-box" class="bulk-nota-box">
                 <div id="split-nota-label" class="bulk-nota-label">Belum ada foto nota</div>
                 <img id="split-img-preview" src="" alt="Preview nota bulk" class="bulk-nota-thumb" style="display:none;" />
                 <div id="split-ai-status" class="quick-ai-status" style="display:none; margin-top:6px;"></div>
               </div>
+              <!-- Mode banyak nota: ringkasan + daftar hasil baca (hidden default) -->
+              <div id="multi-nota-list" style="display:none; margin-top:10px; flex-direction:column; gap:10px;"></div>
             </div>
           </div>
         </div>

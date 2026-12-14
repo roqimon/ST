@@ -280,7 +280,9 @@ const legacyOutboxLimiter = createRateLimiter({
 
 const aiEndpointLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  // 150 = menahan spam/bot, tapi mode "banyak nota" (5–10 nota sekali unggah)
+  // tidak akan pernah terasa. Sebelumnya 30 — terlalu ketat untuk multi-nota.
+  max: 150,
   keyFn: (req) => `ai:${req.authUserId}`,
   message: 'Batas pemindaian tercapai sementara. Coba lagi dalam beberapa menit.',
 });

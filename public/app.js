@@ -4214,6 +4214,10 @@ function renderFullWoPickerList(filterKeyword = '') {
   } else if (activeWoPickerTarget.startsWith('split-day-')) {
     const dayId = activeWoPickerTarget.replace('split-day-', '');
     currentSelectedNum = document.querySelector(`input[data-split-wo-for="${dayId}"]`)?.value?.trim() || '';
+  } else if (activeWoPickerTarget.startsWith('multi-')) {
+    // WO picker dari mode banyak-nota: "multi-all" atau "multi-<idx>".
+    const pref = document.querySelector('input[data-multi-wo-value]')?.value || '';
+    currentSelectedNum = pref;
   } else {
     const targetId = woInputIdByTarget[activeWoPickerTarget] || 'input-wo-number';
     currentSelectedNum = document.getElementById(targetId)?.value?.trim() || '';
@@ -4262,6 +4266,8 @@ function renderFullWoPickerList(filterKeyword = '') {
     } else if (activeWoPickerTarget.startsWith('split-day-')) {
       const dayId = activeWoPickerTarget.replace('split-day-', '');
       applySelectedWoToSplitDay(dayId, '');
+    } else if (activeWoPickerTarget.startsWith('multi-')) {
+      applySelectedWoToMultiItem(activeWoPickerTarget, '');
     } else if (activeWoPickerTarget === 'edit-day') {
       applySelectedWoToDay('', '', '');
     }
@@ -4349,6 +4355,8 @@ function renderFullWoPickerList(filterKeyword = '') {
       } else if (activeWoPickerTarget.startsWith('split-day-')) {
         const dayId = activeWoPickerTarget.replace('split-day-', '');
         applySelectedWoToSplitDay(dayId, wo.wo_number);
+      } else if (activeWoPickerTarget.startsWith('multi-')) {
+        applySelectedWoToMultiItem(activeWoPickerTarget, wo.wo_number);
       } else if (activeWoPickerTarget === 'edit-day') {
         applySelectedWoToDay(wo.wo_number, normalizeCustomerFullName(wo.customer || ''), `${jobText}${unitText ? ' - ' + unitText : ''}`);
       }
@@ -7129,19 +7137,407 @@ function setupEventListeners() {
     document.getElementById('split-file-file').click();
   };
   document.getElementById('split-file-camera').onchange = (e) => {
+    const files = multiCollectFiles(e.target);
+    if (files.length > 1) { multiStart(e.target); return; }
     handleSplitFileChange(e.target.files[0]);
   };
   document.getElementById('split-file-gallery').onchange = (e) => {
+    const files = multiCollectFiles(e.target);
+    if (files.length > 1) { multiStart(e.target); return; }
     handleSplitFileChange(e.target.files[0]);
   };
   document.getElementById('split-file-file').onchange = (e) => {
+    const files = multiCollectFiles(e.target);
+    if (files.length > 1) { multiStart(e.target); return; }
     handleSplitFileChange(e.target.files[0]);
+  };
+
+  // ===== MODE BANYAK NOTA =====
+  // Tiap nota jadi satu baris pengeluaran (tanggal dari notanya sendiri).
+  // Kategori wajib seragam; nota beda kategori di-skip dan harus diinput manual.
+  // Nota hotel multi-malam dipecah per hari. Simpan parsial: yang siap langsung
+  // tersimpan, sisanya ditawari isi manual (selalu ada tombol Batal).
+  let multiItems = [];
+  let multiScanSeq = 0;
+  let multiBatchCat = '';
+  let multiSaving = false;
+
+  const multiFmtRp = (n) => `Rp ${Math.round(Number(n) || 0).toLocaleString('id-ID')}`;
+  const multiFmtDate = (iso) => {
+    const s = String(iso || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '-';
+    const [y, m, d] = s.split('-');
+    return `${d}-${m}-${y}`;
+  };
+  const multiIsPdf = (file) => file?.type === 'application/pdf' || /\.pdf$/i.test(file?.name || '');
+  const multiFileHash = async (file) => {
+    try {
+      const buf = await file.arrayBuffer();
+      const dig = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(dig)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch { return ''; }
+  };
+
+  // Baca satu nota via AI (dipakai ulang dari alur bulk klasik), dengan
+  // mempertahankan urutan scan (seq) agar hasil lama tidak menimpa baru.
+  const multiReadFile = async (file, seq) => {
+    let fileList = [file];
+    if (multiIsPdf(file)) {
+      let pdfFiles = null;
+      for (const width of [2200, 1600, 1100]) {
+        try {
+          pdfFiles = await window.ReceiptPdfRender.receiptPageFiles(file, { maxWidth: width, quality: 0.92 });
+          if (pdfFiles?.length) break;
+        } catch { pdfFiles = null; }
+      }
+      if (!pdfFiles?.length) throw new Error('PDF tidak bisa dibuka di perangkat ini.');
+      fileList = pdfFiles;
+    }
+    const maxBands = fileList.length > 1 ? 1 : 3;
+    const base64List = [];
+    for (const scanFile of fileList) {
+      const parts = await buildAiImages(scanFile, { maxWidth: 1400, quality: 0.8, maxBands });
+      for (const part of parts) {
+        if (base64List.length >= 3) break;
+        base64List.push(part);
+      }
+    }
+    if (seq !== multiScanSeq) throw Object.assign(new Error('cancelled'), { cancelled: true });
+    const parsed = await requestReceiptScan(base64List);
+    if (seq !== multiScanSeq) throw Object.assign(new Error('cancelled'), { cancelled: true });
+    return normalizeReceiptScan(parsed);
+  };
+
+  // Scan semua nota dalam batch, BERURUTAN (bukan paralel) agar ringan di sisi
+  // server dan urutan hasil stabil. Kategori batch diambil dari nota pertama
+  // yang berhasil terbaca.
+  const multiScanAll = async () => {
+    const seq = ++multiScanSeq;
+    const list = multiItems;
+    let anchor = null;
+    for (const item of list) {
+      if (seq !== multiScanSeq) return;
+      if (item.status === 'skipped') continue;
+      item.status = 'reading';
+      renderMultiList();
+      let parsed = null;
+      let lastErr = '';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          parsed = await multiReadFile(item.file, seq);
+          break;
+        } catch (err) {
+          if (err?.cancelled) return;
+          lastErr = String(err?.message || 'Nota tidak terbaca');
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+        }
+      }
+      if (seq !== multiScanSeq) return;
+      if (!parsed || (!parsed.total && !parsed.category && !parsed.date)) {
+        item.status = 'failed';
+        item.error = lastErr || 'Nota tidak terbaca';
+      } else if (anchor && parsed.category && parsed.category !== anchor) {
+        item.status = 'skipped';
+        item.error = `beda kategori (${parsed.category})`;
+      } else if (!anchor && parsed.category) {
+        anchor = parsed.category;
+        multiBatchCat = anchor;
+        item.status = 'ok';
+        item.parsed = parsed;
+      } else {
+        item.status = 'ok';
+        item.parsed = parsed;
+      }
+      renderMultiList();
+    }
+  };
+
+  const multiCollectFiles = (input) => {
+    const files = Array.from(input?.files || []);
+    return files.filter((f) => f && (String(f.type || '').startsWith('image/') || multiIsPdf(f)));
+  };
+
+  const multiStart = async (input) => {
+    const files = multiCollectFiles(input);
+    if (input) input.value = '';
+    if (!files.length) return;
+    if (files.length === 1) {
+      // Satu file: jalur lama (form bulk klasik) tetap dipakai.
+      setMultiMode(false);
+      handleSplitFileChange(files[0]);
+      return;
+    }
+    setMultiMode(true);
+    // Dedupe identik 100% (hash sama) — sesuai aturan anti nota ganda.
+    const seen = new Set();
+    multiItems = [];
+    for (const f of files) {
+      const hash = await multiFileHash(f);
+      if (hash && seen.has(hash)) {
+        multiItems.push({ file: f, status: 'skipped', error: 'identik dengan nota lain di pilihan ini', parsed: null, thumb: '' });
+      } else {
+        if (hash) seen.add(hash);
+        multiItems.push({ file: f, status: 'pending', error: '', parsed: null, thumb: '' });
+      }
+    }
+    multiBatchCat = '';
+    renderMultiList();
+    multiScanAll();
+  };
+
+  // Mode multi = sembunyikan form bulk klasik, tampilkan daftar banyak-nota.
+  const setMultiMode = (on) => {
+    const ids = ['split-cat-chips-grid', 'split-total', 'split-calendar-container', 'split-calc-preview', 'split-apply-all-wo-bar', 'split-days-container', 'split-nota-box'];
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = on ? 'none' : '';
+    });
+    const notaSection = document.getElementById('split-nota-section');
+    const label = notaSection?.querySelector('.quick-field-label');
+    if (label) label.textContent = on ? '📷 Foto Nota (bisa pilih beberapa)' : '📷 Foto Nota';
+    const list = document.getElementById('multi-nota-list');
+    if (list) {
+      if (on) {
+        multiItems = [];
+        multiBatchCat = '';
+        renderMultiList();
+        list.style.display = 'flex';
+      } else {
+        multiScanSeq += 1;
+        list.style.display = 'none';
+        list.innerHTML = '';
+      }
+    }
+    const saveBtn = document.getElementById('btn-save-split');
+    if (saveBtn && on) saveBtn.textContent = 'Simpan Nota';
+    if (saveBtn && !on) saveBtn.textContent = 'Simpan Bulk';
+  };
+  window.__setMultiMode = setMultiMode;
+
+  const multiRowHtml = (item, idx) => {
+    const st = item.status;
+    const name = escapeHtml(item.file?.name || 'Nota');
+    let thumbHtml = '<div class="multi-thumb">🧾</div>';
+    if (item.thumb) thumbHtml = `<img class="multi-thumb" src="${item.thumb}" alt="">`;
+    let mid = '', right = '', extra = '';
+    if (st === 'pending' || st === 'reading') {
+      mid = `<div class="multi-t">${name}</div><div class="multi-s">${st === 'reading' ? '🔍 membaca…' : '⏳ menunggu…'}</div>`;
+    } else if (st === 'ok') {
+      const p = item.parsed || {};
+      mid = `<div class="multi-t">${escapeHtml(p.label || multiBatchCat || 'Nota')}</div>
+        <div class="multi-s">${p.nights > 1 ? `${p.nights} malam · dipecah per hari` : '1 tanggal'}</div>
+        <span class="multi-badge multi-badge--ok">✓ terbaca</span>`;
+      right = `<b>${p.total ? multiFmtRp(p.total) : '—'}</b><span class="multi-d">${multiFmtDate(p.date)}</span>`;
+    } else if (st === 'failed') {
+      mid = `<div class="multi-t multi-t--warn">Nota tidak terbaca</div><div class="multi-s">sudah diulang otomatis 1×</div>`;
+      extra = `<button type="button" class="multi-fix-btn" data-multi-fix="${idx}">Isi Manual</button>`;
+    } else if (st === 'duplicate') {
+      mid = `<div class="multi-t multi-t--warn">Nota kembar (identik)</div><div class="multi-s">sudah pernah diinput</div>`;
+      extra = `<button type="button" class="multi-fix-btn" data-multi-fix="${idx}">Isi Manual</button>`;
+    } else if (st === 'skipped') {
+      mid = `<div class="multi-t">${name}</div><div class="multi-s">⚠️ di-skip — ${escapeHtml(item.error || 'beda kategori')}, input ulang manual</div>`;
+    }
+    return `<div class="multi-row multi-row--${st}">
+      ${thumbHtml}
+      <div class="multi-mid">${mid}</div>
+      ${right ? `<div class="multi-amt">${right}</div>` : ''}
+      ${extra}
+    </div>
+    ${st === 'ok' ? `
+    <div class="multi-sub">
+      ${item.parsed?.nights > 1 ? `<span class="multi-chip">📅 ${multiFmtDate(item.parsed.checkIn || item.parsed.date)} → ${multiFmtDate(item.parsed.checkOut || '')}</span>` : ''}
+      <button type="button" class="multi-wo-link ${item.woNumber ? 'is-set' : ''}" data-multi-wo="${idx}">${item.woNumber ? `WO ${escapeHtml(item.woNumber)}` : '＋ Pilih WO'}</button>
+    </div>` : ''}`;
+  };
+
+  const renderMultiList = () => {
+    const list = document.getElementById('multi-nota-list');
+    if (!list || list.style.display === 'none') return;
+    const okItems = multiItems.filter((i) => i.status === 'ok');
+    const skipped = multiItems.filter((i) => i.status === 'skipped').length;
+    const failed = multiItems.filter((i) => i.status === 'failed' || i.status === 'duplicate').length;
+    const total = okItems.reduce((s, i) => s + (Number(i.parsed?.total) || 0), 0);
+    const reading = multiItems.filter((i) => i.status === 'pending' || i.status === 'reading').length;
+    let html = '';
+    if (okItems.length) {
+      html += `<div class="multi-card multi-summary">
+        <span class="multi-chip multi-chip--cat">${escapeHtml(displayCategory(multiBatchCat || 'Hotel'))}</span>
+        <div class="multi-sum-tot"><b>${multiFmtRp(total)}</b><span>${okItems.length} nota</span></div>
+      </div>`;
+    }
+    if (skipped || failed) {
+      html += `<div class="multi-card multi-notice">⚠️ ${skipped ? `${skipped} nota di-skip (beda kategori / identik)` : ''}${skipped && failed ? ' · ' : ''}${failed ? `${failed} nota perlu diisi manual` : ''}</div>`;
+    }
+    html += `<div class="multi-card">${multiItems.map((it, i) => multiRowHtml(it, i)).join('')}</div>`;
+    if (okItems.length) {
+      html += `<div class="multi-card multi-wo-card">
+        <span class="multi-wo-title">Nomor WO</span>
+        <button type="button" class="multi-wo-link" data-multi-wo="all">Samakan WO Semua</button>
+      </div>`;
+    }
+    list.innerHTML = html;
+    list.querySelectorAll('[data-multi-fix]').forEach((btn) => {
+      btn.onclick = () => multiOpenManualForm(Number(btn.dataset.multiFix));
+    });
+    list.querySelectorAll('[data-multi-wo]').forEach((btn) => {
+      btn.onclick = () => {
+        openWoPickerFor(btn.dataset.multiWo === 'all' ? 'multi-all' : `multi-${btn.dataset.multiWo}`, 'modal-camera');
+      };
+    });
+  };
+  window.__renderMultiList = renderMultiList;
+
+  // Popup isi manual untuk nota gagal/kembar: tanggal + nominal + keterangan.
+  // Tombol Batal membuang baris ini tanpa menyimpan apa pun.
+  const multiOpenManualForm = (idx) => {
+    const item = multiItems[idx];
+    if (!item) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'multi-manual-backdrop';
+    wrap.innerHTML = `
+      <div class="multi-manual-sheet">
+        <div class="multi-manual-handle"></div>
+        <div class="multi-manual-ic">🧾</div>
+        <h4>Isi Nota Manual</h4>
+        <p class="multi-manual-sub">${escapeHtml(item.file?.name || 'Nota')} — tidak terbaca otomatis</p>
+        <label>Tanggal</label>
+        <input type="date" class="multi-manual-date" value="${multiBatchCat ? '' : ''}">
+        <label>Nominal (Rp)</label>
+        <input type="text" inputmode="numeric" class="multi-manual-amt" placeholder="0">
+        <label>Keterangan</label>
+        <input type="text" class="multi-manual-note" value="${escapeHtml(multiBatchCat || '')}">
+        <div class="multi-manual-btns">
+          <button type="button" class="multi-manual-cancel">Batal</button>
+          <button type="button" class="multi-manual-save">Simpan Nota Ini</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelector('.multi-manual-cancel').onclick = () => wrap.remove();
+    wrap.querySelector('.multi-manual-save').onclick = () => {
+      const date = wrap.querySelector('.multi-manual-date').value;
+      const amt = parseInt((wrap.querySelector('.multi-manual-amt').value || '').replace(/\D/g, ''), 10) || 0;
+      const note = wrap.querySelector('.multi-manual-note').value.trim();
+      if (!date || amt <= 0) {
+        void showAppNotice('Isi tanggal dan nominal lebih dari 0.');
+        return;
+      }
+      item.status = 'ok';
+      item.parsed = { total: amt, category: multiBatchCat || 'Hotel', date, nights: null, checkIn: null, checkOut: null, label: note || null };
+      wrap.remove();
+      renderMultiList();
+    };
+  };
+  window.__multiOpenManualForm = multiOpenManualForm;
+
+  // Simpan parsial: kirim satu per satu; yang berhasil langsung tersimpan.
+  // Nota multi-malam memakai endpoint split (1 file nota, banyak tanggal).
+  const multiSaveAll = async () => {
+    if (multiSaving) return;
+    const ready = multiItems.filter((i) => i.status === 'ok' && i.parsed);
+    if (!ready.length) {
+      void showAppNotice('Belum ada nota yang siap disimpan.');
+      return;
+    }
+    const cat = multiBatchCat || ready[0].parsed.category || 'Hotel';
+    multiSaving = true;
+    const saveBtn = document.getElementById('btn-save-split');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Menyimpan…'; }
+    const results = { saved: 0, failed: [] };
+    try {
+      for (const item of ready) {
+        const p = item.parsed;
+        const date = p.checkIn || p.date;
+        const nights = Number(p.nights) > 1 ? Number(p.nights) : 0;
+        const day = dayByIso.get(date);
+        const wo = item.woNumber || day?.wo_number || '';
+        const keterangan = p.label || cat;
+        try {
+          if (nights > 1) {
+            const dates = buildStayDates(date, nights);
+            const base = Math.floor(p.total / dates.length);
+            const rest = p.total - base * dates.length;
+            const splits = dates.map((d, i) => ({
+              st_id: currentSt?.id || null,
+              is_non_st: !currentSt?.id,
+              daily_plan_id: dayByIso.get(d)?.id || null,
+              date: d,
+              amount: base + (i < rest ? 1 : 0),
+              wo_number: dayByIso.get(d)?.wo_number || wo,
+              keterangan,
+            }));
+            await saveExpenseWithOfflineFallback({
+              endpoint: '/api/expenses/split',
+              fields: { st_id: currentSt?.id || '', category: cat, splits_json: JSON.stringify(splits), keterangan },
+              receiptFile: item.file,
+              meta: { date, category: cat, amount: p.total, keterangan, st_number: currentSt?.st_number || '', is_non_st: !currentSt?.id },
+            });
+          } else {
+            await saveExpenseWithOfflineFallback({
+              endpoint: '/api/expenses',
+              fields: {
+                st_id: currentSt?.id || '',
+                is_non_st: currentSt?.id ? '' : 'true',
+                daily_plan_id: day?.id || '',
+                date,
+                category: cat,
+                amount: p.total,
+                keterangan,
+                wo_number: wo,
+              },
+              receiptFile: item.file,
+              meta: { date, category: cat, amount: p.total, keterangan, st_number: currentSt?.st_number || '', is_non_st: !currentSt?.id },
+            });
+          }
+          results.saved += 1;
+          item.status = 'saved';
+        } catch (err) {
+          if (err?.cancelled) { item.status = 'failed'; item.error = 'dibatalkan'; continue; }
+          item.status = err?.code === 'DUPLICATE_RECEIPT' ? 'duplicate' : 'failed';
+          item.error = err?.message || 'Gagal menyimpan';
+          results.failed.push(item);
+        }
+        renderMultiList();
+      }
+    } finally {
+      multiSaving = false;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Simpan Nota'; }
+    }
+    if (results.saved) await refreshActiveViewAfterExpenseChange();
+    if (!results.failed.length) {
+      closeModal('modal-camera');
+      showRealtimeToast(`✅ ${results.saved} nota tersimpan.`, 'success');
+      return;
+    }
+    const failedNames = results.failed.map((i) => `• ${i.file?.name || 'Nota'} — ${i.error || 'gagal'}`).join('\n');
+    const proceed = await showAppConfirm({
+      title: `${results.saved} nota tersimpan`,
+      message: `${results.saved ? 'Yang berhasil sudah masuk.\n\n' : ''}Belum tersimpan:\n${failedNames}\n\nIsi manual sekarang?`,
+      confirmText: 'Isi Manual',
+      cancelText: 'Batal',
+    });
+    if (!proceed) return;
+    const first = multiItems.findIndex((i) => i.status === 'failed' || i.status === 'duplicate');
+    if (first >= 0) multiOpenManualForm(first);
+  };
+  window.__multiSaveAll = multiSaveAll;
+
+  // WO dipilih dari picker (inline page). Nilai disimpan per item, render ulang.
+  window.__multiApplyWoOne = (idx, woNum) => {
+    const item = multiItems[idx];
+    if (!item) return;
+    item.woNumber = woNum || '';
+    renderMultiList();
+  };
+  window.__multiApplyWoAll = (woNum) => {
+    multiItems.forEach((i) => { if (i.status === 'ok') i.woNumber = woNum || ''; });
+    renderMultiList();
   };
 
   window.__initBulkPaneFresh = ({ syncFromQuick = false } = {}) => {
     setSplitMode('bulk');
     splitScanSeq += 1;
     setSplitAiStatus('', 'reset');
+    setMultiMode(false);
     const quickCat = document.getElementById('camera-cat-select')?.value;
     const initialCat = (syncFromQuick && cameraUserTouched?.category && quickCat) ? quickCat : 'Hotel';
     setSplitCat(initialCat);
@@ -7173,6 +7569,12 @@ function setupEventListeners() {
   document.getElementById('btn-cancel-split').onclick = () => closeModal('modal-camera');
 
   document.getElementById('btn-save-split').onclick = async () => {
+    // Mode banyak-nota aktif → jalur simpan parsial (per nota).
+    const multiList = document.getElementById('multi-nota-list');
+    if (multiList && multiList.style.display !== 'none') {
+      await multiSaveAll();
+      return;
+    }
     const mode = document.getElementById('split-mode')?.value || 'bulk';
     const cat = document.getElementById('split-cat').value;
     const totalAmount = parseInt((document.getElementById('split-total').value || '').replace(/\D/g, ''), 10) || 0;
@@ -11107,6 +11509,17 @@ function applySelectedWoToSplitDay(dayId, woNum) {
       label.innerHTML = `<span style="color:var(--muted); font-style:italic;">Tanpa WO</span>`;
     }
   }
+}
+
+// WO untuk mode banyak-nota. Target "multi-all" = semua nota siap simpan;
+// "multi-<idx>" = satu nota. Nilai disimpan di item.woNumber (bukan input HTML).
+function applySelectedWoToMultiItem(target, woNum) {
+  if (target === 'multi-all') {
+    if (typeof window.__multiApplyWoAll === 'function') window.__multiApplyWoAll(woNum);
+    return;
+  }
+  const idx = Number(String(target).replace('multi-', ''));
+  if (typeof window.__multiApplyWoOne === 'function') window.__multiApplyWoOne(idx, woNum);
 }
 
 function renderSplitDaysList() {
