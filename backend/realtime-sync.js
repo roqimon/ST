@@ -5,6 +5,7 @@ const authBackoffUsers = new Set(); // userId with repeated/invalid BP credentia
 
 const MAX_MANUAL_CONCURRENT = 3;
 const MAX_BG_CONCURRENT = 2;
+const MAX_SSE_PER_USER = 4;
 const FAST_SYNC_INTERVAL_MS = 5 * 60 * 1000; // 5 menit untuk user yang sedang membuka app
 const FULL_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 jam sekali untuk seluruh akun
 
@@ -21,6 +22,13 @@ export function registerSseClient(userId, sessionId, isActive, res) {
     sseClientsByUser.set(uid, new Map());
   }
   const clients = sseClientsByUser.get(uid);
+  // Batasi koneksi SSE per user (mis. banyak tab / EventSource di-loop):
+  // tutup yang paling lama supaya socket & timer tidak menumpuk.
+  if (clients.size >= MAX_SSE_PER_USER) {
+    const [oldestRes] = clients.keys();
+    try { oldestRes.end(); } catch { /* abaikan */ }
+    clients.delete(oldestRes);
+  }
   clients.set(res, { sessionId, isActive });
 
   res.writeHead(200, {

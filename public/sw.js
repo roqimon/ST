@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v128-hardening';
+const CACHE_NAME = 'st-bp-v129-reliable';
 const APP_SHELL = [
   './',
   './index.html',

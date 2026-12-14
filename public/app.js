@@ -524,6 +524,7 @@ window.compressReceiptImage = compressReceiptImage;
           localStorage.setItem('st_user', JSON.stringify(data.user));
           storeOfflineKey(data.session, data.offlineKey);
           localStorage.setItem('st_session', JSON.stringify({ ...data.session, userId: Number(data.user.id) }));
+          void requestPersistentStorage();
           location.reload();
         } catch (err) {
           errEl.textContent = 'Gagal terhubung ke server';
@@ -1267,12 +1268,25 @@ function saveUpdRates(daily, overnight) {
 }
 
 // ==================== APP INIT ====================
+// Minta penyimpanan persisten supaya antrean nota offline tidak dihapus browser
+// saat disk menipis / Safari membersihkan storage situs.
+async function requestPersistentStorage() {
+  try {
+    if (!navigator.storage?.persist) return false;
+    if (await navigator.storage.persisted?.()) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   setupEventListeners();
   initSpeechRecognition();
   ['quick-input-text', 'manual-notes', 'camera-notes-input', 'edit-exp-notes'].forEach(attachFuzzyNoteSuggest);
   const u = window.getStUser?.();
   if (!u?.id) return;
+  void requestPersistentStorage();
   await loadInitialData();
   initRealtimeSse();
   triggerBackgroundAutoSync();

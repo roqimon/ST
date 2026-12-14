@@ -417,17 +417,12 @@
       throw new Error('Sesi pengguna tidak ditemukan. Silakan login terlebih dahulu.');
     }
 
-    let processedBlob = null;
-    let receiptName = '';
-    let receiptType = '';
-    if (receiptFile) {
-      const compressed = typeof window.compressReceiptImage === 'function'
-        ? await window.compressReceiptImage(receiptFile)
-        : receiptFile;
-      processedBlob = compressed;
-      receiptName = compressed?.name || receiptFile.name || 'receipt.jpg';
-      receiptType = compressed?.type || receiptFile.type || 'image/jpeg';
-    }
+    // Write-ahead: berkas ASLI disimpan dulu, kompresi menyusul setelah item
+    // tercatat di IndexedDB. Kalau tab ditutup saat "Memproses nota...", data
+    // tetap ada di antrean (dulu kompresi dilakukan sebelum simpan).
+    let processedBlob = receiptFile || null;
+    let receiptName = receiptFile?.name || '';
+    let receiptType = receiptFile?.type || '';
 
     const cleanFields = {};
     Object.keys(fields || {}).forEach((k) => {
@@ -469,6 +464,20 @@
 
     // Write-ahead ke IndexedDB agar aman jika sinyal putus / browser mati / 401 reload
     await putOutboxRecord(item, session);
+
+    // Kompresi setelah tercatat: item tetap aman walau proses ini terputus.
+    if (receiptFile && typeof window.compressReceiptImage === 'function') {
+      try {
+        const compressed = await window.compressReceiptImage(receiptFile);
+        if (compressed && compressed.size > 0 && compressed.size < receiptFile.size) {
+          item.receiptBlob = compressed;
+          item.receiptName = compressed.name || receiptName || receiptFile.name || 'receipt.jpg';
+          item.receiptType = compressed.type || receiptType || 'image/jpeg';
+          item.updatedAt = Date.now();
+          await putOutboxRecord(item, session);
+        }
+      } catch { /* berkas asli sudah tersimpan */ }
+    }
 
     if (navigator.onLine === false) {
       registerAndroidBgSync();

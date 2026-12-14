@@ -169,7 +169,31 @@ function userOwnsUploadFile(userId, relPath, normalizedUrl) {
   return Boolean(exp);
 }
 
-app.use('/uploads', async (req, res) => {
+// Batasi tampilan berkas per user: tiap view nota bisa memicu OCR (tesseract).
+const uploadViewBuckets = new Map();
+function uploadViewLimiter(req, res, next) {
+  const key = `uploads:${req.authUserId || req.ip}`;
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const max = 120;
+  if (uploadViewBuckets.size > 5000) {
+    for (const [k, v] of uploadViewBuckets.entries()) {
+      if (now > v.resetAt) uploadViewBuckets.delete(k);
+    }
+  }
+  const entry = uploadViewBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    uploadViewBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return next();
+  }
+  entry.count += 1;
+  if (entry.count > max) {
+    return res.status(429).json({ error: 'Terlalu banyak membuka berkas. Coba lagi beberapa menit lagi.' });
+  }
+  return next();
+}
+
+app.use('/uploads', uploadViewLimiter, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const session = readSession(req);
   if (!session) {
@@ -270,6 +294,24 @@ app.use([
   '/api/bp/absen/sync',
   '/api/bp/lembur-history/sync',
 ], bpHeavyLimiter);
+
+// Tolak upload baru bila disk hampir penuh (sisakan ruang untuk DB + WAL + backup lokal).
+function hasUploadCapacity(minFreeMb = Number(process.env.UPLOAD_MIN_FREE_MB || 800)) {
+  try {
+    const stat = fs.statfsSync(UPLOAD_DIR);
+    const freeMb = (Number(stat.bavail) * Number(stat.bsize)) / (1024 * 1024);
+    return freeMb >= minFreeMb;
+  } catch {
+    return true;
+  }
+}
+app.use('/api', (req, res, next) => {
+  const isMultipart = /^multipart\/form-data/i.test(req.get('content-type') || '');
+  if (isMultipart && !hasUploadCapacity()) {
+    return res.status(507).json({ error: 'Penyimpanan server hampir penuh. Hubungi admin sebelum mengunggah lagi.' });
+  }
+  next();
+});
 
 // Server-Sent Events stream untuk push update real-time saat aplikasi dibuka
 app.get('/api/events', (req, res) => {

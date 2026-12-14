@@ -51,6 +51,50 @@ export function cleanupOldScreenshots(uploadsDir, maxAgeMs = SCREENSHOT_RETENTIO
 }
 
 /**
+ * Hapus berkas nota yang tidak dirujuk baris mana pun (sisa upload gagal / edit
+ * yang mengganti berkas) dan sudah lebih tua dari masa tenggang.
+ * Screenshot punya pembersih sendiri karena punya kolom referensi berbeda.
+ */
+export function cleanupOrphanUploads(uploadsDir, maxAgeMs = 30 * 24 * 60 * 60 * 1000) {
+  const cutoffMs = Date.now() - maxAgeMs;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(uploadsDir, { withFileTypes: true });
+  } catch {
+    return { deletedFiles: 0, freedBytes: 0 };
+  }
+
+  const referenced = db.prepare(`
+    SELECT 1 FROM expenses
+    WHERE receipt_path = ? OR receipt_path = ? OR receipt_path = ?
+    LIMIT 1
+  `);
+
+  let deletedFiles = 0;
+  let freedBytes = 0;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const fullPath = path.join(uploadsDir, entry.name);
+    try {
+      const stat = fs.statSync(fullPath);
+      if (stat.mtimeMs >= cutoffMs) continue;
+      const rel = `/uploads/${entry.name}`;
+      if (referenced.get(rel, `uploads/${entry.name}`, entry.name)) continue;
+      fs.unlinkSync(fullPath);
+      deletedFiles += 1;
+      freedBytes += stat.size;
+    } catch (err) {
+      console.warn(`[Maintenance] Gagal memeriksa berkas ${entry.name}:`, err.message);
+    }
+  }
+  if (deletedFiles > 0) {
+    const mb = (freedBytes / (1024 * 1024)).toFixed(2);
+    console.log(`[Maintenance] Menghapus ${deletedFiles} berkas yatim (${mb} MB dibebaskan).`);
+  }
+  return { deletedFiles, freedBytes };
+}
+
+/**
  * Jalankan pemeliharaan rutin (WAL checkpoint + cleanup screenshot lama).
  * Mengembalikan fungsi stop() untuk membersihkan timer saat graceful shutdown.
  */
@@ -59,6 +103,7 @@ export function startMaintenanceScheduler(uploadsDir) {
     db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(Date.now());
     checkpointWal('TRUNCATE');
     cleanupOldScreenshots(uploadsDir);
+    cleanupOrphanUploads(uploadsDir);
   };
 
   run();
