@@ -14131,6 +14131,10 @@ function isLemburDateHoliday(workDate) {
 const ABSEN_POINT_KEY = 'st_absen_point';
 let absenOfficePoint = null;
 let absenOfficeRadius = { min: 5, max: 20 };
+// Radius area kantor (meter) dari server; > radius = Outside (wajib keterangan).
+let absenSiteRadiusM = 100;
+// Titik HP terakhir (geolocation / tempelan manual) — dipakai untuk menentukan mode.
+let absenCurrentPoint = null;
 
 function locationToNumber(value) {
   if (value === null || value === undefined) return NaN;
@@ -14341,12 +14345,11 @@ function setAbsenAction(action) {
   syncAbsenSubmitLabel();
 }
 
-// Label tombol utama mengikuti aksi (Clock In / Clock Out) dan mode lokasi.
 function syncAbsenSubmitLabel() {
   const submit = document.getElementById('absen-punch-submit');
   if (!submit) return;
   const label = absenPunchState.action === 'open' ? 'Clock In' : 'Clock Out';
-  submit.textContent = absenPunchState.mode === 'jobsite' ? `Kirim ${label} Jobsite` : label;
+  submit.textContent = absenPunchState.mode === 'jobsite' ? `Kirim ${label} · Outside` : label;
   submit.classList.toggle('is-out', absenPunchState.action === 'close');
 }
 
@@ -14369,6 +14372,10 @@ async function loadAbsenStatus() {
     const radiusMax = Number(data.radius_max);
     if (Number.isFinite(radiusMin) && Number.isFinite(radiusMax) && radiusMax >= radiusMin) {
       absenOfficeRadius = { min: radiusMin, max: radiusMax };
+    }
+    const siteRadius = Number(data.site_radius_m);
+    if (Number.isFinite(siteRadius) && siteRadius > 0) {
+      absenSiteRadiusM = siteRadius;
     }
     const open = data.status === 'OPENED' || data.status === 'PAUSED';
     const since = formatClockTime(data.time_start);
@@ -14395,7 +14402,12 @@ async function openAbsenModal() {
   if (reportInput) reportInput.value = '';
   setAbsenPunchStatus('');
   updateAbsenPunchPointStatus();
-  setAbsenPunchMode('office');
+  // Mode awal = Outside (aman); refreshAbsenLocation() segera menurunkannya ke
+  // On Site bila titik HP terbaca di dalam radius kantor.
+  absenCurrentPoint = null;
+  absenPunchState.mode = 'jobsite';
+  applyAbsenPunchModeUi();
+  setAbsenLocationBadge('reading', 'Membaca lokasi…', 'Izinkan akses lokasi bila diminta browser.');
   // Selalu mulai dari formulir, bukan dari kartu hasil absen sebelumnya.
   if (absenResultTimer) { clearTimeout(absenResultTimer); absenResultTimer = null; }
   const formEl = document.getElementById('absen-punch-form');
@@ -14403,7 +14415,7 @@ async function openAbsenModal() {
   if (formEl) formEl.style.display = '';
   if (resultEl) { resultEl.style.display = 'none'; resultEl.classList.remove('is-timing'); }
   sheet.style.display = 'flex';
-  void loadAbsenStatus();
+  void loadAbsenStatus().then(() => refreshAbsenLocation());
 }
 
 function bindAbsenPointLongPress() {
@@ -14447,24 +14459,82 @@ function setAbsenPunchStatus(text, tone = 'neutral') {
 
 function applyAbsenPunchModeUi() {
   const jobsite = absenPunchState.mode === 'jobsite';
-  const modeSelect = document.getElementById('absen-mode-select');
-  if (modeSelect) modeSelect.value = absenPunchState.mode;
   const jobsiteBox = document.getElementById('absen-punch-jobsite');
   if (jobsiteBox) jobsiteBox.style.display = jobsite ? 'block' : 'none';
-  const officeNote = document.getElementById('absen-punch-office-note');
-  if (officeNote) officeNote.style.display = jobsite ? 'none' : 'block';
   syncAbsenSubmitLabel();
   updateAbsenPunchSubmitState();
 }
 
-function setAbsenPunchMode(mode) {
-  absenPunchState.mode = mode === 'jobsite' ? 'jobsite' : 'office';
-  setAbsenPunchStatus('');
-  applyAbsenPunchModeUi();
-  if (absenPunchState.mode === 'jobsite') {
-    const input = document.getElementById('absen-punch-point');
-    if (input) setTimeout(() => { try { input.focus(); } catch { /* abaikan */ } }, 60);
+function setAbsenLocationBadge(tone, label, meta) {
+  const badge = document.getElementById('absen-loc-badge');
+  const metaEl = document.getElementById('absen-loc-meta');
+  if (badge) {
+    badge.textContent = label;
+    badge.dataset.tone = tone;
   }
+  if (metaEl) metaEl.textContent = meta || '';
+}
+
+/**
+ * Tentukan mode dari jarak titik ke kantor (bukan pilihan user):
+ * <= absenSiteRadiusM -> On Site; lebih jauh -> Outside + wajib keterangan.
+ */
+function syncAbsenModeFromPoint(point) {
+  if (!point || !absenOfficePoint) {
+    absenPunchState.mode = 'jobsite';
+    applyAbsenPunchModeUi();
+    return null;
+  }
+  const dist = distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon);
+  absenPunchState.mode = dist <= absenSiteRadiusM ? 'office' : 'jobsite';
+  applyAbsenPunchModeUi();
+  if (absenPunchState.mode === 'office') {
+    setAbsenLocationBadge('success', 'On Site', `Dalam area kantor · ${formatLocationDistance(dist)} dari titik kantor. Tidak perlu keterangan.`);
+  } else {
+    setAbsenLocationBadge('warning', 'Outside', `${formatLocationDistance(dist)} dari kantor (batas ${Math.round(absenSiteRadiusM)} m) · keterangan wajib diisi.`);
+  }
+  return dist;
+}
+
+/** Baca lokasi HP saat ini; hasilnya menentukan mode absen otomatis. */
+function refreshAbsenLocation() {
+  const pointInput = document.getElementById('absen-punch-point');
+  if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+    absenCurrentPoint = null;
+    absenPunchState.mode = 'jobsite';
+    applyAbsenPunchModeUi();
+    setAbsenLocationBadge('error', 'Lokasi tidak terbaca', 'Browser ini tidak mendukung lokasi. Tempel titik manual di kolom bawah.');
+    return Promise.resolve(null);
+  }
+  setAbsenLocationBadge('reading', 'Membaca lokasi…', 'Menunggu izin/pembacaan GPS HP.');
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const point = makeLocationPoint(pos?.coords?.latitude, pos?.coords?.longitude);
+        if (!point) {
+          absenCurrentPoint = null;
+          absenPunchState.mode = 'jobsite';
+          applyAbsenPunchModeUi();
+          setAbsenLocationBadge('error', 'Lokasi tidak terbaca', 'Tempel titik manual dari Google Maps di kolom bawah.');
+          resolve(null);
+          return;
+        }
+        absenCurrentPoint = point;
+        if (pointInput) pointInput.value = formatLocationPoint(point);
+        syncAbsenModeFromPoint(point);
+        updateAbsenPunchPointStatus();
+        resolve(point);
+      },
+      () => {
+        absenCurrentPoint = null;
+        absenPunchState.mode = 'jobsite';
+        applyAbsenPunchModeUi();
+        setAbsenLocationBadge('error', 'Lokasi tidak terbaca', 'Izinkan lokasi di browser, atau tempel titik manual dari Google Maps di kolom bawah.');
+        resolve(null);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
+    );
+  });
 }
 
 function readAbsenReportInput() {
@@ -14502,6 +14572,9 @@ function updateAbsenPunchPointStatus() {
     : null;
   el.textContent = `Terbaca: ${formatLocationPoint(point)}${dist == null ? '' : ` · ${formatLocationDistance(dist)} dari kantor`}`;
   el.dataset.tone = 'success';
+  absenCurrentPoint = point;
+  // Titik berubah (tempel manual / GPS) -> mode ikut menyesuaikan otomatis.
+  syncAbsenModeFromPoint(point);
   updateAbsenPunchSubmitState();
 }
 
@@ -14625,9 +14698,14 @@ async function submitAbsenPunch() {
     const dist = absenOfficePoint
       ? distanceMetersBetween(point.lat, point.lon, absenOfficePoint.lat, absenOfficePoint.lon)
       : null;
-    setAbsenPunchStatus(`Mengirim ${label} jobsite${dist == null ? '' : ` (${formatLocationDistance(dist)} dari kantor)`}…`);
+    setAbsenPunchStatus(`Mengirim ${label} di luar area kantor${dist == null ? '' : ` (${formatLocationDistance(dist)} dari kantor)`}…`);
   } else {
-    setAbsenPunchStatus(`Mengirim ${label} ke BP NET…`);
+    // Titik tetap dikirim walau On Site: server yang memutuskan jarak (jangan percaya label klien).
+    if (absenCurrentPoint) {
+      payload.lat = absenCurrentPoint.lat;
+      payload.lon = absenCurrentPoint.lon;
+    }
+    setAbsenPunchStatus(`Mengirim ${label} (area kantor)…`);
   }
 
   absenPunchState.busy = true;
@@ -14641,6 +14719,12 @@ async function submitAbsenPunch() {
     const data = await res.json();
     if (!res.ok) {
       absenPunchState.busy = false;
+      // Server menghitung ulang jarak: kalau ternyata di luar radius, minta keterangan.
+      if (data.code === 'JOB_SITE_REASON_REQUIRED' || data.code === 'JOB_SITE_POINT_REQUIRED') {
+        absenPunchState.mode = 'jobsite';
+        applyAbsenPunchModeUi();
+        setAbsenLocationBadge('warning', 'Outside', 'Titik Anda di luar area kantor · keterangan wajib diisi.');
+      }
       setAbsenPunchStatus(data.error || `${label} ditolak server.`, 'error');
       updateAbsenPunchSubmitState();
       return;
@@ -14650,7 +14734,7 @@ async function submitAbsenPunch() {
     showAbsenResult({
       label,
       time: formatClockTime(data.time_start || data.time_finish),
-      modeLabel: data.jobsite ? 'Jobsite' : 'Area kantor',
+      modeLabel: data.jobsite ? 'Outside · di luar area kantor' : 'On Site · area kantor',
       lat: Number(data.lat),
       lon: Number(data.lon),
     });
@@ -15577,9 +15661,7 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
 
 document.getElementById('btn-lembur-page')?.addEventListener('click', () => openLemburPage());
 bindAbsenPointLongPress();
-document.getElementById('absen-mode-select')?.addEventListener('change', (event) => {
-  setAbsenPunchMode(event.target.value);
-});
+document.getElementById('absen-loc-refresh')?.addEventListener('click', () => { void refreshAbsenLocation(); });
 document.getElementById('absen-punch-point')?.addEventListener('input', () => updateAbsenPunchPointStatus());
 document.getElementById('absen-punch-report')?.addEventListener('input', () => updateAbsenPunchSubmitState());
 document.getElementById('absen-punch-paste')?.addEventListener('click', () => { void pasteAbsenPunchPoint(); });

@@ -196,3 +196,14 @@ test('Halaman absen menampilkan hasil 3 detik lalu kembali, dan mengirim POSITIO
   assert.ok(appSource.includes("fetch('/api/bp/absen/resolve-location'"), 'resolusi link/plus code tidak terpasang');
   assert.ok(appSource.includes('loadAbsenStatus'), 'status absen tidak dimuat saat modal dibuka');
 });
+
+test('Status On Site / Outside ditentukan otomatis dari jarak HP ke kantor', () => {
+  assert.ok(indexHtml.includes('id="absen-loc-badge"'), 'badge status lokasi tidak ada');
+  assert.ok(!indexHtml.includes('id="absen-mode-select"'), 'dropdown mode manual masih ada');
+  assert.ok(appSource.includes('navigator.geolocation.getCurrentPosition'), 'lokasi HP tidak dibaca');
+  assert.ok(appSource.includes('let absenSiteRadiusM = 100'), 'radius area kantor tidak ada');
+  assert.ok(appSource.includes('dist <= absenSiteRadiusM ? \'office\' : \'jobsite\''), 'mode tidak mengikuti jarak');
+  assert.ok(appSource.includes('data.site_radius_m'), 'radius dari server tidak dibaca');
+  // Titik tetap dikirim saat On Site supaya server bisa memverifikasi jarak sendiri.
+  assert.ok(appSource.includes('payload.lat = absenCurrentPoint.lat'), 'titik tidak dikirim pada mode kantor');
+});

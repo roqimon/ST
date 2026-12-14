@@ -109,7 +109,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
   if (!req.path.startsWith('/uploads') && !req.path.startsWith('/api')) {
     res.setHeader(
       'Content-Security-Policy',
@@ -2073,6 +2073,9 @@ const ABSEN_BASE_LAT = Number(process.env.ABSEN_BASE_LAT || -2.9341389);
 const ABSEN_BASE_LON = Number(process.env.ABSEN_BASE_LON || 104.7170278);
 // Jitter acak tambahan (meter) di atas geseran tetap; 0 = geseran saja.
 const ABSEN_JITTER_METER = Number(process.env.ABSEN_JITTER_METER || 0);
+// Radius area kantor: <= radius dianggap On Site, > radius wajib Out Site + keterangan.
+// Keputusan diambil server (jarak titik klien ke titik kantor), bukan label mode klien.
+const ABSEN_SITE_RADIUS_M = Math.max(10, Number(process.env.ABSEN_SITE_RADIUS_M || 100));
 
 function userOwnsAbsenDev(bpLogin) {
   return Boolean(bpLogin) && String(bpLogin).trim() === ABSEN_DEV_LOGIN;
@@ -2139,6 +2142,7 @@ app.get('/api/bp/absen/status', async (req, res) => {
       office_lon: ABSEN_BASE_LON,
       radius_min: ABSEN_RADIUS_MIN,
       radius_max: ABSEN_RADIUS_MAX,
+      site_radius_m: ABSEN_SITE_RADIUS_M,
     });
   } catch (err) {
     console.error('[BP Absen Status Error]', err.message);
@@ -2290,6 +2294,7 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       lon: req.body?.lon,
       report: req.body?.report,
       office: { lat: ABSEN_BASE_LAT, lon: ABSEN_BASE_LON },
+      radiusM: ABSEN_SITE_RADIUS_M,
     });
     if (plan.error) {
       return res.status(400).json({ error: plan.error, code: plan.code });

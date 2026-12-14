@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v126-absen-page';
+const CACHE_NAME = 'st-bp-v127-radius';
 const APP_SHELL = [
   './',
   './index.html',

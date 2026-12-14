@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261214_absen1" />
+  <link rel="stylesheet" href="style.css?v=20261214_radius1" />
   <link rel="stylesheet" href="surat-tugas.css?v=20261214_absen1" />
 </head>
 <body>
@@ -1810,18 +1810,13 @@
     <div class="absen-card">
       <p class="absen-status-line" id="absen-punch-status-line">Memuat status absen…</p>
 
-      <div class="absen-select-wrap">
-        <label class="absen-field-label" for="absen-mode-select">Lokasi absen</label>
-        <div class="absen-select-box">
-          <select id="absen-mode-select" class="absen-select">
-            <option value="office">Area Kantor &middot; titik otomatis 5&ndash;20 m</option>
-            <option value="jobsite">Jobsite &middot; di luar area kantor</option>
-          </select>
-          <svg class="absen-select-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      <div class="absen-loc-card">
+        <div class="absen-loc-head">
+          <span class="absen-loc-badge" id="absen-loc-badge" data-tone="neutral">Membaca lokasi…</span>
+          <button type="button" id="absen-loc-refresh" class="absen-loc-refresh">Perbarui</button>
         </div>
+        <p class="absen-loc-meta" id="absen-loc-meta">Status On Site / Outside ditentukan otomatis dari jarak HP ke kantor.</p>
       </div>
-
-      <p class="absen-office-note" id="absen-punch-office-note">Absen memakai titik kantor (acak 5&ndash;20 m). Tidak perlu keterangan.</p>
 
       <div class="absen-jobsite" id="absen-punch-jobsite" style="display:none;">
         <label class="absen-field-label" for="absen-punch-point">Titik lokasi</label>
@@ -1943,6 +1938,6 @@
 <script src="offline-expenses.js?v=20261213_orient2"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
 <script src="receipt-pdf-render.js?v=20261212_st19"></script>
-<script src="app.js?v=20261214_absen1"></script>
+<script src="app.js?v=20261214_radius1"></script>
 </body>
 </html>

@@ -1,12 +1,15 @@
 /**
  * Rencana absen (Clock In / Clock Out) dari permintaan klien.
  *
- * Aturan yang dipakai aplikasi ST:
- * - Mode "Area Kantor" (On Site): memakai titik kantor + sebaran acak 5-20 m,
- *   tidak butuh keterangan.
- * - Mode "Jobsite" (Out Site): titik lokasi dan keterangan wajib; keterangan
- *   ditulis karyawan sesuai kondisi nyata di lapangan dan dikirim ke BP NET
- *   sebagai REPORT (BP menampilkannya sebagai "Reason").
+ * Aturan yang dipakai aplikasi ST (otomatis, bukan pilih manual):
+ * - Server menghitung jarak titik yang dikirim klien ke titik kantor.
+ * - Jarak <= radius (default 100 m) -> "Area Kantor" (On Site): memakai titik
+ *   kantor + sebaran acak 5-20 m, tidak butuh keterangan. Titik kiriman klien
+ *   sengaja dibuang supaya label On Site tidak pernah membawa koordinat jauh.
+ * - Jarak > radius -> "Jobsite" (Out Site): titik kiriman dipakai apa adanya dan
+ *   keterangan wajib (dikirim ke BP NET sebagai REPORT / "Reason").
+ * - Klien tanpa titik (GPS mati/ditolak) jatuh ke perilaku lama: `position`
+ *   menentukan mode, dan jobsite tetap wajib titik + keterangan.
  *
  * Modul murni supaya bisa diuji tanpa memanggil BP NET.
  */
@@ -15,6 +18,7 @@ import { coerceCoordinatePair } from './location-parse.js';
 
 const MAX_REPORT_LENGTH = 500;
 const MIN_REPORT_LENGTH = 5;
+export const DEFAULT_SITE_RADIUS_M = 100;
 
 function normalizeMode(position) {
   const value = String(position === null || position === undefined ? '' : position).trim().toLowerCase();
@@ -44,42 +48,69 @@ function distanceMeters(aLat, aLon, bLat, bLon) {
   return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+function officeModePlan(distanceM = null) {
+  return {
+    mode: 'office',
+    position: 'On Site',
+    report: '',
+    distance_m: distanceM === null ? null : Math.round(distanceM),
+  };
+}
+
 /**
- * @param {{position?:string, lat?:any, lon?:any, report?:string, office?:{lat:number, lon:number}}} input
- * @returns {{mode:'office', position:'On Site', report:''} |
+ * @param {{position?:string, lat?:any, lon?:any, report?:string,
+ *          office?:{lat:number, lon:number}, radiusM?:number}} input
+ * @returns {{mode:'office', position:'On Site', report:'', distance_m:number|null} |
  *           {mode:'jobsite', position:'Out Site', lat:number, lon:number, report:string, distance_m:number|null} |
- *           {error:string, code:string}}
+ *           {error:string, code:string, distance_m?:number}}
  */
-export function buildAbsenPlan({ position, lat, lon, report, office } = {}) {
+export function buildAbsenPlan({ position, lat, lon, report, office, radiusM } = {}) {
   const mode = normalizeMode(position);
-  if (!mode) {
-    return { error: 'Mode absen tidak dikenal. Pilih Area Kantor atau Jobsite.', code: 'UNKNOWN_POSITION' };
+  const radius = Number.isFinite(Number(radiusM)) && Number(radiusM) > 0
+    ? Number(radiusM)
+    : DEFAULT_SITE_RADIUS_M;
+  const point = coerceCoordinatePair(lat, lon);
+  const officePoint = office && Number.isFinite(office.lat) && Number.isFinite(office.lon) ? office : null;
+
+  // Jalur utama: keputusan diambil dari jarak, bukan dari label mode klien.
+  if (point && officePoint) {
+    const distance = distanceMeters(officePoint.lat, officePoint.lon, point.lat, point.lon);
+    if (distance <= radius) {
+      return officeModePlan(distance);
+    }
+    const reason = normalizeAbsenReport(report);
+    if (reason.length < MIN_REPORT_LENGTH) {
+      return {
+        error: `Titik ${Math.round(distance)} m dari kantor (di luar ${radius} m). Keterangan wajib diisi minimal ${MIN_REPORT_LENGTH} karakter.`,
+        code: 'JOB_SITE_REASON_REQUIRED',
+        distance_m: Math.round(distance),
+      };
+    }
+    return {
+      mode: 'jobsite',
+      position: 'Out Site',
+      lat: point.lat,
+      lon: point.lon,
+      report: reason,
+      distance_m: Math.round(distance),
+    };
   }
 
   if (mode === 'office') {
-    // Titik kantor ditentukan server (acak 5-20 m); titik manual diabaikan supaya
-    // absen "On Site" tidak pernah membawa koordinat jauh.
-    return { mode: 'office', position: 'On Site', report: '' };
+    return officeModePlan(null);
   }
-
-  const point = coerceCoordinatePair(lat, lon);
-  if (!point) {
-    return { error: 'Titik lokasi wajib diisi untuk absen jobsite.', code: 'JOB_SITE_POINT_REQUIRED' };
+  if (mode === 'jobsite') {
+    if (!point) {
+      return { error: 'Titik lokasi wajib diisi untuk absen di luar area kantor.', code: 'JOB_SITE_POINT_REQUIRED' };
+    }
+    const reason = normalizeAbsenReport(report);
+    if (reason.length < MIN_REPORT_LENGTH) {
+      return {
+        error: `Keterangan wajib diisi minimal ${MIN_REPORT_LENGTH} karakter untuk absen di luar area kantor.`,
+        code: 'JOB_SITE_REASON_REQUIRED',
+      };
+    }
+    return { mode: 'jobsite', position: 'Out Site', lat: point.lat, lon: point.lon, report: reason, distance_m: null };
   }
-  const reason = normalizeAbsenReport(report);
-  if (reason.length < MIN_REPORT_LENGTH) {
-    return {
-      error: `Keterangan wajib diisi minimal ${MIN_REPORT_LENGTH} karakter untuk absen jobsite.`,
-      code: 'JOB_SITE_REASON_REQUIRED',
-    };
-  }
-  const officePoint = office && Number.isFinite(office.lat) && Number.isFinite(office.lon) ? office : null;
-  return {
-    mode: 'jobsite',
-    position: 'Out Site',
-    lat: point.lat,
-    lon: point.lon,
-    report: reason,
-    distance_m: officePoint ? Math.round(distanceMeters(officePoint.lat, officePoint.lon, point.lat, point.lon)) : null,
-  };
+  return { error: 'Mode absen tidak dikenal. Pilih Area Kantor atau Jobsite.', code: 'UNKNOWN_POSITION' };
 }
