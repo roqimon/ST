@@ -7329,10 +7329,15 @@ function setupEventListeners() {
   window.__setMultiMode = setMultiMode;
 
   // Jalur multi-nota dari Catat Cepat: galeri multi-pilih → array File langsung.
+  // Daftar multi-nota hidup di pane Bulk, jadi pane harus ikut berpindah —
+  // tanpa ini layar Catat Cepat tampak kosong setelah memilih banyak nota.
   window.startMultiNotaFromQuick = (files) => {
     const list = (files || []).filter((f) => f && (String(f.type || '').startsWith('image/') || f.type === 'application/pdf'));
     if (!list.length) return;
     if (list.length === 1) { handleSelectedFile(list[0]); return; }
+    if (typeof window.setCatatMode === 'function') {
+      window.setCatatMode('bulk', { animate: true });
+    }
     setMultiMode(true);
     multiItems = [];
     const seen = new Set();
