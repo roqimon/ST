@@ -902,7 +902,7 @@ async function confirmPeriodSaveAsNonSt(errorMessage) {
   });
 }
 
-async function submitExpenseRequest({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
+async function submitExpenseRequest({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {}, discardOnDuplicate = false }) {
   if (fields && fields.date) {
     try {
       const guardedDate = await guardSuspiciousExpenseDate(fields.date);
@@ -916,7 +916,7 @@ async function submitExpenseRequest({ endpoint = '/api/expenses', fields = {}, r
   }
   if (window.stOffline) {
     try {
-      const result = await window.stOffline.submitExpense({ endpoint, fields, receiptFile, meta });
+      const result = await window.stOffline.submitExpense({ endpoint, fields, receiptFile, meta, discardOnDuplicate });
       if (result.queued) {
         showRealtimeToast('📡 Disimpan di HP (menunggu sinyal). Otomatis diunggah saat online.', 'info');
       }
@@ -928,7 +928,8 @@ async function submitExpenseRequest({ endpoint = '/api/expenses', fields = {}, r
             endpoint,
             fields: buildNonStRetryFields(fields),
             receiptFile,
-            meta
+            meta,
+            discardOnDuplicate
           });
           showRealtimeToast('📎 Nota disimpan sebagai Non-ST karena di luar periode ST.', 'info');
           return result;
@@ -990,6 +991,20 @@ if (window.stOffline) {
       refreshActiveViewAfterExpenseChange().catch(() => {});
     }
   });
+
+  // Bersihkan sisa antrean lama berstatus "perlu keputusan": nota ganda tidak
+  // perlu ditahan di HP — nota aslinya sudah ada di server. Tanpa ini badge
+  // "N nota perlu keputusan" terus muncul padahal user sudah membatalkan.
+  (async () => {
+    try {
+      const items = await window.stOffline.getOutboxItems();
+      const stale = (items || []).filter((i) => i.status === 'needs_review');
+      for (const item of stale) {
+        await window.stOffline.removeOutboxItem?.(item.id);
+      }
+      if (stale.length) renderOfflineSyncBanner();
+    } catch { /* diam: bukan alur kritis */ }
+  })();
 }
 
 // Gerbang nota ganda: satu tempat untuk semua form (Catat Cepat, Bulk, Edit).

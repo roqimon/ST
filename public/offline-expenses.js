@@ -410,7 +410,7 @@
     };
   }
 
-  async function submitExpense({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {} }) {
+  async function submitExpense({ endpoint = '/api/expenses', fields = {}, receiptFile = null, meta = {}, discardOnDuplicate = false }) {
     const session = activeSession();
     const userId = session?.userId;
     if (!userId) {
@@ -499,17 +499,9 @@
         valErr.status = result.status;
         valErr.detail = result.detail || null;
 
-        // Nota ganda bukan kesalahan permanen: antrean disimpan supaya user
-        // bisa memutuskan "tetap simpan" atau "batalkan" saat membuka aplikasi.
-        if (result.code === 'DUPLICATE_RECEIPT') {
-          item.status = 'needs_review';
-          item.error = result.error;
-          item.duplicateDetail = result.detail || null;
-          item.updatedAt = Date.now();
-          await putOutboxRecord(item, session);
-          notifyListeners({ type: 'outbox-updated' });
-          throw valErr;
-        }
+        // Nota ganda (DUPLICATE_RECEIPT) juga jatuh ke jalur ini: antrean lokal
+        // dibuang supaya layar bersih setelah user membatalkan. Kalau user
+        // memilih "tetap simpan", pemanggil mengirim ulang dengan allow_duplicate=1.
 
         await deleteOutboxRecord(item.id, session);
         notifyListeners({ type: 'outbox-updated' });
@@ -591,7 +583,12 @@
             break;
           }
           if (!result.transient && result.status >= 400 && result.status < 500) {
-            item.status = result.code === 'DUPLICATE_RECEIPT' ? 'needs_review' : 'failed';
+            if (result.code === 'DUPLICATE_RECEIPT') {
+              await deleteOutboxRecord(item.id, session);
+              notifyListeners({ type: 'outbox-updated' });
+              continue;
+            }
+            item.status = 'failed';
             item.error = result.error;
             if (result.detail) item.duplicateDetail = result.detail;
             item.updatedAt = Date.now();
