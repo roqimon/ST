@@ -7,6 +7,7 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { db, initDatabase, checkpointWal } from './db.js';
 import { encryptSecret, decryptSecret } from './crypto-utils.js';
+import { resolveUpdRates, saveUserRates, clearUserRates, saveRates, clearRates, parseRatePair } from './upd-rates.js';
 import { readSession, createSession, revokeSession, isSessionActive, getOfflineKey, wrapLegacyOutboxKey } from './auth-sessions.js';
 import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fetchPengajuanDetailFast, isBpOwner } from './bp-sync.js';
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
@@ -1162,7 +1163,7 @@ app.put('/api/daily-plan/:id', (req, res) => {
   const userId = req.authUserId;
   const { wo_number, job_description, customer, upd_amount } = req.body;
   const plan = db.prepare(`
-    SELECT dp.id, dp.upd_amount, st.status, st.raw_status
+    SELECT dp.id, dp.wo_number, dp.job_description, dp.customer, dp.upd_amount, st.status, st.raw_status
     FROM daily_plans dp
     JOIN visible_surat_tugas st ON st.id = dp.st_id
     WHERE dp.id = ? AND st.user_id = ?
@@ -1179,11 +1180,19 @@ app.put('/api/daily-plan/:id', (req, res) => {
     }
     parsedUpd = Math.round(numUpd);
   }
+  // Hanya field yang dikirim yang diubah; sisanya dipertahankan.
   const result = db.prepare(`
     UPDATE daily_plans 
     SET wo_number = ?, job_description = ?, customer = ?, upd_amount = ?
     WHERE id = ? AND st_id IN (SELECT id FROM visible_surat_tugas WHERE user_id = ?)
-  `).run(wo_number || '', job_description || '', customer || '', parsedUpd, req.params.id, userId);
+  `).run(
+    wo_number !== undefined ? (wo_number || '') : plan.wo_number,
+    job_description !== undefined ? (job_description || '') : plan.job_description,
+    customer !== undefined ? (customer || '') : plan.customer,
+    parsedUpd,
+    req.params.id,
+    userId
+  );
   if (result.changes === 0) return res.status(404).json({ error: 'Daily plan tidak ditemukan.' });
   res.json({ success: true });
 });
@@ -1203,7 +1212,7 @@ app.post('/api/daily-plan', (req, res) => {
   if (isStFinishedBackend(st)) {
     return res.status(400).json({ error: 'Surat Tugas sudah selesai dan daily plan tidak dapat diubah.' });
   }
-  let parsedUpd = 132500;
+  let parsedUpd;
   if (upd_amount !== undefined) {
     const numUpd = Number(upd_amount);
     if (!Number.isFinite(numUpd) || numUpd < 0) {
@@ -1220,23 +1229,38 @@ app.post('/api/daily-plan', (req, res) => {
     });
   }
 
-  // Insert or update
-  db.prepare(`
-    INSERT INTO daily_plans (st_id, date, wo_number, job_description, customer, upd_amount)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(st_id, date) DO UPDATE SET
-      wo_number = excluded.wo_number,
-      job_description = excluded.job_description,
-      customer = excluded.customer,
-      upd_amount = excluded.upd_amount
-  `).run(
-    st_id,
-    date,
-    wo_number || '',
-    job_description || '',
-    customer || '',
-    upd_amount !== undefined ? parsedUpd : 132500
-  );
+  // Upsert yang tidak merusak: field yang tidak dikirim tidak ditimpa, dan tarif UPD
+  // untuk hari baru diambil dari standar berlaku (karyawan → cabang → perusahaan),
+  // bukan angka mati.
+  const existingPlan = db.prepare(
+    'SELECT id, wo_number, job_description, customer, upd_amount FROM daily_plans WHERE st_id = ? AND date = ?'
+  ).get(st_id, date);
+  const userRow = db.prepare('SELECT id, dept FROM users WHERE id = ?').get(userId);
+  const rateFallback = resolveUpdRates(db, userRow || { id: userId }).overnight;
+
+  if (existingPlan) {
+    const nextWo = wo_number !== undefined ? (wo_number || '') : existingPlan.wo_number;
+    const nextJob = job_description !== undefined ? (job_description || '') : existingPlan.job_description;
+    const nextCustomer = customer !== undefined ? (customer || '') : existingPlan.customer;
+    const nextUpd = parsedUpd !== undefined ? parsedUpd : existingPlan.upd_amount;
+    db.prepare(`
+      UPDATE daily_plans
+      SET wo_number = ?, job_description = ?, customer = ?, upd_amount = ?
+      WHERE id = ?
+    `).run(nextWo, nextJob, nextCustomer, nextUpd, existingPlan.id);
+  } else {
+    db.prepare(`
+      INSERT INTO daily_plans (st_id, date, wo_number, job_description, customer, upd_amount)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      st_id,
+      date,
+      wo_number || '',
+      job_description || '',
+      customer || '',
+      parsedUpd !== undefined ? parsedUpd : rateFallback
+    );
+  }
 
   // Perbarui rentang start_date dan end_date ST jika tanggal ini memperluas periode dinas
   let newStart = st.start_date;
@@ -1404,6 +1428,86 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
       res.status(500).json({ error: 'Gagal memproses login pengguna.' });
     }
   }
+});
+
+// GET / PUT / DELETE Standar Tarif UPD (perusahaan → cabang → karyawan)
+function loadRateUser(userId) {
+  return db.prepare('SELECT id, username, fullname, dept FROM users WHERE id = ?').get(userId) || { id: userId };
+}
+
+// Siapa yang boleh mengubah tarif cabang & perusahaan: env ST_UPD_ADMINS (pisah koma,
+// boleh username atau id). Kosong = hanya tarif karyawan sendiri yang bisa diubah.
+function isUpdAdmin(user) {
+  const list = (process.env.ST_UPD_ADMINS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (!list.length || !user) return false;
+  return list.includes(String(user.username || '').toLowerCase()) || list.includes(String(user.id || ''));
+}
+
+function updRatesPayload(user) {
+  const rates = resolveUpdRates(db, user);
+  return {
+    success: true,
+    effective: { daily: rates.daily, overnight: rates.overnight, source: rates.source },
+    branch: rates.branch,
+    levels: rates.levels,
+    canManage: {
+      user: true,
+      branch: isUpdAdmin(user),
+      company: isUpdAdmin(user),
+    },
+  };
+}
+
+app.get('/api/settings/upd', (req, res) => {
+  res.json(updRatesPayload(loadRateUser(req.authUserId)));
+});
+
+app.put('/api/settings/upd', (req, res) => {
+  const user = loadRateUser(req.authUserId);
+  const scope = String(req.body?.scope || 'user').toLowerCase();
+  if (!['user', 'branch', 'company'].includes(scope)) {
+    return res.status(400).json({ error: 'Cakupan tarif tidak dikenal.' });
+  }
+  if (scope !== 'user' && !isUpdAdmin(user)) {
+    return res.status(403).json({ error: 'Hanya admin yang dapat mengubah tarif cabang atau perusahaan.' });
+  }
+  const rates = parseRatePair(req.body?.daily, req.body?.overnight);
+  if (!rates) {
+    return res.status(400).json({ error: 'Tarif UPD tidak valid. Isi angka antara 1.000 dan 50.000.000.' });
+  }
+  if (scope === 'company') {
+    saveRates(db, 'company', '', rates, req.authUserId);
+  } else if (scope === 'branch') {
+    const branch = (req.body?.ref || user.dept || '').trim();
+    if (!branch) return res.status(400).json({ error: 'Cabang (departemen) belum diisi untuk akun ini.' });
+    saveRates(db, 'branch', branch, rates, req.authUserId);
+  } else {
+    saveUserRates(db, req.authUserId, rates, req.authUserId);
+  }
+  res.json(updRatesPayload(loadRateUser(req.authUserId)));
+});
+
+app.delete('/api/settings/upd', (req, res) => {
+  const user = loadRateUser(req.authUserId);
+  const scope = String(req.query.scope || 'user').toLowerCase();
+  if (!['user', 'branch', 'company'].includes(scope)) {
+    return res.status(400).json({ error: 'Cakupan tarif tidak dikenal.' });
+  }
+  if (scope !== 'user' && !isUpdAdmin(user)) {
+    return res.status(403).json({ error: 'Hanya admin yang dapat mengubah tarif cabang atau perusahaan.' });
+  }
+  if (scope === 'company') {
+    clearRates(db, 'company', '');
+  } else if (scope === 'branch') {
+    const branch = (req.query.ref || user.dept || '').trim();
+    if (branch) clearRates(db, 'branch', branch);
+  } else {
+    clearUserRates(db, req.authUserId);
+  }
+  res.json(updRatesPayload(loadRateUser(req.authUserId)));
 });
 
 // GET / PUT User BP Account Settings
@@ -3847,6 +3951,8 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
       : '';
 
     const defaultDate = isValidIsoDate(req.body?.defaultDate) ? req.body.defaultDate : getJakartaTodayIso();
+    const rateUser = db.prepare('SELECT id, dept FROM users WHERE id = ?').get(req.authUserId);
+    const updRate = resolveUpdRates(db, rateUser || { id: req.authUserId });
 
     const prompt = [
       'Anda adalah asisten pencatat pengeluaran perjalanan dinas Indonesia (PT Bina Pertiwi).',
@@ -3860,7 +3966,7 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
       '- Taxi: taksi, bluebird, grab/gocar/grabbike, gojek/goride, maxim, indrive, ojol, ojek, angkot, shuttle, sewa/rental mobil/motor, tol/e-toll/flazz/topup tol, parkir/tiket parkir/parkir hotel/parkir bandara, cuci mobil, tambal ban.',
       '- Ticket: tiket pesawat/kapal/kereta/bus/damri, garuda, citilink, lion, batik, airasia, pelni, asdp, ferry, speedboat, kai, whoosh, railink, boarding pass.',
       '- Airport Tax: airport tax, pajak bandara, psc, wrapping koper/bagasi, excess baggage, kelebihan bagasi, porter.',
-      '- Upah Perjalanan Dinas: UPD (79500 harian/standar, 132500 full/menginap), makan, makan di hotel, sarapan, makan siang/malam, warung, warteg, warkop, resto, kopi/ngopi, gofood, grabfood, shopeefood, snack.',
+      `- Upah Perjalanan Dinas: UPD (${updRate.daily} harian/standar, ${updRate.overnight} full/menginap), makan, makan di hotel, sarapan, makan siang/malam, warung, warteg, warkop, resto, kopi/ngopi, gofood, grabfood, shopeefood, snack.`,
       `Tanggal default hari ini: ${defaultDate}.`,
       'Aturan:',
       '- amount: angka bulat rupiah (tanpa titik/koma). Jika tidak ada nominal jelas, isi 0.',

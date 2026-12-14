@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const dbPath = path.join(__dirname, '..', 'data.sqlite');
+const dbPath = process.env.ST_DB_PATH || path.join(__dirname, '..', 'data.sqlite');
 export const db = new DatabaseSync(dbPath);
 
 // Enable WAL for performance & concurrency, busy timeout, and enforce foreign keys
@@ -248,7 +248,23 @@ export function initDatabase() {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (lembur_id) REFERENCES lembur_requests(id) ON DELETE CASCADE
     );
+
+    -- Standar tarif UPD: perusahaan (ref ''), cabang (ref = users.dept), karyawan (ref = users.id).
+    -- Baris yang dipakai = yang paling spesifik; lihat backend/upd-rates.js.
+    CREATE TABLE IF NOT EXISTS upd_rates (
+      scope TEXT NOT NULL CHECK (scope IN ('company', 'branch', 'user')),
+      ref TEXT NOT NULL DEFAULT '',
+      daily INTEGER NOT NULL,
+      overnight INTEGER NOT NULL,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_by INTEGER,
+      PRIMARY KEY (scope, ref)
+    );
   `);
+
+  // Standar perusahaan hanya diisi sekali; jangan menimpa nilai yang sudah diubah admin.
+  db.prepare(`INSERT OR IGNORE INTO upd_rates (scope, ref, daily, overnight)
+              VALUES ('company', '', 79500, 132500)`).run();
 
   // Auto-migration columns for users table
   const userColumns = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);

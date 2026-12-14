@@ -1267,6 +1267,155 @@ function saveUpdRates(daily, overnight) {
   return { daily: d, overnight: o };
 }
 
+// Tarif UPD berlaku: karyawan → cabang → perusahaan (disimpan di server).
+// Cache lokal hanya salinan supaya layar langsung terisi; server tetap sumber kebenaran.
+let updRatesInfo = null;
+
+const fmtRupiah = (n) => `Rp ${Math.round(Number(n) || 0).toLocaleString('id-ID')}`;
+
+function updRateSourceLabel(info) {
+  const source = info?.effective?.source || updRatesInfo?.effective?.source;
+  if (source === 'user') return 'tarif sendiri';
+  if (source === 'branch') {
+    const branch = info?.branch || updRatesInfo?.branch;
+    return branch ? `standar cabang ${branch}` : 'standar cabang';
+  }
+  return 'standar perusahaan';
+}
+
+function updateUpdRateLabels(rates) {
+  const daily = Number(rates?.daily) > 0 ? Number(rates.daily) : getUpdDailyRate();
+  const overnight = Number(rates?.overnight) > 0 ? Number(rates.overnight) : getUpdOvernightRate();
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  setText('upd-seg-daily-price', `${fmtRupiah(daily)} / hari`);
+  setText('upd-seg-overnight-price', `${fmtRupiah(overnight)} / hari`);
+  setText('modal-upd-daily-price', fmtRupiah(daily));
+  setText('modal-upd-overnight-price', fmtRupiah(overnight));
+  const select = document.getElementById('input-wo-upd');
+  if (typeof syncEditWoUpdOptions === 'function') {
+    syncEditWoUpdOptions(select ? select.value : 0);
+  }
+}
+
+function applyUpdRates(info) {
+  if (!info || !info.effective) return false;
+  const saved = saveUpdRates(Number(info.effective.daily), Number(info.effective.overnight));
+  updRatesInfo = info;
+  quickUpdAmount = saved.overnight;
+  updateUpdRateLabels(saved);
+  return true;
+}
+
+async function syncUpdRatesFromServer() {
+  try {
+    const res = await fetch('/api/settings/upd');
+    if (!res.ok) return false;
+    const info = await res.json();
+    if (!applyUpdRates(info)) return false;
+    refreshSettingsUpdFields();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function refreshSettingsUpdFields() {
+  const dailyInput = document.getElementById('setting-upd-daily');
+  const overnightInput = document.getElementById('setting-upd-overnight');
+  if (dailyInput) dailyInput.value = getUpdDailyRate().toLocaleString('id-ID');
+  if (overnightInput) overnightInput.value = getUpdOvernightRate().toLocaleString('id-ID');
+  const sourceEl = document.getElementById('settings-upd-source');
+  if (sourceEl) {
+    sourceEl.textContent = `Berlaku: ${updRateSourceLabel()} — Lokal ${fmtRupiah(getUpdDailyRate())}, Menginap ${fmtRupiah(getUpdOvernightRate())}`;
+  }
+  updateUpdRateLabels();
+  refreshUpdAdminFields();
+}
+
+function refreshUpdAdminFields() {
+  const box = document.getElementById('settings-upd-admin');
+  if (!box) return;
+  const can = updRatesInfo?.canManage || {};
+  const allowed = Boolean(can.branch || can.company);
+  box.style.display = allowed ? '' : 'none';
+  if (!allowed) return;
+  const levels = updRatesInfo?.levels || {};
+  const set = (id, value) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.value = Number(value) > 0 ? Number(value).toLocaleString('id-ID') : '';
+  };
+  const branchEl = document.getElementById('settings-upd-admin-branch');
+  if (branchEl) branchEl.textContent = updRatesInfo?.branch || 'belum ditentukan';
+  set('setting-upd-branch-daily', levels.branch?.daily);
+  set('setting-upd-branch-overnight', levels.branch?.overnight);
+  set('setting-upd-company-daily', levels.company?.daily);
+  set('setting-upd-company-overnight', levels.company?.overnight);
+}
+
+async function saveRateScope(scope, dailyText, overnightText) {
+  const daily = parseInt(String(dailyText || '').replace(/\D/g, ''), 10);
+  const overnight = parseInt(String(overnightText || '').replace(/\D/g, ''), 10);
+  if (!(daily >= 1000) || !(overnight >= 1000)) {
+    return { ok: false, message: '⚠️ Tarif tidak valid. Isi angka minimal 1.000.' };
+  }
+  try {
+    const res = await fetch('/api/settings/upd', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope, daily, overnight }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, message: `⚠️ ${json.error || 'Gagal menyimpan tarif.'}` };
+    applyUpdRates(json);
+    refreshSettingsUpdFields();
+    const label = scope === 'company' ? 'standar perusahaan' : scope === 'branch' ? `standar cabang ${json.branch || ''}`.trim() : 'tarif pribadi';
+    return { ok: true, message: `✅ Tersimpan: ${label} — Lokal ${fmtRupiah(daily)}, Menginap ${fmtRupiah(overnight)}` };
+  } catch {
+    return { ok: false, message: '⚠️ Tidak dapat menghubungi server. Coba lagi saat sinyal stabil.' };
+  }
+}
+
+async function resetRateScope(scope) {
+  try {
+    const res = await fetch(`/api/settings/upd?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, message: `⚠️ ${json.error || 'Gagal menghapus tarif.'}` };
+    applyUpdRates(json);
+    refreshSettingsUpdFields();
+    return { ok: true, message: `↺ Dihapus. Berlaku sekarang: ${fmtRupiah(json.effective?.daily)} / ${fmtRupiah(json.effective?.overnight)} (${updRateSourceLabel(json)})` };
+  } catch {
+    return { ok: false, message: '⚠️ Tidak dapat menghubungi server.' };
+  }
+}
+
+function initUpdAdminHandlers() {
+  const fb = document.getElementById('settings-upd-admin-feedback');
+  const showFb = (text) => {
+    if (!fb) return;
+    fb.textContent = text;
+    fb.style.display = 'block';
+    setTimeout(() => { fb.style.display = 'none'; }, 5000);
+  };
+  document.getElementById('btn-save-branch-rate')?.addEventListener('click', async () => {
+    const r = await saveRateScope('branch',
+      document.getElementById('setting-upd-branch-daily')?.value,
+      document.getElementById('setting-upd-branch-overnight')?.value);
+    showFb(r.message);
+  });
+  document.getElementById('btn-reset-branch-rate')?.addEventListener('click', async () => {
+    const r = await resetRateScope('branch');
+    showFb(r.message);
+  });
+  document.getElementById('btn-save-company-rate')?.addEventListener('click', async () => {
+    const r = await saveRateScope('company',
+      document.getElementById('setting-upd-company-daily')?.value,
+      document.getElementById('setting-upd-company-overnight')?.value);
+    showFb(r.message);
+  });
+}
+
+
 // ==================== APP INIT ====================
 /**
  * Kirim job autofill. Kalau server menjawab NEEDS_CHECK (proses sebelumnya
@@ -1317,6 +1466,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (!u?.id) return;
   void requestPersistentStorage();
   await loadInitialData();
+  void syncUpdRatesFromServer();
+  initUpdAdminHandlers();
   initRealtimeSse();
   triggerBackgroundAutoSync();
 });
@@ -1387,7 +1538,7 @@ function levenshtein(a, b) {
 
 function getNoteSuggestionsList() {
   const defaults = [
-    'UPD 79500', 'UPD FULL 132500',
+    `UPD ${getUpdDailyRate()}`, `UPD FULL ${getUpdOvernightRate()}`,
     'BBM', 'Solar', 'Bensin', 'Pertalite', 'Pertamax',
     'Hotel', 'Penginapan', 'Laundry',
     'Taxi', 'Grab', 'Gojek', 'Sewa Transport', 'Tol', 'Parkir', 'Cuci Mobil',
@@ -1705,7 +1856,7 @@ async function seedSampleData(stId) {
           wo_number: '6000073006',
           job_description: 'PS 2 MX5100 PT STEELINDO - BELITUNG',
           customer: 'PT STEELINDO WAHANA PERKASA',
-          upd_amount: 132500
+          upd_amount: getUpdOvernightRate()
         })
       });
       await fetch('/api/expenses', {
@@ -1743,7 +1894,7 @@ async function seedSampleData(stId) {
           wo_number: '6000073005',
           job_description: 'PS 2 MX5100 PT STEELINDO - BELITUNG',
           customer: 'PT STEELINDO WAHANA PERKASA',
-          upd_amount: 132500
+          upd_amount: getUpdOvernightRate()
         })
       });
       await fetch('/api/expenses', {
@@ -1781,7 +1932,7 @@ async function seedSampleData(stId) {
           wo_number: '6000073004',
           job_description: 'PS 2 MX5100 PT STEELINDO - BELITUNG',
           customer: 'PT STEELINDO WAHANA PERKASA',
-          upd_amount: 132500
+          upd_amount: getUpdOvernightRate()
         })
       });
       await fetch('/api/expenses', {
@@ -2829,7 +2980,7 @@ function updateQuickUpdShortcutsUI() {
 
   const currentUpd = day ? (day.upd_amount || 0) : 0;
 
-  if (currentUpd === 79500) {
+  if (currentUpd === getUpdDailyRate()) {
     btnHalf.style.border = '2px solid #2563eb';
     btnHalf.style.background = '#eff6ff';
     btnHalf.style.color = '#1d4ed8';
@@ -2837,7 +2988,7 @@ function updateQuickUpdShortcutsUI() {
     btnFull.style.border = '1px solid #cbd5e1';
     btnFull.style.background = '#ffffff';
     btnFull.style.color = '#1e293b';
-  } else if (currentUpd === 132500) {
+  } else if (currentUpd === getUpdOvernightRate()) {
     btnFull.style.border = '2px solid var(--bp-orange)';
     btnFull.style.background = 'var(--bp-orange-light)';
     btnFull.style.color = 'var(--bp-orange-dark)';
@@ -3478,7 +3629,7 @@ function renderStHierarchy() {
             <div class="tx-icon-box" aria-hidden="true">${stExpenseIcon("UPD")}</div>
             <div class="tx-copy">
               <div class="tx-name">UPD · ${day.wo_number ? escapeHtml(day.wo_number) : 'Tanpa WO'}</div>
-              <div class="tx-desc">${escapeHtml(day.job_description || (day.upd_amount === 132500 ? 'Menginap' : 'Lokal'))}</div>
+              <div class="tx-desc">${escapeHtml(day.job_description || (Number(day.upd_amount) === getUpdOvernightRate() ? 'Menginap' : 'Lokal'))}</div>
             </div>
           </div>
           <div class="tx-right">
@@ -4885,7 +5036,7 @@ function setupEventListeners() {
     const btnOvernight = document.getElementById('btn-quick-upd-overnight');
     const btnDaily = document.getElementById('btn-quick-upd-daily');
     if (btnOvernight && btnDaily) {
-      const isOvernight = amount === 132500;
+      const isOvernight = amount === getUpdOvernightRate();
       btnOvernight.style.border = isOvernight ? '2px solid #2563eb' : '1px solid #cbd5e1';
       btnOvernight.style.background = isOvernight ? '#eff6ff' : '#fff';
       btnOvernight.style.color = isOvernight ? '#1d4ed8' : '#475569';
@@ -4894,7 +5045,7 @@ function setupEventListeners() {
       btnDaily.style.color = !isOvernight ? '#1d4ed8' : '#475569';
     }
     if (quickInput) {
-      quickInput.value = amount === 132500 ? '132.500' : '79.500';
+      quickInput.value = Number(amount || 0).toLocaleString('id-ID');
       updateQuickPreview();
     }
   };
@@ -6689,6 +6840,8 @@ function setupEventListeners() {
     const overnightInput = document.getElementById('setting-upd-overnight');
     if (dailyInput) dailyInput.value = getUpdDailyRate().toLocaleString('id-ID');
     if (overnightInput) overnightInput.value = getUpdOvernightRate().toLocaleString('id-ID');
+    updateUpdRateLabels();
+    void syncUpdRatesFromServer();
   };
 
   const setTopNavActive = (activeId) => {
@@ -6782,27 +6935,63 @@ function setupEventListeners() {
     }
   });
 
-  document.getElementById('btn-save-upd-settings')?.addEventListener('click', () => {
+  document.getElementById('btn-save-upd-settings')?.addEventListener('click', async () => {
     const dailyVal = parseInt((document.getElementById('setting-upd-daily')?.value || '').replace(/\D/g, ''), 10);
     const overnightVal = parseInt((document.getElementById('setting-upd-overnight')?.value || '').replace(/\D/g, ''), 10);
-    const saved = saveUpdRates(dailyVal, overnightVal);
-    renderSettingsPage();
     const fb = document.getElementById('settings-upd-feedback');
-    if (fb) {
-      fb.textContent = `✅ Tersimpan: Lokal Rp ${saved.daily.toLocaleString('id-ID')} | Menginap Rp ${saved.overnight.toLocaleString('id-ID')}`;
+    const showFb = (text) => {
+      if (!fb) return;
+      fb.textContent = text;
       fb.style.display = 'block';
-      setTimeout(() => { fb.style.display = 'none'; }, 3000);
+      setTimeout(() => { fb.style.display = 'none'; }, 4000);
+    };
+    if (!(dailyVal >= 1000) || !(overnightVal >= 1000)) {
+      showFb('⚠️ Tarif tidak valid. Isi angka minimal 1.000.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/settings/upd', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ daily: dailyVal, overnight: overnightVal })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showFb(`⚠️ Gagal menyimpan ke server: ${err.error || res.status}. Tarif disimpan di perangkat saja.`);
+        saveUpdRates(dailyVal, overnightVal);
+        refreshSettingsUpdFields();
+        return;
+      }
+      const info = await res.json();
+      applyUpdRates(info);
+      refreshSettingsUpdFields();
+      showFb(`✅ Tersimpan di server: Lokal ${fmtRupiah(getUpdDailyRate())} | Menginap ${fmtRupiah(getUpdOvernightRate())}`);
+    } catch {
+      saveUpdRates(dailyVal, overnightVal);
+      refreshSettingsUpdFields();
+      showFb('⚠️ Offline. Tarif disimpan di perangkat dan akan dipakai saat membuat UPD.');
     }
   });
 
-  document.getElementById('btn-reset-upd-settings')?.addEventListener('click', () => {
-    const saved = saveUpdRates(79500, 132500);
-    renderSettingsPage();
+  document.getElementById('btn-reset-upd-settings')?.addEventListener('click', async () => {
     const fb = document.getElementById('settings-upd-feedback');
-    if (fb) {
-      fb.textContent = `↺ Direset ke default: Rp ${saved.daily.toLocaleString('id-ID')} & Rp ${saved.overnight.toLocaleString('id-ID')}`;
+    const showFb = (text) => {
+      if (!fb) return;
+      fb.textContent = text;
       fb.style.display = 'block';
-      setTimeout(() => { fb.style.display = 'none'; }, 3000);
+      setTimeout(() => { fb.style.display = 'none'; }, 4000);
+    };
+    try {
+      const res = await fetch('/api/settings/upd', { method: 'DELETE' });
+      if (!res.ok) throw new Error(String(res.status));
+      const info = await res.json();
+      applyUpdRates(info);
+      refreshSettingsUpdFields();
+      showFb(`↺ Kembali ke ${updRateSourceLabel(info)}: Lokal ${fmtRupiah(getUpdDailyRate())} | Menginap ${fmtRupiah(getUpdOvernightRate())}`);
+    } catch {
+      const saved = saveUpdRates(getUpdDailyRate(), getUpdOvernightRate());
+      refreshSettingsUpdFields();
+      showFb(`↺ Gagal menghubungi server. Tarif perangkat tetap ${fmtRupiah(saved.daily)} & ${fmtRupiah(saved.overnight)}.`);
     }
   });
 
