@@ -8373,7 +8373,7 @@ function setupEventListeners() {
         <div class="tx-left">
           <div class="tx-icon-box" style="background:#fef3c7; color:#b45309;">🛠️</div>
           <div>
-            <div class="tx-name">${item.wo}</div>
+            <div class="tx-name">${escapeHtml(item.wo || '-')}</div>
             <div class="tx-desc">${item.count_items} item pengeluaran</div>
           </div>
         </div>
@@ -11734,14 +11734,14 @@ function renderSplitDaysList() {
           ${nonStChipHtml}
           <span style="color:var(--muted); font-size:11px;">•</span>
           <span data-split-wo-label-for="${dayId}" style="font-size:11.5px; font-weight:800; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-            ${defaultWo ? `<span style="color:var(--bp-orange-dark);">${defaultWo}</span>` : '<span style="color:var(--muted); font-style:italic;">Tanpa WO</span>'}
+            ${defaultWo ? `<span style="color:var(--bp-orange-dark);">${escapeHtml(defaultWo)}</span>` : '<span style="color:var(--muted); font-style:italic;">Tanpa WO</span>'}
           </span>
         </div>
         <button type="button" class="btn-change-split-wo" data-day-id="${dayId}"
                 style="border:0; background:#eff6ff; color:#2563eb; font-weight:800; font-size:11px; padding:4px 8px; border-radius:8px; cursor:pointer; flex-shrink:0;">
           Ganti WO ▾
         </button>
-        <input type="hidden" class="split-day-wo-input" data-day-id="${dayId}" data-split-wo-for="${dayId}" value="${defaultWo}" />
+        <input type="hidden" class="split-day-wo-input" data-day-id="${dayId}" data-split-wo-for="${dayId}" value="${escapeHtml(defaultWo || '')}" />
       `;
 
       card.querySelector('.btn-change-split-wo').onclick = (e) => {
@@ -13202,8 +13202,32 @@ function renderPeriodAuditSheet() {
     }).join('');
   }
   if (csvLink) {
-    csvLink.href = `/api/st/${data.st.id}/period-audit?format=csv`;
-    csvLink.setAttribute('download', `Audit_Periode_${String(data.st.st_number || 'ST').replace(/[^a-zA-Z0-9._-]+/g, '_')}.csv`);
+    // <a href> biasa tidak bisa mengirim header X-ST-Session (wajib untuk /api),
+    // jadi unduh lewat fetch + blob.
+    const csvName = `Audit_Periode_${String(data.st.st_number || 'ST').replace(/[^a-zA-Z0-9._-]+/g, '_')}.csv`;
+    csvLink.setAttribute('href', '#');
+    csvLink.onclick = async (event) => {
+      event.preventDefault();
+      const session = window.getStSession?.();
+      try {
+        const res = await fetch(`/api/st/${data.st.id}/period-audit?format=csv`, {
+          credentials: 'same-origin',
+          headers: session?.id ? { 'X-ST-Session': session.id } : {},
+        });
+        if (!res.ok) throw new Error(`Gagal mengunduh CSV (${res.status}).`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = csvName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch (err) {
+        void showAppDialog({ title: 'Unduh gagal', message: err.message || 'Gagal mengunduh CSV.', tone: 'danger' });
+      }
+    };
   }
 }
 

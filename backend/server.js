@@ -15,6 +15,7 @@ import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orient
 import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
 import { parseLocationInput, extractPlusCode, decodePlusCode } from './location-parse.js';
 import { buildAbsenPlan } from './absen-plan.js';
+import { isBlockedHost } from './net-guard.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -214,7 +215,8 @@ app.get('/api/health', (req, res) => {
     db.prepare('SELECT 1').get();
     res.json({ status: 'ok', uptimeSeconds: Math.round(process.uptime()) });
   } catch (err) {
-    res.status(500).json({ status: 'error', error: err.message });
+    console.error('[Health] DB check gagal:', err.message);
+    res.status(500).json({ status: 'error' });
   }
 });
 
@@ -230,6 +232,44 @@ app.use('/api', (req, res, next) => {
   req.authUserId = session.user_id;
   next();
 });
+
+// Pembatas untuk endpoint mahal (buka Chromium / login ulang ke BP NET).
+// Tanpa ini satu akun bisa memicu puluhan browser dan mematikan server.
+const heavyActionBuckets = new Map();
+function createHeavyActionLimiter({ scope, max, windowMs }) {
+  return (req, res, next) => {
+    const key = `${scope}:${req.authUserId || req.ip}`;
+    const now = Date.now();
+    if (heavyActionBuckets.size > 5000) {
+      for (const [k, v] of heavyActionBuckets.entries()) {
+        if (now > v.resetAt) heavyActionBuckets.delete(k);
+      }
+    }
+    const entry = heavyActionBuckets.get(key);
+    if (!entry || now > entry.resetAt) {
+      heavyActionBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      const waitMs = Math.max(1000, entry.resetAt - now);
+      res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
+      return res.status(429).json({
+        error: `Terlalu sering memuat data dari BP NET. Coba lagi dalam ${Math.ceil(waitMs / 60000)} menit.`,
+      });
+    }
+    return next();
+  };
+}
+
+const bpHeavyLimiter = createHeavyActionLimiter({ scope: 'bp-heavy', max: 20, windowMs: 10 * 60 * 1000 });
+app.use([
+  '/api/sync',
+  '/api/wo/sync',
+  '/api/bp/lembur-form',
+  '/api/bp/absen/sync',
+  '/api/bp/lembur-history/sync',
+], bpHeavyLimiter);
 
 // Server-Sent Events stream untuk push update real-time saat aplikasi dibuka
 app.get('/api/events', (req, res) => {
@@ -302,7 +342,9 @@ const clientErrorLimiter = createRateLimiter({
 });
 
 app.post('/api/auth/legacy-outbox-key', legacyOutboxLimiter, (req, res) => {
-  const { userId, itemId, key } = req.body || {};
+  const { itemId, key } = req.body || {};
+  // userId selalu dari sesi — jangan pernah percaya userId kiriman klien (IDOR).
+  const userId = req.authUserId;
   if (!Number.isSafeInteger(userId) || userId <= 0 || typeof itemId !== 'string' || !/^[A-Za-z0-9-]{8,128}$/.test(itemId)
     || typeof key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(key)) {
     return res.sendStatus(400);
@@ -318,6 +360,7 @@ function endSession(session) {
 
 app.post('/api/auth/logout', (req, res) => {
   endSession(req.authSession);
+  res.clearCookie('st_session', { path: '/' });
   res.sendStatus(204);
 });
 
@@ -2155,6 +2198,59 @@ app.get('/api/bp/absen/status', async (req, res) => {
 // (atau dari isi halaman) sehingga tempelan dari aplikasi Maps tetap bisa dipakai.
 const MAPS_LINK_HOSTS = /(^|\.)(goo\.gl|google\.com|google\.co\.id|g\.co|maps\.google\.com)$/i;
 
+// Batas fetch link Maps: hanya host Google, tiap hop redirect divalidasi ulang,
+// dan isi halaman dipotong supaya tidak bisa dipakai menarik file besar.
+const MAPS_FETCH_MAX_BYTES = 512 * 1024;
+const MAPS_FETCH_MAX_HOPS = 4;
+const MAPS_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36';
+
+function isAllowedMapsUrl(url) {
+  return /^https?:$/.test(url.protocol)
+    && MAPS_LINK_HOSTS.test(url.hostname)
+    && !isBlockedHost(url.hostname);
+}
+
+async function fetchMapsPage(startUrl) {
+  let current = new URL(startUrl.toString());
+  for (let hop = 0; hop < MAPS_FETCH_MAX_HOPS; hop += 1) {
+    if (!isAllowedMapsUrl(current)) return null;
+    const response = await fetch(current.toString(), {
+      redirect: 'manual',
+      headers: { 'User-Agent': MAPS_USER_AGENT },
+      signal: AbortSignal.timeout(8000),
+    });
+    const location = response.headers.get('location');
+    if (response.status >= 300 && response.status < 400 && location) {
+      let next;
+      try {
+        next = new URL(location, current);
+      } catch {
+        return null;
+      }
+      current = next;
+      continue;
+    }
+    return { response, finalUrl: current.toString() };
+  }
+  return null;
+}
+
+async function readBodyCapped(response, maxBytes) {
+  const reader = response.body?.getReader?.();
+  if (!reader) return '';
+  const chunks = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const buf = Buffer.from(value);
+    chunks.push(buf);
+    total += buf.length;
+  }
+  try { await reader.cancel(); } catch { /* abaikan */ }
+  return Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8');
+}
+
 /**
  * Cari titik acuan untuk Plus Code pendek ("PVCW+XQM") dari sisa teks alamatnya.
  * Query dicoba dari yang paling spesifik ke paling umum karena Nominatim sering
@@ -2251,13 +2347,12 @@ app.post('/api/bp/absen/resolve-location', async (req, res) => {
       return res.status(400).json({ error: 'Hanya link Google Maps yang bisa dibuka otomatis.' });
     }
 
-    const response = await fetch(parsedUrl.toString(), {
-      redirect: 'follow',
-      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36' },
-      signal: AbortSignal.timeout(8000),
-    });
-    const finalUrl = response.url || parsedUrl.toString();
-    const html = await response.text().catch(() => '');
+    const fetched = await fetchMapsPage(parsedUrl);
+    if (!fetched) {
+      return res.status(400).json({ error: 'Link tidak bisa dibuka otomatis. Tempel titik koordinatnya langsung.' });
+    }
+    const finalUrl = fetched.finalUrl;
+    const html = await readBodyCapped(fetched.response, MAPS_FETCH_MAX_BYTES).catch(() => '');
 
     const fromUrl = parseLocationInput(finalUrl);
     if (fromUrl) return res.json({ success: true, lat: fromUrl.lat, lon: fromUrl.lon, expanded: true, url: finalUrl });
@@ -4933,8 +5028,11 @@ app.use((err, req, res, next) => {
 
 let stopSyncSchedulers = () => {};
 
-const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[ST Server] Running on http://localhost:${PORT}`);
+// Bind ke loopback: satu-satunya pintu dari internet adalah Caddy (TLS + WAF).
+// Sebelumnya 0.0.0.0 sehingga app bisa dijangkau langsung tanpa TLS bila firewall berubah.
+const LISTEN_HOST = process.env.HOST || '127.0.0.1';
+const server = app.listen(PORT, LISTEN_HOST, () => {
+  console.log(`[ST Server] Running on http://${LISTEN_HOST}:${PORT}`);
   if (process.env.DISABLE_SCHEDULERS !== '1') {
     stopSyncSchedulers = startSyncSchedulers({ db, executeUserSync });
   }
