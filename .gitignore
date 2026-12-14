@@ -8,9 +8,11 @@ backups/
 Thumbs.db
 *.log
 .app-secret
-.app-secret.*.tmp
+.app-secret.*
 .deepseek-key
+.deepseek-key.*
 .ai-key
+.ai-key.*
 .env
 
 # Materi presentasi besar (simpan lokal, jangan di repo)
