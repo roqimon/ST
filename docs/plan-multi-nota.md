@@ -71,3 +71,14 @@ Tanggal rencana: 2026-12-14. Disusun setelah membaca kode; belum ada eksekusi.
 ## Pengujian
 - npm test (unit) + uji manual staging: 3 nota fuel, 1 hotel 2 malam, 1 skip,
   1 file identik, 1 file korup, offline saat simpan.
+
+## STATUS (2026-12-14): SEBAGIAN LIVE
+- Commit 175da1b: mode multi di Bulk Input (live, terverifikasi md5).
+- Commit 703eb85: jalur multi dari Catat Cepat (galeri multi-pilih).
+- Commit aeb2424: fix — pindah otomatis pane quick→bulk saat multi dipilih.
+- Uji server: nota identik ditolak 409 DUPLICATE_RECEIPT dengan pesan jelas. ✅
+- LACAK: kasus user "tes kirim belum bisa" — perlu uji manual di HP:
+  1) Catat Cepat → Dari Galeri → pilih 2+ nota → HARUS pindah ke pane Bulk + daftar tampil.
+  2) Nota sama/sudah dideklarasikan → saat SIMPAN muncul sheet duplikat (bukan saat pilih).
+  NB: pemeriksaan duplikat DI KLIEN (hash identik) hanya antar-file dalam satu pilihan.
+  Duplikat vs data server BARU terdeteksi SAAT SIMPAN (server 409) — bukan saat pilih.
