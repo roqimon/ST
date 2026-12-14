@@ -6685,7 +6685,8 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
 .multi-notice { padding:10px 13px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:11.5px; font-weight:700; line-height:1.45; }
 .multi-row { display:flex; gap:11px; padding:11px 12px; align-items:center; }
 .multi-row + .multi-row, .multi-sub + .multi-row { border-top:1px solid #f1f5f9; }
-.multi-row--failed, .multi-row--duplicate { background:#fef2f2; }
+.multi-row--failed { background:#fef2f2; }
+.multi-row--duplicate { background:#fffbeb; }
 .multi-row--saved { background:#f0fdf4; }
 .multi-row--saved .multi-t { color:#166534; }
 .multi-row--skipped { opacity:.62; background:#f8fafc; }

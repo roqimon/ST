@@ -7247,23 +7247,53 @@ function setupEventListeners() {
         }
       }
       if (seq !== multiScanSeq) return;
-      if (!parsed || (!parsed.total && !parsed.category && !parsed.date)) {
+      if (!parsed || (!parsed.total && !parsed.date && !parsed.category)) {
         item.status = 'failed';
         item.error = lastErr || 'Nota tidak terbaca';
       } else if (anchor && parsed.category && parsed.category !== anchor) {
         item.status = 'skipped';
-        item.error = `beda kategori (${parsed.category})`;
+        item.error = `beda kategori (${parsed.category}) — input ulang manual`;
       } else if (!anchor && parsed.category) {
         anchor = parsed.category;
         multiBatchCat = anchor;
-        item.status = 'ok';
-        item.parsed = parsed;
+        await multiCheckServerDuplicate(item, parsed, seq);
       } else {
-        item.status = 'ok';
-        item.parsed = parsed;
+        await multiCheckServerDuplicate(item, parsed, seq);
       }
       renderMultiList();
     }
+  };
+
+  // Cek "sudah pernah dideklarasikan?" langsung ke server (hash file + tanggal +
+  // kategori + nominal). File kembar → status duplicate (diblokir saat simpan);
+  // yang mirip (tanggal+nominal sama, file beda) hanya diberi peringatan kuning.
+  const multiCheckServerDuplicate = async (item, parsed, seq) => {
+    item.parsed = parsed;
+    item.status = 'ok';
+    item.duplicateInfo = null;
+    try {
+      const hash = await multiFileHash(item.file);
+      const body = {
+        hash,
+        date: parsed.checkIn || parsed.date || '',
+        category: multiBatchCat || parsed.category || '',
+        amount: parsed.total || 0,
+      };
+      const res = await fetch('/api/expenses/receipt-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (seq !== multiScanSeq) return;
+      const data = await res.json().catch(() => ({}));
+      if (data?.duplicate && data?.detail) {
+        item.duplicateInfo = data.detail;
+        if (data.detail.match_type === 'file') {
+          item.status = 'duplicate';
+          item.error = data.detail.error || 'Nota sudah pernah diinput';
+        }
+      }
+    } catch { /* server cek gagal → lanjut, server masih menjaga saat simpan */ }
   };
 
   const multiCollectFiles = (input) => {
@@ -7375,8 +7405,12 @@ function setupEventListeners() {
       mid = `<div class="multi-t multi-t--warn">Nota tidak terbaca</div><div class="multi-s">sudah diulang otomatis 1×</div>`;
       extra = `<button type="button" class="multi-fix-btn" data-multi-fix="${idx}">Isi Manual</button>`;
     } else if (st === 'duplicate') {
-      mid = `<div class="multi-t multi-t--warn">Nota kembar (identik)</div><div class="multi-s">sudah pernah diinput</div>`;
-      extra = `<button type="button" class="multi-fix-btn" data-multi-fix="${idx}">Isi Manual</button>`;
+      const info = item.duplicateInfo || {};
+      const when = info.date ? multiFmtDate(info.date) : '';
+      const amt = info.amount ? multiFmtRp(info.amount) : '';
+      mid = `<div class="multi-t multi-t--warn">⚠️ Sudah pernah diinput</div>
+        <div class="multi-s">${when || amt ? `${when} · ${amt} · ` : ''}sudah ada di data — tidak bisa disimpan dua kali</div>`;
+      extra = '';
     } else if (st === 'skipped') {
       mid = `<div class="multi-t">${name}</div><div class="multi-s">⚠️ di-skip — ${escapeHtml(item.error || 'beda kategori')}, input ulang manual</div>`;
     }
@@ -7476,9 +7510,14 @@ function setupEventListeners() {
   // Nota multi-malam memakai endpoint split (1 file nota, banyak tanggal).
   const multiSaveAll = async () => {
     if (multiSaving) return;
+    // Yang identik dengan data lama TIDAK boleh ikut tersimpan (server juga
+    // menolak). Sisanya (ok) dikirim satu per satu.
     const ready = multiItems.filter((i) => i.status === 'ok' && i.parsed);
     if (!ready.length) {
-      void showAppNotice('Belum ada nota yang siap disimpan.');
+      const dup = multiItems.filter((i) => i.status === 'duplicate').length;
+      void showAppNotice(dup
+        ? 'Semua nota sudah pernah diinput — tidak ada yang bisa disimpan.'
+        : 'Belum ada nota yang siap disimpan.');
       return;
     }
     const cat = multiBatchCat || ready[0].parsed.category || 'Hotel';
