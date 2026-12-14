@@ -10517,8 +10517,8 @@ function getPengajuanUpdRateByActivity(activityCode) {
       return getUpdOvernightRate(); // UPD full (default Rp 132.500)
     case 'B': // Bermalam di Mess → tidak menginap, UPD biasa
       return getUpdDailyRate(); // UPD tidak full (default Rp 79.500)
-    case 'C': // Bermalam di Mess/Htl+Mkn.
-      return 55000;
+    case 'C': // Bermalam di Mess/Htl+Mkn. → standar pengajuan Rp 110.000/hr
+      return 110000;
     case 'D': // Tidak Bermalam
       return getUpdDailyRate(); // UPD tidak full (default Rp 79.500)
     default:
