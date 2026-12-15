@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v147-checkin';
+const CACHE_NAME = 'st-bp-v148-lembur-grup';
 const APP_SHELL = [
   './',
   './index.html',

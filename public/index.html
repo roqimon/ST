@@ -649,12 +649,16 @@
       <div id="lembur-form-feedback" class="lembur-form-feedback" style="display:none;"></div>
 
       <!-- Summary & Sticky Action Bar -->
-      <div class="lembur-action-bar">
-        <div class="lembur-action-meta">
+      <div class="lembur-action-bar" id="lembur-action-bar">
+        <div class="lembur-action-meta" id="lembur-action-meta">
           <span id="lembur-editor-summary" class="lembur-editor-summary">0 hari dipilih &bull; 0j 0m</span>
           <button type="button" id="btn-lembur-reset-form" class="lembur-reset-btn">Reset</button>
         </div>
-        <div class="lembur-action-btns">
+        <div class="lembur-action-done" id="lembur-action-done" style="display:none;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>
+          <span id="lembur-action-done-text">Semua lembur bulan ini sudah diajukan</span>
+        </div>
+        <div class="lembur-action-btns" id="lembur-action-btns">
           <button type="button" id="btn-lembur-submit-bitrix" class="btn-primary lembur-btn-submit">
             Ajukan (0)
           </button>
