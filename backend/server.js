@@ -1512,9 +1512,8 @@ app.put('/api/settings/upd', (req, res) => {
 // /home/ubuntu/bin/oni-key-apply.py lewat systemd user unit. Key tidak pernah
 // masuk database: yang dicatat hanya masker + fingerprint.
 // Daftar NRP yang boleh membuka menu kunci API (pisah koma via env API_KEY_ADMIN).
-// Catatan: user ST dibuat saat login BP pertama, jadi NRP yang belum pernah login
-// belum ada di tabel users dan menunya tidak akan muncul untuk siapa pun.
-const API_KEY_ADMINS = String(process.env.API_KEY_ADMIN || '30224027')
+// Saat ini hanya 30114027 (ROHIM). NRP lain akan ditolak 403 di server.
+const API_KEY_ADMINS = String(process.env.API_KEY_ADMIN || '30114027')
   .split(',')
   .map((value) => value.trim())
   .filter(Boolean);
