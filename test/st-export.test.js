@@ -299,3 +299,11 @@ test('preview PDF dirender jadi gambar yang bisa di-zoom', () => {
   const css = readSource('public/style.css');
   assert.match(css, /\.nota-zoom-stack/);
 });
+
+test('tautan Buka ukuran penuh pada screenshot tidak dibajak Preview Nota', () => {
+  const app = readSource('public/app.js');
+  assert.match(app, /data-buka-penuh="1"/, 'penanda pada tautan screenshot');
+  assert.match(app, /if \(uploadLink\.hasAttribute\('data-buka-penuh'\)\) return;/, 'delegasi klik menghormati penanda');
+  const count = (app.match(/data-buka-penuh="1"/g) || []).length;
+  assert.strictEqual(count, 6, 'tautan teks + gambar di deklarasi, pengajuan, lembur');
+});

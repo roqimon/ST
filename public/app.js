@@ -9647,9 +9647,9 @@ function setupEventListeners() {
         screenshotEl.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span style="font-size:12px; font-weight:700; color:${titleColor};">${title}</span>
-            <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+            <a href="${shotUrl}" data-buka-penuh="1" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
           </div>
-          <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="display:block;">
+          <a href="${shotUrl}" data-buka-penuh="1" target="_blank" rel="noopener noreferrer" style="display:block;">
             <img src="${shotUrl}" alt="Preview Deklarasi" style="width:100%; height:auto; border-radius:8px; border:1px solid ${borderColor};" />
           </a>`;
       };
@@ -12639,9 +12639,9 @@ async function startPengajuanAutofill(pengajuanId, autoSubmit = false) {
             screenshotEl.innerHTML = `
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                 <span style="font-size:12px; font-weight:700; color:#475569;">📸 Preview Form Pengajuan Bitrix24</span>
-                <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+                <a href="${shotUrl}" data-buka-penuh="1" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
               </div>
-              <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="display:block;">
+              <a href="${shotUrl}" data-buka-penuh="1" target="_blank" rel="noopener noreferrer" style="display:block;">
                 <img src="${shotUrl}" alt="Preview Pengajuan ST" style="width:100%; height:auto; border-radius:8px; border:1px solid #cbd5e1;" />
               </a>`;
           }
@@ -16769,9 +16769,9 @@ async function startLemburAutofill(lemburId, autoSubmit = false) {
             screenshotEl.innerHTML = `
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                 <span style="font-size:12px; font-weight:700; color:#475569;">📸 Preview Form Lembur BP NET</span>
-                <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
+                <a href="${shotUrl}" data-buka-penuh="1" target="_blank" rel="noopener noreferrer" style="font-size:12px; font-weight:700; color:#2563eb; text-decoration:none;">Buka ukuran penuh ↗</a>
               </div>
-              <a href="${shotUrl}" target="_blank" rel="noopener noreferrer" style="display:block;">
+              <a href="${shotUrl}" data-buka-penuh="1" target="_blank" rel="noopener noreferrer" style="display:block;">
                 <img src="${shotUrl}" alt="Preview Form Lembur" style="width:100%; height:auto; border-radius:8px; border:1px solid #cbd5e1;" />
               </a>`;
           }
@@ -16955,6 +16955,9 @@ function initGlobalEventDelegation() {
   document.addEventListener('click', (event) => {
     const uploadLink = event.target.closest('a[href]');
     if (!uploadLink) return;
+    // Tautan "Buka ukuran penuh" (screenshot deklarasi/lembur/pengajuan) harus
+    // tetap membuka tab baru ukuran asli, bukan Preview Nota.
+    if (uploadLink.hasAttribute('data-buka-penuh')) return;
     const localUploadPath = getLocalUploadPath(uploadLink.getAttribute('href') || '');
     if (!localUploadPath) return;
     event.preventDefault();
