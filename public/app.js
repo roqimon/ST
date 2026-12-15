@@ -10092,6 +10092,8 @@ function renderPengajuanPickerList(container, countLabel, query) {
   const items = Array.isArray(cachedPengajuanList) ? cachedPengajuanList : [];
   const filtered = items.filter((item) => {
     const stStatus = (item.status || 'PENDING').toUpperCase();
+    // Draft internal (baris sementara yang dibuat saat submit ke Bitrix) tidak ditampilkan.
+    if (stStatus === 'DRAFT' || item.source === 'LOCAL') return false;
     if (pengajuanSubFilter !== 'all' && stStatus !== pengajuanSubFilter) return false;
     if (query) {
       const hay = [
@@ -10123,7 +10125,7 @@ function renderPengajuanPickerList(container, countLabel, query) {
       <div style="padding:24px 16px; text-align:center; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:16px; margin:6px 0;">
         <div style="font-size:28px; margin-bottom:8px;">📝</div>
         <div style="font-weight:800; font-size:13.5px; color:#334155; margin-bottom:4px;">Belum ada pengajuan ST di filter ini</div>
-        <div style="color:var(--muted); font-size:11.5px; line-height:1.45; margin-bottom:12px;">Buat draft pengajuan baru dengan kalender anti-bentrok atau jalankan Sync untuk menarik pengajuan dari ESS.</div>
+        <div style="color:var(--muted); font-size:11.5px; line-height:1.45; margin-bottom:12px;">Buat pengajuan ST baru dengan kalender anti-bentrok atau jalankan Sync untuk menarik pengajuan dari ESS.</div>
         <button type="button" data-action="open-pengajuan-form" style="border:0; background:var(--bp-orange); color:#fff; font-size:12px; font-weight:800; padding:8px 14px; min-height:40px; border-radius:10px; cursor:pointer;">+ Buat Pengajuan ST</button>
       </div>
     `;
@@ -11850,23 +11852,7 @@ function initPengajuanModule() {
     return data.item;
   };
 
-  document.getElementById('btn-save-pengajuan-draft')?.addEventListener('click', async () => {
-    const btn = document.getElementById('btn-save-pengajuan-draft');
-    if (btn) btn.disabled = true;
-    try {
-      const saved = await saveDraftToServer();
-      if (!saved) return;
-      showFormFeedback('✅ Draft pengajuan ST tersimpan.', false);
-      filterStPicker('pengajuan');
-      setTimeout(() => showInlinePage('st'), 450);
-    } catch (err) {
-      showFormFeedback(`❌ ${err.message}`, true);
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  });
-
-function showPengajuanConfirmModal(onConfirm) {
+  function showPengajuanConfirmModal(onConfirm) {
   const existing = document.getElementById('modal-pengajuan-confirm');
   if (existing) existing.remove();
 
@@ -16332,22 +16318,6 @@ document.getElementById('btn-lembur-reset-form')?.addEventListener('click', () =
   lemburEditorRows = [];
   showLemburFormFeedback('');
   loadLemburPageData();
-});
-
-document.getElementById('btn-lembur-save-draft')?.addEventListener('click', async (e) => {
-  const btn = e.currentTarget;
-  if (btn.disabled) return;
-  btn.disabled = true;
-  try {
-    const saved = await saveLemburEditorToServer();
-    document.getElementById('lembur-edit-id').value = '';
-    showLemburFormFeedback(`✅ Draft #${saved.id} tersimpan (${(saved.items || []).length} hari).`);
-    await loadLemburPageData();
-  } catch (err) {
-    showLemburFormFeedback(`❌ ${err.message}`, true);
-  } finally {
-    btn.disabled = false;
-  }
 });
 
 document.getElementById('btn-lembur-submit-bitrix')?.addEventListener('click', async (e) => {

@@ -4060,7 +4060,7 @@ textarea:focus-visible {
 
 .lembur-action-btns {
   display: grid;
-  grid-template-columns: 1fr 1.45fr;
+  grid-template-columns: 1fr;
   gap: 8px;
 }
 

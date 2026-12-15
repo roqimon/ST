@@ -964,6 +964,15 @@ app.post('/api/pengajuan-st', (req, res) => {
   const profile = db.prepare('SELECT fullname, nrp, dept, username FROM users WHERE id = ?').get(userId);
   const extraJson = extra_fields && typeof extra_fields === 'object' ? JSON.stringify(extra_fields) : null;
 
+  // Baris DRAFT hanya dipakai sebagai wadah sementara saat submit ke Bitrix (tidak lagi
+  // ditampilkan ke user), jadi bersihkan sisa draft lama milik user ini agar tidak menumpuk.
+  // Yang masih baru dibiarkan supaya job submit yang sedang jalan tidak kehilangan barisnya.
+  db.prepare(`
+    DELETE FROM pengajuan_st
+    WHERE user_id = ? AND source = 'LOCAL' AND status = 'DRAFT'
+      AND COALESCE(updated_at, created_at) < datetime('now', '-1 day')
+  `).run(userId);
+
   const info = db.prepare(`
     INSERT INTO pengajuan_st (
       user_id, st_number, pemohon, nrp, dept, start_date, end_date,
