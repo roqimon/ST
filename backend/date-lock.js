@@ -12,16 +12,36 @@ const EXCLUDED_STATUS_SQL = `
 `;
 
 /**
- * Returns all effective occupied date ranges for a given user_id across all STs,
- * optionally excluding one ST (e.g., when editing or extending that ST).
+ * Pengajuan ST yang sudah dikirim (menunggu approval atau sudah disetujui) juga
+ * mengunci tanggal: pengajuan APPROVED bisa belum muncul di daftar Surat Tugas BP
+ * (list_deklarasidinas) sehingga belum ada baris surat_tugas di lokal.
+ * DRAFT lokal (wadah submit yang tampil di DB) serta pengajuan ditolak/dibatalkan tidak mengunci.
+ */
+const PENGAJUAN_ACTIVE_SQL = `
+  LOWER(COALESCE(p.status, '')) NOT IN ('draft')
+  AND LOWER(COALESCE(p.status, '')) NOT LIKE '%cancel%'
+  AND LOWER(COALESCE(p.status, '')) NOT LIKE '%declin%'
+  AND LOWER(COALESCE(p.status, '')) NOT LIKE '%reject%'
+  AND LOWER(COALESCE(p.status, '')) NOT LIKE '%tolak%'
+  AND LOWER(COALESCE(p.status, '')) NOT LIKE '%void%'
+`;
+
+/**
+ * Returns all effective occupied date ranges for a given user_id across all STs
+ * AND pengajuan ST yang masih aktif, optionally excluding one ST (e.g., when editing
+ * or extending that ST — baris pengajuan dengan st_number yang sama ikut dikecualikan).
  * Effective range = widest span between surat_tugas (start_date, end_date) and its daily_plans.
  */
 export function getOccupiedRanges(userId, excludeStId = null) {
   const params = [userId];
   let excludeClause = '';
+  let excludedStNumber = null;
   if (excludeStId !== null && excludeStId !== undefined && excludeStId !== '') {
     excludeClause = 'AND st.id != ?';
     params.push(Number(excludeStId));
+    const excluded = db.prepare('SELECT st_number FROM surat_tugas WHERE id = ? AND user_id = ?')
+      .get(Number(excludeStId), userId);
+    excludedStNumber = excluded?.st_number || null;
   }
 
   const rows = db.prepare(`
@@ -41,23 +61,58 @@ export function getOccupiedRanges(userId, excludeStId = null) {
     ORDER BY effective_start ASC
   `).all(...params);
 
-  return rows.map((r) => ({
+  const stRanges = rows.map((r) => ({
     id: r.id,
     st_number: r.st_number,
     title: r.title,
     status: r.status,
     start_date: r.effective_start,
     end_date: r.effective_end,
+    kind: 'st',
   }));
+
+  const pengParams = [userId];
+  let pengExclude = '';
+  if (excludedStNumber) {
+    pengExclude = "AND COALESCE(p.st_number, '') != ?";
+    pengParams.push(excludedStNumber);
+  }
+  const pengRows = db.prepare(`
+    SELECT p.id, p.st_number, p.keperluan, p.status, p.start_date, p.end_date
+    FROM visible_pengajuan_st p
+    WHERE p.user_id = ?
+      ${pengExclude}
+      AND ${PENGAJUAN_ACTIVE_SQL}
+      AND p.start_date IS NOT NULL
+      AND p.end_date IS NOT NULL
+    ORDER BY p.start_date ASC
+  `).all(...pengParams);
+
+  const pengajuanRanges = pengRows.map((r) => ({
+    id: r.id,
+    st_number: r.st_number || `Pengajuan #${r.id}`,
+    title: r.keperluan || '',
+    status: r.status,
+    start_date: r.start_date,
+    end_date: r.end_date,
+    kind: 'pengajuan',
+  }));
+
+  return [...stRanges, ...pengajuanRanges].sort((a, b) => a.start_date.localeCompare(b.start_date));
 }
 
 /**
- * Checks whether [startDate, endDate] overlaps with any other ST for the same user_id.
- * Returns the first conflicting ST object, or null if no overlap.
+ * Checks whether [startDate, endDate] overlaps with any other ST / pengajuan aktif
+ * for the same user_id. Returns the first conflicting object, or null if no overlap.
+ * excludeStNumber dipakai saat membuat ST baru dari nomor pengajuan yang sama.
  */
-export function checkDateOverlap(userId, startDate, endDate, excludeStId = null) {
+export function checkDateOverlap(userId, startDate, endDate, excludeStId = null, excludeStNumber = null) {
   if (!startDate || !endDate) return null;
-  const ranges = getOccupiedRanges(userId, excludeStId);
+  let ranges = getOccupiedRanges(userId, excludeStId);
+  if (excludeStNumber) {
+    const norm = String(excludeStNumber).trim();
+    ranges = ranges.filter((r) => r.kind !== 'pengajuan' || String(r.st_number || '').trim() !== norm);
+  }
   for (const r of ranges) {
     if (r.start_date <= endDate && r.end_date >= startDate) {
       return r;

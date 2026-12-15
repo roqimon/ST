@@ -559,7 +559,7 @@ app.post('/api/st', (req, res) => {
     return res.status(400).json({ error: 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.' });
   }
 
-  const overlap = checkDateOverlap(userId, start_date, end_date);
+  const overlap = checkDateOverlap(userId, start_date, end_date, null, st_number);
   if (overlap) {
     return res.status(409).json({
       error: `Rentang tanggal bertabrakan dengan ST ${overlap.st_number} (${formatDateDMY(overlap.start_date)} s/d ${formatDateDMY(overlap.end_date)}, Status: ${overlap.status}).`,
