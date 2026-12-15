@@ -1511,7 +1511,13 @@ app.put('/api/settings/upd', (req, res) => {
 // (uji key, backup, restart, verifikasi, rollback) dikerjakan
 // /home/ubuntu/bin/oni-key-apply.py lewat systemd user unit. Key tidak pernah
 // masuk database: yang dicatat hanya masker + fingerprint.
-const API_KEY_ADMIN = String(process.env.API_KEY_ADMIN || '30114027').trim();
+// Daftar NRP yang boleh membuka menu kunci API (pisah koma via env API_KEY_ADMIN).
+// Catatan: user ST dibuat saat login BP pertama, jadi NRP yang belum pernah login
+// belum ada di tabel users dan menunya tidak akan muncul untuk siapa pun.
+const API_KEY_ADMINS = String(process.env.API_KEY_ADMIN || '30224027')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean);
 const API_KEY_CONFIRM = String(process.env.API_KEY_CONFIRM || 'z').trim();
 const API_KEY_DIR = process.env.API_KEY_DIR || '/home/ubuntu/oni-queue-proxy';
 const API_KEY_DROPIN = process.env.API_KEY_DROPIN
@@ -1529,7 +1535,7 @@ function isApiKeyAdmin(user) {
   if (!user) return false;
   return [user.bp_login, user.username]
     .filter(Boolean)
-    .some((value) => String(value).trim() === API_KEY_ADMIN);
+    .some((value) => API_KEY_ADMINS.includes(String(value).trim()));
 }
 
 function apiKeyAttemptAllowed(userId) {

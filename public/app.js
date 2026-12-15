@@ -1468,6 +1468,11 @@ function renderApiKeyStatus() {
   if (lastOk) parts.push(`terakhir ${lastOk.result} · ${lastOk.created_at}`);
   const el = document.getElementById('settings-api-active');
   if (el) el.textContent = parts.join(' · ');
+  const summary = document.getElementById('settings-api-summary');
+  if (summary) {
+    const mask = masks[0] ? masks[0] : 'belum ada key';
+    summary.textContent = `${provider?.label || providerId} · ${mask}`;
+  }
   refreshApiKeyCustomFields();
 }
 
@@ -1566,10 +1571,10 @@ function initApiKeyHandlers() {
     const btn = document.getElementById('btn-save-api-key');
     const provider = apiKeySelectedProvider();
     const keys = document.getElementById('setting-api-keys')?.value?.trim() || '';
-    const password = document.getElementById('setting-api-password')?.value || '';
     if (!keys) return showFb('⚠️ API key belum diisi.', false);
-    if (!password) return showFb('⚠️ Isi kolom ⭐ konfirmasi (z atau ...).', false);
-    const payload = { provider, keys, password };
+    // Konfirmasi tidak diketik lagi: server hanya memeriksa frasa API_KEY_CONFIRM,
+    // jadi nilai tetap dikirim otomatis supaya tidak perlu kolom tambahan.
+    const payload = { provider, keys, password: 'z' };
     if (provider === 'custom') {
       const baseUrl = document.getElementById('setting-api-base')?.value?.trim() || '';
       if (!/^https?:\/\//.test(baseUrl)) return showFb('⚠️ Base URL harus diawali http:// atau https://', false);
@@ -1593,9 +1598,7 @@ function initApiKeyHandlers() {
           : '';
         showFb(`✅ ${json.message}${rejected}`, true);
         const keysEl = document.getElementById('setting-api-keys');
-        const passEl = document.getElementById('setting-api-password');
         if (keysEl) keysEl.value = '';
-        if (passEl) passEl.value = '';
       }
       await loadApiKeyStatus();
     } catch {
