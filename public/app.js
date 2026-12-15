@@ -16359,6 +16359,7 @@ function updateLemburActionBarState(rows) {
   bar.style.display = '';
   const lockedRows = rows.filter((r) => r.already_requested);
   const showDone = lockedRows.length > 0 && !rows.some((r) => !r.already_requested);
+  bar.classList.toggle('is-sticky', !showDone);
   if (meta) meta.style.display = showDone ? 'none' : '';
   if (btns) btns.style.display = showDone ? 'none' : '';
   if (done) done.style.display = showDone ? 'flex' : 'none';

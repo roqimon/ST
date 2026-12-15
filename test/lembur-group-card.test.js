@@ -91,6 +91,8 @@ test('UI: kartu grup kaya, copy Sudah Diajukan, counter tab satu angka, action b
   assert.ok(app.includes('function updateLemburActionBarState'));
   assert.ok(app.includes('updateLemburActionBarState(lemburEditorRows)'));
   assert.ok(app.includes('sudah diajukan'));
+  assert.ok(app.includes("bar.classList.toggle('is-sticky', !showDone)"), 'bar aksi harus menempel saat ada yang bisa diajukan');
+  assert.ok(css.includes('.lembur-action-bar.is-sticky'), 'gaya sticky bar aksi harus ada');
 
   assert.ok(css.includes('.lembur-group-card'));
   assert.ok(css.includes('.lembur-day-bar'));
