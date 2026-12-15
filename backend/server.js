@@ -2580,6 +2580,7 @@ app.get('/api/bp/absen/status', async (req, res) => {
     res.json({
       success: true,
       status: status.STATUS,
+      in_progress: status.IN_PROGRESS === true,
       time_start: status.TIME_START,
       time_finish: status.TIME_FINISH,
       duration: status.DURATION,
@@ -2827,6 +2828,14 @@ app.post('/api/bp/absen/punch', async (req, res) => {
     });
 
     const state = String(current.STATUS || '').toUpperCase();
+    if (current.IN_PROGRESS === true) {
+      return res.status(409).json({
+        error: 'Absen outsite sedang menunggu persetujuan atasan. Tunggu sampai disetujui sebelum absen lagi.',
+        status: state,
+        in_progress: true,
+        code: 'OUTSITE_WAITING_APPROVAL',
+      });
+    }
     const alreadyIn = state === 'OPENED' || state === 'PAUSED';
     if (action === 'open' && alreadyIn) {
       const since = String(current.TIME_START || '').slice(11, 16);
