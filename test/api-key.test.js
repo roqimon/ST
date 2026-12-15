@@ -14,6 +14,7 @@ import {
   providerKeys,
   normalizeCustomBase,
   parseModelList,
+  isConfirmAccepted,
   writeRequest,
   readResult,
   ensureApiKeyTable,
@@ -94,6 +95,17 @@ test('writeRequest + readResult hanya mengembalikan hasil dengan id yang sama', 
   fs.writeFileSync(path.join(dir, 'pending-key.result.json'), JSON.stringify({ id: 'req-1', ok: true }));
   assert.deepEqual(readResult(dir, 'req-1'), { id: 'req-1', ok: true });
   assert.equal(readResult(dir, 'req-2'), null);
+});
+
+test('isConfirmAccepted menerima z, Z, dan titik-titik minimal dua', () => {
+  assert.equal(isConfirmAccepted('z', 'z'), true);
+  assert.equal(isConfirmAccepted(' Z ', 'z'), true);
+  assert.equal(isConfirmAccepted('...', 'z'), true);
+  assert.equal(isConfirmAccepted('.........', 'z'), true);
+  assert.equal(isConfirmAccepted('.', 'z'), false);
+  assert.equal(isConfirmAccepted('zz', 'z'), false);
+  assert.equal(isConfirmAccepted('', 'z'), false);
+  assert.equal(isConfirmAccepted(null, 'z'), false);
 });
 
 test('normalizeCustomBase memakai URL apa adanya dan menambah /v1 hanya untuk host', () => {

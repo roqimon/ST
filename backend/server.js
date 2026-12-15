@@ -30,6 +30,7 @@ import {
   ensureApiKeyTable,
   normalizeCustomBase,
   parseModelList,
+  isConfirmAccepted,
 } from './api-key.js';
 import {
   enqueueDeclarationJob,
@@ -1511,6 +1512,7 @@ app.put('/api/settings/upd', (req, res) => {
 // /home/ubuntu/bin/oni-key-apply.py lewat systemd user unit. Key tidak pernah
 // masuk database: yang dicatat hanya masker + fingerprint.
 const API_KEY_ADMIN = String(process.env.API_KEY_ADMIN || '30114027').trim();
+const API_KEY_CONFIRM = String(process.env.API_KEY_CONFIRM || 'z').trim();
 const API_KEY_DIR = process.env.API_KEY_DIR || '/home/ubuntu/oni-queue-proxy';
 const API_KEY_DROPIN = process.env.API_KEY_DROPIN
   || '/home/ubuntu/.config/systemd/user/oni-queue-proxy.service.d/30-keys.conf';
@@ -1640,11 +1642,16 @@ app.post('/api/admin/api-key', async (req, res) => {
   const provider = API_KEY_PROVIDERS[providerId];
   if (!provider) return res.status(400).json({ error: 'Provider tidak dikenal.' });
 
-  const password = String(req.body?.password || '');
+  const password = String(req.body?.password || '').trim();
   let stored = '';
   try { stored = user?.bp_password ? decryptSecret(user.bp_password) : ''; } catch { stored = ''; }
-  if (!password || password !== stored) {
-    return res.status(400).json({ error: 'Password akun BP salah. Kunci tidak diubah.' });
+  // Konfirmasi ringan (default "z") supaya gampang dari HP; password akun BP
+  // tetap diterima kalau suatu saat mau dikembalikan ke cara lama
+  // (kosongkan API_KEY_CONFIRM lalu pakai password BP).
+  if (!password || (!isConfirmAccepted(password, API_KEY_CONFIRM) && password !== stored)) {
+    return res.status(400).json({
+      error: `Ketik "${API_KEY_CONFIRM}" atau titik-titik (...) pada kolom konfirmasi. Kunci tidak diubah.`,
+    });
   }
 
   const parsed = parseApiKeys(req.body?.keys, provider.multiple);

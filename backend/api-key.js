@@ -115,6 +115,15 @@ export function normalizeCustomBase(raw) {
   return href;
 }
 
+// Konfirmasi ringan di form kunci API: "z" atau titik-titik (.., ..., dst).
+// Password akun BP tetap diterima terpisah supaya bisa dikembalikan ke cara lama.
+export function isConfirmAccepted(input, phrase) {
+  const value = String(input ?? '').trim();
+  if (!value) return false;
+  if (value.toLowerCase() === String(phrase ?? '').trim().toLowerCase()) return true;
+  return /^\.{2,}$/.test(value);
+}
+
 // Provider OpenAI-compatible menjawab /models dengan beberapa bentuk berbeda.
 export function parseModelList(payload) {
   const raw = Array.isArray(payload)

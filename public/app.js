@@ -1568,7 +1568,7 @@ function initApiKeyHandlers() {
     const keys = document.getElementById('setting-api-keys')?.value?.trim() || '';
     const password = document.getElementById('setting-api-password')?.value || '';
     if (!keys) return showFb('⚠️ API key belum diisi.', false);
-    if (!password) return showFb('⚠️ Masukkan password akun BP untuk konfirmasi.', false);
+    if (!password) return showFb('⚠️ Isi kolom ⭐ konfirmasi (z atau ...).', false);
     const payload = { provider, keys, password };
     if (provider === 'custom') {
       const baseUrl = document.getElementById('setting-api-base')?.value?.trim() || '';
