@@ -2390,8 +2390,9 @@ function upsertAttendanceRecords(userId, records) {
       work_date, day_label, duration, clock_in, clock_out,
       clock_in_status, clock_out_status,
       clock_in_lat, clock_in_lon, clock_out_lat, clock_out_lon,
+      clock_in_reason, clock_out_reason,
       supervisor_name, record_id, report_path, synced_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(user_id, bp_employee_id, employee_name, work_date) DO UPDATE SET
       employee_position = COALESCE(NULLIF(excluded.employee_position, ''), bp_attendance.employee_position),
       department = COALESCE(NULLIF(excluded.department, ''), bp_attendance.department),
@@ -2405,6 +2406,8 @@ function upsertAttendanceRecords(userId, records) {
       clock_in_lon = COALESCE(NULLIF(excluded.clock_in_lon, ''), bp_attendance.clock_in_lon),
       clock_out_lat = COALESCE(NULLIF(excluded.clock_out_lat, ''), bp_attendance.clock_out_lat),
       clock_out_lon = COALESCE(NULLIF(excluded.clock_out_lon, ''), bp_attendance.clock_out_lon),
+      clock_in_reason = COALESCE(NULLIF(excluded.clock_in_reason, ''), bp_attendance.clock_in_reason),
+      clock_out_reason = COALESCE(NULLIF(excluded.clock_out_reason, ''), bp_attendance.clock_out_reason),
       supervisor_name = COALESCE(NULLIF(excluded.supervisor_name, ''), bp_attendance.supervisor_name),
       record_id = COALESCE(NULLIF(excluded.record_id, ''), bp_attendance.record_id),
       report_path = COALESCE(NULLIF(excluded.report_path, ''), bp_attendance.report_path),
@@ -2431,6 +2434,8 @@ function upsertAttendanceRecords(userId, records) {
         r.clock_in_lon || '',
         r.clock_out_lat || '',
         r.clock_out_lon || '',
+        r.clock_in_reason || '',
+        r.clock_out_reason || '',
         r.supervisor_name || '',
         r.record_id || '',
         r.report_path || ''

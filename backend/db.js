@@ -175,6 +175,8 @@ export function initDatabase() {
       clock_in_lon TEXT DEFAULT '',
       clock_out_lat TEXT DEFAULT '',
       clock_out_lon TEXT DEFAULT '',
+      clock_in_reason TEXT DEFAULT '',
+      clock_out_reason TEXT DEFAULT '',
       supervisor_name TEXT DEFAULT '',
       record_id TEXT DEFAULT '',
       report_path TEXT DEFAULT '',
@@ -282,6 +284,15 @@ export function initDatabase() {
   }
   if (!userColumns.includes('bp_cookies_updated_at')) {
     db.exec('ALTER TABLE users ADD COLUMN bp_cookies_updated_at DATETIME;');
+  }
+
+  // Auto-migration bp_attendance: Reason clock in/out dari halaman record BP
+  const attColumns = db.prepare('PRAGMA table_info(bp_attendance)').all().map(c => c.name);
+  if (!attColumns.includes('clock_in_reason')) {
+    db.exec("ALTER TABLE bp_attendance ADD COLUMN clock_in_reason TEXT DEFAULT '';");
+  }
+  if (!attColumns.includes('clock_out_reason')) {
+    db.exec("ALTER TABLE bp_attendance ADD COLUMN clock_out_reason TEXT DEFAULT '';");
   }
 
   // Auto-migration expenses: penanda versi untuk mencegah dua perangkat saling menimpa.

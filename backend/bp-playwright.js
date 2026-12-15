@@ -447,10 +447,18 @@ export async function fetchAttendanceWithPlaywright({
           const coutLines = findAfter('Clocked out');
 
           const parseLatLon = (arr) => {
-            const latLine = arr.find((l) => /Lat,\s*Lon\s*:/i.test(l));
+            const latLine = arr.find((l) => /Lat\s*,\s*Lon\s*:/i.test(l));
             if (!latLine) return { lat: '', lon: '' };
-            const m = latLine.match(/Lat,\s*Lon\s*:\s*([-\d.]+)\s*,\s*([-\d.]+)/i);
+            const m = latLine.match(/Lat\s*,\s*Lon\s*:\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/i);
             return m ? { lat: m[1], lon: m[2] } : { lat: '', lon: '' };
+          };
+          const parseReason = (arr) => {
+            const idx = arr.findIndex((l) => /^Reason\s*:/i.test(l));
+            if (idx < 0) return '';
+            const inline = arr[idx].replace(/^Reason\s*:\s*/i, '').trim();
+            if (inline) return inline;
+            const next = (arr[idx + 1] || '').trim();
+            return /^(Clocked (in|out)|Position|Lat\s*,)/i.test(next) ? '' : next;
           };
           const cinLatLon = parseLatLon(cinLines);
           const coutLatLon = parseLatLon(coutLines);
@@ -460,6 +468,8 @@ export async function fetchAttendanceWithPlaywright({
             clock_in_lon: cinLatLon.lon,
             clock_out_lat: coutLatLon.lat,
             clock_out_lon: coutLatLon.lon,
+            clock_in_reason: parseReason(cinLines),
+            clock_out_reason: parseReason(coutLines),
           };
         };
 
@@ -483,6 +493,8 @@ export async function fetchAttendanceWithPlaywright({
           rec.clock_in_lon = d.clock_in_lon || '';
           rec.clock_out_lat = d.clock_out_lat || '';
           rec.clock_out_lon = d.clock_out_lon || '';
+          rec.clock_in_reason = d.clock_in_reason || '';
+          rec.clock_out_reason = d.clock_out_reason || '';
         }
       }
     }
