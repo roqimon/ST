@@ -10092,8 +10092,8 @@ function renderPengajuanPickerList(container, countLabel, query) {
   const items = Array.isArray(cachedPengajuanList) ? cachedPengajuanList : [];
   const filtered = items.filter((item) => {
     const stStatus = (item.status || 'PENDING').toUpperCase();
-    // Draft internal (baris sementara yang dibuat saat submit ke Bitrix) tidak ditampilkan.
-    if (stStatus === 'DRAFT' || item.source === 'LOCAL') return false;
+    // Baris DRAFT hanya wadah sementara proses submit ke Bitrix — tidak ditampilkan di daftar.
+    if (stStatus === 'DRAFT') return false;
     if (pengajuanSubFilter !== 'all' && stStatus !== pengajuanSubFilter) return false;
     if (query) {
       const hay = [
@@ -10156,7 +10156,7 @@ function renderPengajuanPickerList(container, countLabel, query) {
       <div class="pengajuan-card ${meta.cardClass}" role="button" tabindex="0"
            data-action="open-pengajuan-detail" data-arg="${Number(item.id)}">
         <div class="pengajuan-card__top">
-          <span class="pengajuan-card__number">${escapeHtml(item.st_number || 'Draft Pengajuan Baru')}</span>
+          <span class="pengajuan-card__number">${escapeHtml(item.st_number || 'Menunggu No. ST')}</span>
           <span class="pengajuan-badge ${meta.badgeClass}">${meta.label}</span>
         </div>
         <div class="pengajuan-card__title">${escapeHtml(item.keperluan || 'Dinas Lapangan')}</div>
@@ -10175,7 +10175,7 @@ function renderPengajuanPickerList(container, countLabel, query) {
 
 function getPengajuanBadgeMeta(item) {
   const status = (item?.status || 'PENDING').toUpperCase();
-  const isDraft = item?.source === 'LOCAL' || status === 'DRAFT';
+  const isDraft = status === 'DRAFT';
   if (status === 'APPROVED') {
     return { status, isDraft: false, label: 'Disetujui', badgeClass: 'pengajuan-badge--approved', cardClass: 'pengajuan-card--approved' };
   }
@@ -10270,7 +10270,7 @@ window.openPengajuanDetailSheet = function(pengajuanId) {
       <div style="min-width:0;">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <span class="pengajuan-badge ${meta.badgeClass}">${meta.label}</span>
-          <span class="pengajuan-detail-sub">${escapeHtml(item.st_number || 'Draft Lokal')}</span>
+          <span class="pengajuan-detail-sub">${escapeHtml(item.st_number || 'Menunggu No. ST')}</span>
         </div>
         <h3 id="pengajuan-detail-title" class="pengajuan-detail-title">${escapeHtml(item.keperluan || 'Detail Pengajuan ST')}</h3>
       </div>
