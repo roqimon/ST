@@ -42,8 +42,13 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
     UPDATE pengajuan_st
     SET ess_pengajuan_id = COALESCE(?, ess_pengajuan_id),
         detail_path = COALESCE(NULLIF(?, ''), detail_path),
-        pemohon = ?, nrp = ?, dept = ?,
-        start_date = ?, end_date = ?, keperluan = ?, customer = ?, lokasi = ?,
+        pemohon = COALESCE(NULLIF(?, ''), pemohon),
+        nrp = COALESCE(NULLIF(?, ''), nrp),
+        dept = COALESCE(NULLIF(?, ''), dept),
+        start_date = ?, end_date = ?,
+        keperluan = COALESCE(NULLIF(?, ''), keperluan),
+        customer = COALESCE(NULLIF(?, ''), customer),
+        lokasi = COALESCE(NULLIF(?, ''), lokasi),
         raw_status = ?, status = ?, synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `);
@@ -112,6 +117,8 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
 
   for (const p of pengajuanList) {
     if (!p?.st_number || !p.start_date || !p.end_date) continue;
+    const keperluan = p.keperluan || 'Dinas Lapangan';
+    const item = { ...p, keperluan };
 
     const existing = checkEssStmt.get(userId, p.st_number);
     if (existing) {
@@ -123,7 +130,7 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
         p.dept || '',
         p.start_date,
         p.end_date,
-        p.keperluan || 'Dinas Lapangan',
+        keperluan,
         p.customer || '',
         p.lokasi || '',
         p.raw_status || 'Menunggu Approval',
@@ -131,12 +138,12 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
         existing.id
       );
       summary.updated++;
-      summary.merged += mergeLeftoverLocals(userId, existing.id, p);
+      summary.merged += mergeLeftoverLocals(userId, existing.id, item);
       continue;
     }
 
     // Jangan bikin baris kedua untuk pengajuan yang sudah ada sebagai baris LOCAL terkirim.
-    const localRow = findLocalStmt.get(userId, p.start_date, p.end_date, p.keperluan || 'Dinas Lapangan');
+    const localRow = findLocalStmt.get(userId, p.start_date, p.end_date, keperluan);
     if (localRow) {
       adoptLocalStmt.run(
         p.st_number,
@@ -147,7 +154,7 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
         p.dept || '',
         p.start_date,
         p.end_date,
-        p.keperluan || '',
+        keperluan,
         p.customer || '',
         p.lokasi || '',
         p.raw_status || 'Menunggu Approval',
@@ -155,7 +162,7 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
         localRow.id
       );
       summary.adopted++;
-      summary.merged += mergeLeftoverLocals(userId, localRow.id, p);
+      summary.merged += mergeLeftoverLocals(userId, localRow.id, item);
       continue;
     }
 
@@ -169,7 +176,7 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
       p.dept || '',
       p.start_date,
       p.end_date,
-      p.keperluan || 'Dinas Lapangan',
+      keperluan,
       p.customer || '',
       p.lokasi || '',
       p.raw_status || 'Menunggu Approval',

@@ -66,6 +66,11 @@ test('pengajuan LOCAL terkirim diadopsi baris ESS; ESS baru di-insert; draft lok
     { inserted: 0, updated: 1, adopted: 0, merged: 0 }
   );
   assert.equal(db.prepare('SELECT COUNT(*) c FROM pengajuan_st WHERE user_id = 3').get().c, 1);
+  // Sync berikutnya mengirim customer '' dari ESS — data lokal tidak boleh terhapus.
+  const afterResync = db.prepare('SELECT customer, advance_money, raw_status FROM pengajuan_st WHERE user_id = 3').get();
+  assert.equal(afterResync.customer, 'PT KALIMANTAN PRIMA PERSADA');
+  assert.equal(afterResync.advance_money, 4937500);
+  assert.equal(afterResync.raw_status, 'AUTHOR -> SPV/SECT HEAD (APPROVED)');
 
   // --- Kasus 2: draft lokal tidak boleh diadopsi, ESS baru di-insert
   db.prepare(`
