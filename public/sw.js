@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v142-exportzip';
+const CACHE_NAME = 'st-bp-v143-expzip2';
 const APP_SHELL = [
   './',
   './index.html',

@@ -9756,6 +9756,7 @@ function renderExportStSummaryText() {
   if (titleEl) titleEl.textContent = count > 0 ? `${count} Surat Tugas dipilih` : 'Pilih Surat Tugas';
   if (metaEl) metaEl.textContent = count > 0 ? 'Ketuk untuk ganti pilihan' : 'Belum ada ST dipilih';
   if (downloadBtn) downloadBtn.disabled = count === 0 || downloadBtn.dataset.loading === '1';
+  exportStPickCount(count);
 
   if (!box) return;
   if (count === 0) {
@@ -9812,6 +9813,30 @@ async function refreshExportStSummary() {
   renderExportStSection();
 }
 
+function exportStPickCount(n) {
+  const countEl = document.getElementById('export-st-picked-count');
+  if (countEl) countEl.textContent = `${n} dipilih`;
+  const applyBtn = document.getElementById('btn-export-st-apply');
+  if (applyBtn) applyBtn.textContent = n > 0 ? `Terapkan (${n})` : 'Terapkan';
+  if (applyBtn) applyBtn.disabled = n === 0;
+}
+
+function exportStPeriodShort(st) {
+  const start = String(st?.start_date || '');
+  const end = String(st?.end_date || '');
+  if (!start && !end) return '-';
+  const p = (iso) => {
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? { y: m[1], mo: Number(m[2]), d: Number(m[3]) } : null;
+  };
+  const a = p(start);
+  const b = p(end) || a;
+  if (!a || !b) return fmtStagingPeriod(st);
+  const mon = (n) => (monthNamesShort[n - 1] || '');
+  if (a.mo === b.mo && a.y === b.y) return `${a.d}–${b.d} ${mon(b.mo)} ${b.y.slice(2)}`;
+  return `${a.d} ${mon(a.mo)} – ${b.d} ${mon(b.mo)} ${b.y.slice(2)}`;
+}
+
 function renderExportStPickerList() {
   const list = document.getElementById('export-st-picker-list');
   if (!list) return;
@@ -9828,24 +9853,40 @@ function renderExportStPickerList() {
       return Number(b.id || 0) - Number(a.id || 0);
     });
 
+  exportStPickCount(exportStPickDraft.size);
+
   if (sts.length === 0) {
-    list.innerHTML = `<div class="staging-empty-sub">${exportStCache.length === 0 ? 'Belum ada Surat Tugas. Sinkronkan data ST dari portal BP dulu.' : 'Tidak ada ST yang cocok dengan pencarian.'}</div>`;
+    list.innerHTML = `<div class="exp-empty">${exportStCache.length === 0
+      ? 'Belum ada Surat Tugas.<br>Sinkronkan data ST dari portal BP dulu.'
+      : 'Tidak ada ST yang cocok.<br>Coba kata kunci lain.'}</div>`;
     return;
   }
 
   list.innerHTML = sts.map((st) => {
     const selected = exportStPickDraft.has(Number(st.id));
+    const finished = isStFinished(st);
+    const rows = Number(st.total_expenses) > 0
+      ? `${Number(st.total_days) || 0} hari`
+      : '0 nota';
     return `
-      <button type="button" class="st-picker-item ${selected ? 'is-selected' : ''}" data-export-pick-id="${Number(st.id)}">
-        <span class="st-picker-item-copy">
-          <span class="st-picker-item-top">
-            <span class="st-picker-item-number">${escapeHtml(st.st_number || `ST #${st.id}`)}</span>
-            <span class="st-picker-match ${isStFinished(st) ? '' : 'is-zero'}">${exportStStatusLabel(st)}</span>
-          </span>
-          ${st.title ? `<span class="st-picker-item-title">${escapeHtml(st.title)}</span>` : ''}
-          <span class="st-picker-item-period">${escapeHtml(fmtStagingPeriod(st))}</span>
+      <button type="button" class="exp-card ${selected ? 'is-selected' : ''}" data-export-pick-id="${Number(st.id)}" aria-pressed="${selected ? 'true' : 'false'}">
+        <span class="exp-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4.5 4.5L19 7"/></svg>
         </span>
-        <span class="st-picker-check" aria-hidden="true">${selected ? '✓' : ''}</span>
+        <span class="exp-card-copy">
+          <span class="exp-card-top">
+            <span class="exp-card-number">${escapeHtml(st.st_number || `ST #${st.id}`)}</span>
+            <span class="exp-badge ${finished ? 'is-done' : 'is-active'}">${finished ? 'Deklarasi' : 'Aktif'}</span>
+          </span>
+          ${st.title ? `<span class="exp-card-title">${escapeHtml(st.title)}</span>` : ''}
+          <span class="exp-card-meta">
+            <span>${escapeHtml(exportStPeriodShort(st))}</span>
+            <span class="dot">·</span>
+            <span>${escapeHtml(rows)}</span>
+            <span class="dot">·</span>
+            <span>${fmtRp(Number(st.total_expenses) || 0)}</span>
+          </span>
+        </span>
       </button>
     `;
   }).join('');
@@ -9855,9 +9896,10 @@ function renderExportStPickerList() {
       const id = Number(btn.dataset.exportPickId);
       if (exportStPickDraft.has(id)) exportStPickDraft.delete(id);
       else exportStPickDraft.add(id);
-      btn.classList.toggle('is-selected', exportStPickDraft.has(id));
-      const check = btn.querySelector('.st-picker-check');
-      if (check) check.textContent = exportStPickDraft.has(id) ? '✓' : '';
+      const on = exportStPickDraft.has(id);
+      btn.classList.toggle('is-selected', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      exportStPickCount(exportStPickDraft.size);
     });
   });
 }
