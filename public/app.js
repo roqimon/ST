@@ -16176,6 +16176,9 @@ function parseLemburApprovalSteps(rawStatus, status) {
   const st = String(status || 'PENDING').toUpperCase();
   if (st === 'DRAFT') return [];
   const raw = String(rawStatus || '').trim();
+  if (st === 'DECLINED' || st === 'REJECTED' || st === 'CANCELLED' || /\(DECLIN/i.test(raw)) {
+    return [{ label: 'Diajukan', state: 'done' }, { label: 'Ditolak', state: 'danger' }];
+  }
   const approved = st === 'APPROVED' || /\(APPROVED\)/i.test(raw);
   const roles = raw.split(/\s*->\s*/)
     .map((part) => part.replace(/\(.*?\)/g, '').trim())
@@ -16238,40 +16241,47 @@ const LEMBUR_CAL_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="n
 const LEMBUR_CHECK_ICON = '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
 const LEMBUR_ARROW_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 
-function renderLemburLockedGroups(rows) {
-  const groups = buildLemburLockedGroups(rows);
-  const monthLabel = getLemburMonthBounds(lemburMonth).label;
+const LEMBUR_DOC_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>';
+const LEMBUR_LOCK_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+function lemburCardToneClass(status) {
+  const st = String(status || '').toUpperCase();
+  if (st === 'APPROVED') return ' lembur-group-card--approved';
+  if (st === 'DECLINED' || st === 'REJECTED' || st === 'CANCELLED') return ' lembur-group-card--declined';
+  if (st === 'DRAFT') return ' lembur-group-card--draft';
+  return '';
+}
+
+function renderLemburDayList(items, statusLabels = null) {
+  const rows = Array.isArray(items) ? items : [];
+  const durMinsOf = (row) => {
+    const dm = Number(row?.duration_minutes);
+    if (Number.isFinite(dm) && dm > 0) return Math.round(dm);
+    return Math.max(0, computeLemburRowMinutes(row?.start_time, row?.end_time));
+  };
+  const dayMins = rows.map(durMinsOf);
+  const totalMins = dayMins.reduce((sum, m) => sum + m, 0);
+  const maxMins = Math.max(1, ...dayMins);
   const durText = (mins) => `${Math.floor(mins / 60)}j ${mins % 60}m`;
-  return groups.map((group) => {
-    const firstReq = group.rows[0]?.existing_request || {};
-    const request = (lemburRequests || []).find((r) => Number(r.id) === Number(firstReq.lembur_id)) || null;
-    const status = String(firstReq.status || 'PENDING').toUpperCase();
-    const rawStatus = firstReq.raw_status || request?.raw_status || '';
-    const metas = group.rows.map((r) => lemburStatusMeta(r.existing_request?.status));
-    const sameStatus = metas.every((m) => m.label === metas[0].label);
-
-    const descs = group.rows.map((r) => String(r.keperluan || '').trim()).filter(Boolean);
-    const uniqueDescs = [...new Set(descs)];
-    const groupDesc = uniqueDescs.length === 1 ? uniqueDescs[0] : '';
-    const wos = [...new Set(group.rows.map((r) => r.wo_number).filter(Boolean))];
-    const groupWo = wos.length === 1 ? wos[0] : '';
-
-    const dayMins = group.rows.map((r) => Math.max(0, computeLemburRowMinutes(r.start_time, r.end_time)));
-    const totalMins = dayMins.reduce((sum, m) => sum + m, 0);
-    const maxMins = Math.max(1, ...dayMins);
-
-    const rowsHtml = group.rows.map((row, i) => {
-      const mins = dayMins[i];
-      const isHol = isLemburDateHoliday(row.work_date);
-      const shortDay = String(row.day_name || formatFullDate(row.work_date) || '').slice(0, 3);
-      const m = String(row.work_date || '').match(/^\d{4}-(\d{2})-(\d{2})/);
-      const dateShort = m ? `${m[2]}/${m[1]}` : '-';
-      const barPct = mins > 0 ? Math.max(6, Math.round((mins / maxMins) * 100)) : 0;
-      const rowMeta = metas[i];
-      const rowDesc = groupDesc ? '' : String(row.keperluan || '').trim();
-      const rowWo = !groupWo && row.wo_number ? `WO ${row.wo_number}` : '';
-      const extra = rowDesc || rowWo || !sameStatus;
-      return `
+  const descs = rows.map((r) => String(r.keperluan || '').trim()).filter(Boolean);
+  const uniqueDescs = [...new Set(descs)];
+  const groupDesc = uniqueDescs.length === 1 ? uniqueDescs[0] : '';
+  const wos = [...new Set(rows.map((r) => r.wo_number).filter(Boolean))];
+  const groupWo = wos.length === 1 ? wos[0] : '';
+  const labels = Array.isArray(statusLabels) ? statusLabels : null;
+  const sameStatus = !labels || labels.every((s) => s && s.label === labels[0]?.label);
+  const rowsHtml = rows.map((row, i) => {
+    const mins = dayMins[i];
+    const isHol = isLemburDateHoliday(row.work_date);
+    const shortDay = String(row.day_name || formatFullDate(row.work_date) || '').slice(0, 3);
+    const m = String(row.work_date || '').match(/^\d{4}-(\d{2})-(\d{2})/);
+    const dateShort = m ? `${m[2]}/${m[1]}` : '-';
+    const barPct = mins > 0 ? Math.max(6, Math.round((mins / maxMins) * 100)) : 0;
+    const rowDesc = groupDesc ? '' : String(row.keperluan || '').trim();
+    const rowWo = !groupWo && row.wo_number ? `WO ${row.wo_number}` : '';
+    const showStatus = !sameStatus && labels && labels[i];
+    const extra = rowDesc || rowWo || showStatus;
+    return `
         <li class="lembur-day-row">
           <span class="lembur-day-tile" aria-hidden="true">
             <span class="lembur-day-tile-dow">${escapeHtml(shortDay.toUpperCase())}</span>
@@ -16285,59 +16295,88 @@ function renderLemburLockedGroups(rows) {
           ${extra ? `<span class="lembur-day-extra">
             ${rowDesc ? `<span class="lembur-day-extra-desc">${escapeHtml(rowDesc)}</span>` : ''}
             ${rowWo ? `<span class="lembur-day-extra-wo">${escapeHtml(rowWo)}</span>` : ''}
-            ${!sameStatus ? `<span class="lembur-status-badge ${rowMeta.cls}">${escapeHtml(rowMeta.label)}</span>` : ''}
+            ${showStatus ? `<span class="lembur-status-badge ${labels[i].cls}">${escapeHtml(labels[i].label)}</span>` : ''}
           </span>` : ''}
         </li>`;
-    }).join('');
+  }).join('');
+  return {
+    html: `<ul class="lembur-day-list">${rowsHtml}</ul>`,
+    totalMins,
+    groupDesc,
+    groupWo,
+    count: rows.length,
+  };
+}
 
-    const steps = parseLemburApprovalSteps(rawStatus, status);
-    const createdRaw = request?.created_at || firstReq.created_at || '';
-    const createdText = createdRaw ? `Diajukan ${formatWibTimestamp(createdRaw, { withZone: false })}` : '';
-    const stepsHtml = steps.map((s) => `
+function renderLemburStatsBlock({ totalMins, factorText, factorLabel = 'Faktor BP NET' }) {
+  return `
+    <div class="lembur-group-stats">
+      <div class="lembur-stat">
+        <span class="lembur-stat-label">Total jam</span>
+        <span class="lembur-stat-value">${Math.floor(totalMins / 60)}j ${totalMins % 60}m</span>
+      </div>
+      <div class="lembur-stat">
+        <span class="lembur-stat-label">${escapeHtml(factorLabel)}</span>
+        <span class="lembur-stat-value">${escapeHtml(String(factorText == null ? '—' : factorText))}</span>
+      </div>
+    </div>`;
+}
+
+function renderLemburApprovalBlock({ rawStatus, status, createdRaw, createdLabel = 'Diajukan' }) {
+  const st = String(status || 'PENDING').toUpperCase();
+  const steps = parseLemburApprovalSteps(rawStatus, st);
+  const createdText = createdRaw ? `${createdLabel} ${formatWibTimestamp(createdRaw, { withZone: false })}` : '';
+  const stepsHtml = steps.map((s) => `
       <span class="lembur-step lembur-step--${s.state}">
         <span class="lembur-step-dot">${s.state === 'done' ? LEMBUR_CHECK_ICON : ''}</span>
         <span class="lembur-step-label">${escapeHtml(s.label)}</span>
       </span>`).join('');
-    const approvalHtml = `
-      <div class="lembur-approval">
-        <div class="lembur-approval-head">
-          <span class="lembur-approval-title">Status persetujuan</span>
-          ${createdText ? `<span class="lembur-approval-date">${escapeHtml(createdText)}</span>` : ''}
-        </div>
-        ${steps.length
-          ? `<div class="lembur-steps">${stepsHtml}</div>`
-          : '<div class="lembur-approval-note">Draft — belum diajukan ke BP NET</div>'}
-      </div>`;
+  return `
+    <div class="lembur-approval">
+      <div class="lembur-approval-head">
+        <span class="lembur-approval-title">Status persetujuan</span>
+        ${createdText ? `<span class="lembur-approval-date">${escapeHtml(createdText)}</span>` : ''}
+      </div>
+      ${steps.length
+        ? `<div class="lembur-steps">${stepsHtml}</div>`
+        : `<div class="lembur-approval-note">${escapeHtml(st === 'DRAFT' ? 'Draft — belum diajukan ke BP NET' : 'Status persetujuan belum tersedia')}</div>`}
+    </div>`;
+}
 
-    const descHtml = (groupDesc || groupWo) ? `
-      <div class="lembur-group-desc">
-        <span class="lembur-group-desc-label">Uraian pekerjaan</span>
-        <span class="lembur-group-desc-text">${escapeHtml(groupDesc)}${groupDesc && groupWo ? ' · ' : ''}${groupWo ? `WO ${escapeHtml(groupWo)}` : ''}</span>
-      </div>` : '';
+function renderLemburDescBlock(groupDesc, groupWo) {
+  if (!groupDesc && !groupWo) return '';
+  return `
+    <div class="lembur-group-desc">
+      <span class="lembur-group-desc-label">Uraian pekerjaan</span>
+      <span class="lembur-group-desc-text">${escapeHtml(groupDesc)}${groupDesc && groupWo ? ' · ' : ''}${groupWo ? `WO ${escapeHtml(groupWo)}` : ''}</span>
+    </div>`;
+}
 
+function renderLemburLockedGroups(rows) {
+  const groups = buildLemburLockedGroups(rows);
+  const monthLabel = getLemburMonthBounds(lemburMonth).label;
+  return groups.map((group) => {
+    const firstReq = group.rows[0]?.existing_request || {};
+    const request = (lemburRequests || []).find((r) => Number(r.id) === Number(firstReq.lembur_id)) || null;
+    const status = String(firstReq.status || 'PENDING').toUpperCase();
+    const rawStatus = firstReq.raw_status || request?.raw_status || '';
+    const metas = group.rows.map((r) => lemburStatusMeta(r.existing_request?.status));
+    const sameStatus = metas.every((m) => m.label === metas[0].label);
+    const list = renderLemburDayList(group.rows, metas);
     return `
-      <article class="lembur-group-card">
+      <article class="lembur-group-card${lemburCardToneClass(status)}">
         <header class="lembur-group-head">
           <span class="lembur-group-icon">${LEMBUR_CAL_ICON}</span>
           <span class="lembur-group-title">
             <span class="lembur-group-ref">${escapeHtml(group.ref || 'Pengajuan lembur')}</span>
-            <span class="lembur-group-sub">${escapeHtml(`${group.rows.length} hari · ${monthLabel}`)}</span>
+            <span class="lembur-group-sub">${escapeHtml(`${list.count} hari · ${monthLabel}`)}</span>
           </span>
           ${sameStatus ? `<span class="lembur-status-badge ${metas[0].cls}">${escapeHtml(metas[0].label)}</span>` : ''}
         </header>
-        <div class="lembur-group-stats">
-          <div class="lembur-stat">
-            <span class="lembur-stat-label">Total jam</span>
-            <span class="lembur-stat-value">${durText(totalMins)}</span>
-          </div>
-          <div class="lembur-stat">
-            <span class="lembur-stat-label">Faktor BP NET</span>
-            <span class="lembur-stat-value">${request ? escapeHtml(formatLemburFactor(request.total_faktor)) : '&mdash;'}</span>
-          </div>
-        </div>
-        ${approvalHtml}
-        ${descHtml}
-        <ul class="lembur-day-list">${rowsHtml}</ul>
+        ${renderLemburStatsBlock({ totalMins: list.totalMins, factorText: request ? formatLemburFactor(request.total_faktor) : '—' })}
+        ${renderLemburApprovalBlock({ rawStatus, status, createdRaw: request?.created_at || firstReq.created_at || '' })}
+        ${renderLemburDescBlock(list.groupDesc, list.groupWo)}
+        ${list.html}
         <footer class="lembur-group-foot">
           <button type="button" class="lembur-group-link" data-action="lembur-tab" data-arg="history">Lihat di Riwayat ${LEMBUR_ARROW_ICON}</button>
         </footer>
@@ -16680,6 +16719,51 @@ function getLemburRequestsForMonth(requests, month) {
   });
 }
 
+function renderLemburHistoryCard(reqRow) {
+  const monthLabel = getLemburMonthBounds(lemburMonth).label;
+  const status = String(reqRow.status || 'PENDING').toUpperCase();
+  const meta = lemburStatusMeta(status);
+  const isDraft = status === 'DRAFT';
+  const isApproved = status === 'APPROVED';
+  const isDeclined = status === 'DECLINED' || status === 'REJECTED' || status === 'CANCELLED';
+  const items = Array.isArray(reqRow.items)
+    ? [...reqRow.items].sort((a, b) => String(a.work_date || '').localeCompare(String(b.work_date || '')))
+    : [];
+  const list = renderLemburDayList(items);
+  let totalMins = list.totalMins;
+  if (!totalMins && Number(reqRow.total_jam) > 0) totalMins = Math.round(Number(reqRow.total_jam) * 60);
+  const lockedLabel = isApproved
+    ? '✓ Sudah disetujui (tidak dapat diajukan ulang)'
+    : (isDeclined ? 'Ditolak' : 'Sudah disubmit (tidak dapat diajukan ulang)');
+  const ref = reqRow.no_registrasi || reqRow.title || 'Pengajuan Lembur';
+  const sub = `${list.count} hari · ${monthLabel}`;
+  const footerHtml = isDraft
+    ? `<footer class="lembur-history-actions">
+        <button type="button" class="lembur-hist-btn lembur-hist-btn--submit btn-lembur-preview-req" data-id="${reqRow.id}">Preview &amp; Submit</button>
+        <button type="button" class="lembur-hist-btn lembur-hist-btn--edit btn-lembur-edit-req" data-id="${reqRow.id}">Edit</button>
+        <button type="button" class="lembur-hist-btn lembur-hist-btn--del btn-lembur-del-req" data-id="${reqRow.id}">Batalkan Draft</button>
+      </footer>`
+    : `<footer class="lembur-group-foot lembur-history-foot">
+        <span class="lembur-history-lock">${LEMBUR_LOCK_ICON}<span>${escapeHtml(lockedLabel)}</span></span>
+      </footer>`;
+  return `
+    <article class="lembur-group-card${lemburCardToneClass(status)}">
+      <header class="lembur-group-head">
+        <span class="lembur-group-icon">${LEMBUR_DOC_ICON}</span>
+        <span class="lembur-group-title">
+          <span class="lembur-group-ref">${escapeHtml(ref)}</span>
+          <span class="lembur-group-sub">${escapeHtml(sub)}</span>
+        </span>
+        <span class="lembur-status-badge ${meta.cls}">${escapeHtml(meta.label)}</span>
+      </header>
+      ${renderLemburStatsBlock({ totalMins, factorText: formatLemburFactor(reqRow.total_faktor), factorLabel: getLemburFactorLabel(reqRow) })}
+      ${renderLemburApprovalBlock({ rawStatus: reqRow.raw_status || '', status, createdRaw: reqRow.created_at || '', createdLabel: isDraft ? 'Dibuat' : 'Diajukan' })}
+      ${renderLemburDescBlock(list.groupDesc, list.groupWo)}
+      ${list.count ? list.html : '<div class="lembur-approval-note" style="margin-top:10px;">Belum ada item tanggal pada pengajuan ini.</div>'}
+      ${footerHtml}
+    </article>`;
+}
+
 function renderLemburRequestsList() {
   const el = document.getElementById('lembur-requests-list');
   if (!el) return;
@@ -16691,55 +16775,7 @@ function renderLemburRequestsList() {
     return;
   }
 
-  el.innerHTML = monthRequests.map((reqRow) => {
-    const isDraft = reqRow.status === 'DRAFT';
-    const isApproved = reqRow.status === 'APPROVED';
-    const isDeclined = reqRow.status === 'DECLINED';
-    const badgeCls = isDraft
-      ? 'lembur-status-badge--draft'
-      : (isApproved
-          ? 'lembur-status-badge--approved'
-          : (isDeclined ? 'lembur-status-badge--declined' : 'lembur-status-badge--submitted'));
-    const statusLabel = isDraft
-      ? 'Draft'
-      : (isApproved ? '✓ Disetujui' : (isDeclined ? 'Ditolak' : 'Sudah Diajukan'));
-    const rawTrail = reqRow.raw_status && reqRow.raw_status !== reqRow.status ? reqRow.raw_status : '';
-    const lockedLabel = isApproved
-      ? '✓ Sudah disetujui (tidak dapat diajukan ulang)'
-      : (isDeclined ? 'Ditolak' : 'Sudah disubmit (tidak dapat diajukan ulang)');
-    const rowsPreview = (reqRow.items || []).map((it) =>
-      `<div class="lembur-history-item-row"><strong>${escapeHtml(formatIsoShortId(it.work_date))}</strong> (${escapeHtml(it.start_time)}&ndash;${escapeHtml(it.end_time)}) ${it.wo_number ? `&middot; <strong>WO ${escapeHtml(it.wo_number)}</strong>` : ''} &mdash; ${escapeHtml(it.keperluan)}</div>`
-    ).join('');
-
-    return `
-      <div class="lembur-history-card">
-        <div class="lembur-history-head">
-          <div style="min-width:0; flex:1;">
-            <div class="lembur-history-title">${escapeHtml(reqRow.title || 'Pengajuan Lembur')}</div>
-            <div class="lembur-history-meta">
-              Periode ${escapeHtml(reqRow.periode || '-')} &middot; ${Number(reqRow.total_jam || 0).toFixed(2)} jam
-              ${reqRow.no_registrasi ? ` &middot; ${escapeHtml(reqRow.no_registrasi)}` : ''}
-            </div>
-            <div class="lembur-history-factor${reqRow.source === 'BP_ESS' ? ' is-bp' : ''}">${getLemburFactorLabel(reqRow)} <strong>${formatLemburFactor(reqRow.total_faktor)}</strong></div>
-          </div>
-          <span class="lembur-status-badge ${badgeCls}">
-            ${escapeHtml(statusLabel)}
-          </span>
-        </div>
-        ${rawTrail ? `<div class="lembur-history-chain">${escapeHtml(rawTrail)}</div>` : ''}
-        <div class="lembur-history-items" style="${rawTrail ? 'margin-top:8px;' : ''}">${rowsPreview}</div>
-        <div class="lembur-history-actions">
-          ${isDraft ? `
-            <button type="button" class="lembur-hist-btn lembur-hist-btn--edit btn-lembur-edit-req" data-id="${reqRow.id}">Edit</button>
-            <button type="button" class="lembur-hist-btn lembur-hist-btn--submit btn-lembur-preview-req" data-id="${reqRow.id}">Preview &amp; Submit</button>
-            <button type="button" class="lembur-hist-btn lembur-hist-btn--del btn-lembur-del-req" data-id="${reqRow.id}">Batalkan Draft</button>
-          ` : `
-            <span style="font-size:11.5px; font-weight:600; color:#64748b;">${escapeHtml(lockedLabel)}</span>
-          `}
-        </div>
-      </div>
-    `;
-  }).join('');
+  el.innerHTML = monthRequests.map(renderLemburHistoryCard).join('');
 
   el.querySelectorAll('.btn-lembur-edit-req').forEach((btn) => {
     btn.addEventListener('click', () => {

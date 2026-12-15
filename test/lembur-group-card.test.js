@@ -99,3 +99,21 @@ test('UI: kartu grup kaya, copy Sudah Diajukan, counter tab satu angka, action b
   assert.ok(css.includes('.lembur-action-done'));
   assert.ok(!css.includes('.lembur-card-locked'));
 });
+
+test('kartu Riwayat memakai komponen premium yang sama dengan kartu Lembur', async () => {
+  const app = await readAsset('app.js');
+  const css = await readAsset('style.css');
+  assert.ok(app.includes('function renderLemburHistoryCard(reqRow)'));
+  assert.ok(app.includes('monthRequests.map(renderLemburHistoryCard)'));
+  assert.ok(app.includes('renderLemburStatsBlock({ totalMins, factorText: formatLemburFactor(reqRow.total_faktor)'));
+  assert.ok(app.includes('renderLemburApprovalBlock({ rawStatus: reqRow.raw_status'));
+  assert.ok(app.includes('lembur-history-actions'));
+  assert.ok(app.includes('btn-lembur-preview-req') && app.includes('btn-lembur-edit-req') && app.includes('btn-lembur-del-req'));
+  assert.ok(!app.includes('lembur-history-card'), 'kartu riwayat lama sudah diganti');
+  assert.ok(css.includes('.lembur-group-card--approved::before'));
+  assert.ok(css.includes('.lembur-history-lock'));
+
+  const h = await loadHelpers([]);
+  const declined = h.parseLemburApprovalSteps('AUTHOR -> DEPT HEAD (DECLINED)', 'DECLINED');
+  assert.deepEqual(declined.map((s) => `${s.label}:${s.state}`), ['Diajukan:done', 'Ditolak:danger']);
+});
