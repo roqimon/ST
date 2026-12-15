@@ -7062,6 +7062,7 @@ function setupEventListeners() {
     if (overnightInput) overnightInput.value = getUpdOvernightRate().toLocaleString('id-ID');
     updateUpdRateLabels();
     void syncUpdRatesFromServer();
+    void initExportStSection();
   };
 
   const setTopNavActive = (activeId) => {
@@ -9686,6 +9687,299 @@ window.setDeklarasiSubFilter = function(sub) {
   renderStPickerList(cachedStPickerList);
 };
 
+// ==================== EKSPOR DEKLARASI (ZIP: Excel + nota) ====================
+// Fitur di halaman Pengaturan: pilih satu/beberapa ST (bawaan = ST yang sedang
+// terbuka) lalu unduh ZIP berisi Rincian_Deklarasi.xlsx + foto/PDF nota.
+let exportStCache = [];
+let exportStSelectedIds = new Set();
+let exportStSummary = null;
+let exportStBound = false;
+let exportStUserTouched = false;
+let exportStSummarySeq = 0;
+let exportStPickDraft = new Set();
+
+function exportStHeaders() {
+  const session = window.getStSession?.();
+  return session?.id ? { 'X-ST-Session': session.id } : {};
+}
+
+function fmtExportBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
+function exportStStatusLabel(st) {
+  return isStFinished(st) ? 'Deklarasi' : 'Aktif';
+}
+
+function exportStSelectedList() {
+  return Array.from(exportStSelectedIds)
+    .map((id) => exportStCache.find((st) => Number(st.id) === Number(id)) || { id, st_number: `ST #${id}` })
+    .filter(Boolean);
+}
+
+function renderExportStChips() {
+  const wrap = document.getElementById('export-st-chips');
+  if (!wrap) return;
+  const items = exportStSelectedList();
+  if (items.length === 0) {
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.innerHTML = items.map((st) => `
+    <span class="export-st-chip">
+      <span class="export-st-chip-label">${escapeHtml(st.st_number || `ST #${st.id}`)}</span>
+      <button type="button" class="export-st-chip-x" data-export-st-remove="${Number(st.id)}" aria-label="Hapus ${escapeHtml(st.st_number || '')}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </span>
+  `).join('');
+  wrap.querySelectorAll('[data-export-st-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      exportStUserTouched = true;
+      exportStSelectedIds.delete(Number(btn.dataset.exportStRemove));
+      renderExportStSection();
+      void refreshExportStSummary();
+    });
+  });
+}
+
+function renderExportStSummaryText() {
+  const box = document.getElementById('export-st-summary');
+  const downloadBtn = document.getElementById('btn-export-st-download');
+  const titleEl = document.getElementById('export-st-picker-title');
+  const metaEl = document.getElementById('export-st-picker-meta');
+  const count = exportStSelectedIds.size;
+
+  if (titleEl) titleEl.textContent = count > 0 ? `${count} Surat Tugas dipilih` : 'Pilih Surat Tugas';
+  if (metaEl) metaEl.textContent = count > 0 ? 'Ketuk untuk ganti pilihan' : 'Belum ada ST dipilih';
+  if (downloadBtn) downloadBtn.disabled = count === 0 || downloadBtn.dataset.loading === '1';
+
+  if (!box) return;
+  if (count === 0) {
+    box.textContent = 'Pilih ST untuk melihat isi ekspor.';
+    return;
+  }
+  const t = exportStSummary?.totals;
+  if (!t) {
+    box.textContent = 'Menghitung isi ekspor…';
+    return;
+  }
+  const parts = [
+    `${t.st} ST`,
+    `${t.expenses} baris`,
+    `${t.files} nota (${fmtExportBytes(t.bytes)})`,
+  ];
+  if (t.missing > 0) parts.push(`${t.missing} file tidak tersedia`);
+  box.innerHTML = `<span>${escapeHtml(parts.join(' · '))}</span>`;
+  if (t.missing > 0) {
+    box.innerHTML += '<span class="export-st-warn">File yang sudah tidak ada di server tetap tercatat di Excel dengan status “Tidak tersedia”.</span>';
+  }
+}
+
+function renderExportStSection() {
+  renderExportStChips();
+  renderExportStSummaryText();
+}
+
+async function refreshExportStSummary() {
+  const seq = ++exportStSummarySeq;
+  const ids = Array.from(exportStSelectedIds);
+  if (ids.length === 0) {
+    exportStSummary = null;
+    renderExportStSection();
+    return;
+  }
+  try {
+    const res = await fetch(`/api/st/export-summary?ids=${ids.join(',')}`, {
+      credentials: 'same-origin',
+      headers: exportStHeaders(),
+    });
+    if (!res.ok) throw new Error(`Ringkasan gagal (${res.status})`);
+    const data = await res.json();
+    if (seq !== exportStSummarySeq) return;
+    exportStSummary = data;
+  } catch {
+    if (seq !== exportStSummarySeq) return;
+    exportStSummary = null;
+    renderExportStSummaryText();
+    const box = document.getElementById('export-st-summary');
+    if (box) box.textContent = 'Ringkasan isi ekspor belum bisa dimuat. Coba lagi.';
+    return;
+  }
+  renderExportStSection();
+}
+
+function renderExportStPickerList() {
+  const list = document.getElementById('export-st-picker-list');
+  if (!list) return;
+  const query = (document.getElementById('export-st-search')?.value || '').trim().toLowerCase();
+  const sts = exportStCache
+    .slice()
+    .filter((st) => {
+      if (!query) return true;
+      return `${st.st_number || ''} ${st.title || ''}`.toLowerCase().includes(query);
+    })
+    .sort((a, b) => {
+      const endCmp = String(b.end_date || '').localeCompare(String(a.end_date || ''));
+      if (endCmp !== 0) return endCmp;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+
+  if (sts.length === 0) {
+    list.innerHTML = `<div class="staging-empty-sub">${exportStCache.length === 0 ? 'Belum ada Surat Tugas. Sinkronkan data ST dari portal BP dulu.' : 'Tidak ada ST yang cocok dengan pencarian.'}</div>`;
+    return;
+  }
+
+  list.innerHTML = sts.map((st) => {
+    const selected = exportStPickDraft.has(Number(st.id));
+    return `
+      <button type="button" class="st-picker-item ${selected ? 'is-selected' : ''}" data-export-pick-id="${Number(st.id)}">
+        <span class="st-picker-item-copy">
+          <span class="st-picker-item-top">
+            <span class="st-picker-item-number">${escapeHtml(st.st_number || `ST #${st.id}`)}</span>
+            <span class="st-picker-match ${isStFinished(st) ? '' : 'is-zero'}">${exportStStatusLabel(st)}</span>
+          </span>
+          ${st.title ? `<span class="st-picker-item-title">${escapeHtml(st.title)}</span>` : ''}
+          <span class="st-picker-item-period">${escapeHtml(fmtStagingPeriod(st))}</span>
+        </span>
+        <span class="st-picker-check" aria-hidden="true">${selected ? '✓' : ''}</span>
+      </button>
+    `;
+  }).join('');
+
+  list.querySelectorAll('[data-export-pick-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.dataset.exportPickId);
+      if (exportStPickDraft.has(id)) exportStPickDraft.delete(id);
+      else exportStPickDraft.add(id);
+      btn.classList.toggle('is-selected', exportStPickDraft.has(id));
+      const check = btn.querySelector('.st-picker-check');
+      if (check) check.textContent = exportStPickDraft.has(id) ? '✓' : '';
+    });
+  });
+}
+
+async function openExportStPicker() {
+  exportStPickDraft = new Set(exportStSelectedIds);
+  await loadExportStList();
+  const search = document.getElementById('export-st-search');
+  if (search) search.value = '';
+  renderExportStPickerList();
+  openModal('modal-export-st-picker');
+}
+
+async function loadExportStList(force = false) {
+  if (!force && exportStCache.length > 0) return exportStCache;
+  try {
+    const res = await fetch('/api/st', { credentials: 'same-origin', headers: exportStHeaders() });
+    if (!res.ok) throw new Error(`Daftar ST gagal (${res.status})`);
+    const data = await res.json();
+    if (Array.isArray(data)) exportStCache = data;
+  } catch {
+    // biarkan daftar lama; user tetap bisa memakai ST yang tersimpan
+  }
+  return exportStCache;
+}
+
+function applyExportStDefaultSelection() {
+  // Bawaan hanya dipakai sebelum user menyentuh pilihan (hapus chip / terapkan
+  // pilihan sendiri), supaya pilihan yang sengaja dikosongkan tidak kembali.
+  if (exportStUserTouched) return;
+  if (exportStSelectedIds.size > 0) return;
+  const id = Number(currentSt?.id);
+  if (Number.isInteger(id) && id > 0) exportStSelectedIds.add(id);
+}
+
+function bindExportStSection() {
+  if (exportStBound) return;
+  exportStBound = true;
+
+  document.getElementById('btn-export-st-picker')?.addEventListener('click', () => { void openExportStPicker(); });
+  document.getElementById('btn-close-export-st-picker')?.addEventListener('click', () => closeModal('modal-export-st-picker'));
+  document.getElementById('export-st-search')?.addEventListener('input', renderExportStPickerList);
+  document.getElementById('btn-export-st-clear')?.addEventListener('click', () => {
+    exportStPickDraft = new Set();
+    renderExportStPickerList();
+  });
+  document.getElementById('btn-export-st-apply')?.addEventListener('click', () => {
+    exportStUserTouched = true;
+    exportStSelectedIds = new Set(exportStPickDraft);
+    closeModal('modal-export-st-picker');
+    renderExportStSection();
+    void refreshExportStSummary();
+  });
+  document.getElementById('btn-export-st-download')?.addEventListener('click', () => { void downloadExportZip(); });
+}
+
+async function downloadExportZip() {
+  const ids = Array.from(exportStSelectedIds);
+  if (ids.length === 0) return;
+  const btn = document.getElementById('btn-export-st-download');
+  const originalText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.dataset.loading = '1';
+    btn.disabled = true;
+    btn.textContent = 'Menyiapkan ZIP…';
+  }
+  try {
+    const res = await fetch(`/api/st/export-zip?ids=${ids.join(',')}`, {
+      credentials: 'same-origin',
+      headers: exportStHeaders(),
+    });
+    if (!res.ok) {
+      let message = `Gagal menyiapkan ZIP (${res.status}).`;
+      try {
+        const data = await res.json();
+        if (data && data.error) message = data.error;
+      } catch {}
+      throw new Error(message);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const starMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    const plainMatch = disposition.match(/filename="([^"]+)"/i);
+    let fileName = 'Deklarasi.zip';
+    if (starMatch) {
+      try { fileName = decodeURIComponent(starMatch[1]); } catch {}
+    } else if (plainMatch) {
+      fileName = plainMatch[1];
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    void showAppNotice(`ZIP ${fileName} (${fmtExportBytes(blob.size)}) sedang diunduh.`, 'Ekspor Siap', 'info');
+  } catch (err) {
+    void showAppAlert({
+      title: 'Ekspor gagal',
+      message: err?.message || 'Gagal menyiapkan berkas ekspor.',
+      tone: 'danger',
+    });
+  } finally {
+    if (btn) {
+      btn.dataset.loading = '0';
+      btn.textContent = originalText || 'Unduh ZIP';
+      btn.disabled = exportStSelectedIds.size === 0;
+    }
+  }
+}
+
+async function initExportStSection() {
+  bindExportStSection();
+  applyExportStDefaultSelection();
+  await loadExportStList();
+  // currentSt bisa baru terisi setelah data ST selesai dimuat; coba lagi sekali.
+  applyExportStDefaultSelection();
+  renderExportStSection();
+  void refreshExportStSummary();
+}
 window.setPengajuanSubFilter = function(sub) {
   pengajuanSubFilter = sub || 'PENDING';
   document.querySelectorAll('.pengajuan-sub-chip').forEach((btn) => {

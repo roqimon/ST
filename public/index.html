@@ -17,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" data-async-font="1" />
-  <link rel="stylesheet" href="style.css?v=20261215_nodraft2" />
-  <link rel="stylesheet" href="surat-tugas.css?v=20261215_nodraft2" />
+  <link rel="stylesheet" href="style.css?v=20261215_exportzip" />
+  <link rel="stylesheet" href="surat-tugas.css?v=20261215_exportzip" />
 </head>
 <body>
 
@@ -828,7 +828,28 @@
       </details>
     </div>
 
-    <!-- Section 3: Aplikasi -->
+    <!-- Section 3: Ekspor Deklarasi -->
+    <div class="settings-sec-label">Ekspor Deklarasi</div>
+    <div class="settings-card" style="padding:16px;">
+      <button type="button" id="btn-export-st-picker" class="staging-st-picker-btn" aria-haspopup="dialog" aria-controls="modal-export-st-picker" style="width:100%;">
+        <span class="staging-st-picker-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2Z"/>
+            <path d="M12 11v6M9 14l3 3 3-3"/>
+          </svg>
+        </span>
+        <span class="staging-st-picker-copy">
+          <span id="export-st-picker-title" class="staging-st-picker-number">Pilih Surat Tugas</span>
+          <span id="export-st-picker-meta" class="staging-st-picker-meta">Belum ada ST dipilih</span>
+        </span>
+        <span class="staging-st-picker-chevron" aria-hidden="true">&rsaquo;</span>
+      </button>
+      <div id="export-st-chips" class="export-st-chips"></div>
+      <div id="export-st-summary" class="export-st-summary">Pilih ST untuk melihat isi ekspor.</div>
+      <button type="button" id="btn-export-st-download" class="btn-primary" disabled style="width:100%; height:44px; border-radius:12px; font-weight:800; font-size:13px; margin-top:10px; background:var(--btn-gradient);">Unduh ZIP</button>
+    </div>
+
+    <!-- Section 4: Aplikasi -->
     <div class="settings-sec-label">Aplikasi</div>
     <div class="settings-card" style="padding:16px; margin-bottom:0;">
       <button type="button" id="btn-pwa-refresh" class="btn-secondary" style="width:100%; height:44px; border-radius:12px; font-weight:800; font-size:13px; display:inline-flex; align-items:center; justify-content:center; gap:8px;">
@@ -1816,6 +1837,30 @@
   </div>
 </div>
 
+<!-- ==================== MODAL PILIH ST UNTUK EKSPOR (multi) ==================== -->
+<div class="modal-overlay" id="modal-export-st-picker" role="dialog" aria-modal="true" aria-labelledby="export-st-picker-heading">
+  <div class="modal-sheet staging-picker-sheet">
+    <div class="modal-handle"></div>
+    <div class="staging-picker-head">
+      <div>
+        <h3 id="export-st-picker-heading" class="staging-picker-title">Pilih Surat Tugas</h3>
+        <p class="staging-picker-sub">Boleh lebih dari satu. Bawaannya ST yang sedang terbuka.</p>
+      </div>
+      <button type="button" class="staging-close-btn" id="btn-close-export-st-picker" aria-label="Tutup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div style="padding:0 16px 10px;">
+      <input type="search" id="export-st-search" class="form-control" placeholder="Cari nomor ST atau judul" style="height:40px; border-radius:12px; font-size:13px;" />
+    </div>
+    <div id="export-st-picker-list" class="staging-picker-list"></div>
+    <div class="staging-footer">
+      <button type="button" class="staging-btn staging-btn--secondary" id="btn-export-st-clear">Kosongkan</button>
+      <button type="button" class="staging-btn staging-btn--primary" id="btn-export-st-apply">Terapkan</button>
+    </div>
+  </div>
+</div>
+
 <!-- ==================== MODAL PERBAIKI TANGGAL NOTA ==================== -->
 <div class="modal-overlay" id="modal-date-fix" role="dialog" aria-modal="true" aria-labelledby="date-fix-title">
   <div class="modal-sheet date-fix-sheet">
@@ -2006,6 +2051,6 @@
 <script src="offline-expenses.js?v=20261214_reliable1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
 <script src="receipt-pdf-render.js?v=20261212_st19"></script>
-<script src="app.js?v=20261215_nodraft2"></script>
+<script src="app.js?v=20261215_exportzip"></script>
 </body>
 </html>

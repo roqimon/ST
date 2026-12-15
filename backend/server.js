@@ -18,6 +18,7 @@ import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orient
 import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
 import { parseLocationInput, extractPlusCode, decodePlusCode } from './location-parse.js';
 import { buildAbsenPlan } from './absen-plan.js';
+import { handleExportSummary, handleExportZip } from './st-export.js';
 import { isBlockedHost } from './net-guard.js';
 import {
   API_KEY_PROVIDERS,
@@ -522,6 +523,15 @@ app.get('/api/st', (req, res) => {
   const stList = db.prepare(q).all(userId);
   res.json(stList);
 });
+
+// Ekspor deklarasi (ZIP: Excel + semua nota). Didaftarkan SEBELUM /api/st/:id
+// supaya "export-zip"/"export-summary" tidak tertangkap sebagai id ST.
+const exportOptions = () => ({
+  uploadDir: UPLOAD_DIR,
+  isStFinished: isStFinishedBackend,
+});
+app.get('/api/st/export-summary', (req, res) => handleExportSummary(req, res, db, exportOptions()));
+app.get('/api/st/export-zip', (req, res) => handleExportZip(req, res, db, exportOptions()));
 
 app.get('/api/st/occupied-dates', (req, res) => {
   const userId = req.authUserId;
