@@ -285,3 +285,17 @@ test('preview nota punya kontrol zoom (pinch, ketuk 2x, tombol)', () => {
   assert.match(app, /dblclick/, 'ketuk dua kali untuk zoom');
   assert.match(app, /initNotaZoom\(\);/, 'dipanggil pada cabang gambar preview');
 });
+
+test('preview PDF dirender jadi gambar yang bisa di-zoom', () => {
+  const app = readSource('public/app.js');
+  assert.match(app, /function renderPdfPreviewPages/, 'cabang PDF merender halaman');
+  assert.match(app, /ReceiptPdfRender\b/, 'memakai modul pdf.js yang sudah ada');
+  assert.match(app, /pageNumbers: \[1\], maxPages: 1/, 'halaman 1 ditampilkan dulu');
+  assert.match(app, /pageNumbers: \[2, 3\]/, 'halaman 2-3 menyusul');
+  assert.match(app, /function mountPdfPages/, 'halaman dipasang ke wadah zoom');
+  assert.match(app, /nota-zoom-stack/, 'beberapa halaman dalam satu wadah zoom');
+  assert.match(app, /overflowY = zoomed \? 'hidden' : 'auto'/, 'gulir saat 1x, geser saat zoom');
+  assert.match(app, /pdfPreviewFallbackCard/, 'gagal render jatuh ke kartu PDF biasa');
+  const css = readSource('public/style.css');
+  assert.match(css, /\.nota-zoom-stack/);
+});

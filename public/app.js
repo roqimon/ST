@@ -119,6 +119,7 @@ const NOTA_ZOOM_MIN = 1;
 const NOTA_ZOOM_MAX = 4;
 const NOTA_ZOOM_STEP = 1.5;
 let notaZoomState = { scale: 1, x: 0, y: 0, pointers: new Map(), pinchStart: null, lastTapAt: 0, multiGesture: false, moveDist: 0 };
+let pdfPreviewBlobUrls = [];
 
 function notaZoomEls() {
   return {
@@ -151,9 +152,17 @@ function notaZoomClamp() {
 }
 
 function notaZoomApply(animate = true) {
-  const { img, level, out, reset, hint } = notaZoomEls();
+  const { wrap, img, level, out, reset, hint } = notaZoomEls();
   if (!img) return;
   notaZoomClamp();
+  // Saat 1x, geser vertikal tetap dipakai untuk menggulir halaman PDF;
+  // saat zoom, satu jari dipakai menggeser gambar.
+  if (wrap) {
+    const zoomed = notaZoomState.scale > 1.001;
+    wrap.style.touchAction = zoomed ? 'none' : 'pan-y';
+    // PDF banyak halaman: saat 1x kotak bisa digulir; saat zoom digeser via transform.
+    wrap.style.overflowY = zoomed ? 'hidden' : 'auto';
+  }
   img.style.transition = animate ? '' : 'none';
   img.style.transform = `translate(${notaZoomState.x}px, ${notaZoomState.y}px) scale(${notaZoomState.scale})`;
   const pct = Math.round(notaZoomState.scale * 100);
@@ -287,12 +296,100 @@ function initNotaZoom() {
   window.addEventListener('resize', () => notaZoomApply(false));
 }
 
+function pdfPreviewFallbackCard(bodyEl, fileName, sizeKb, message) {
+  bodyEl.innerHTML = `
+    <div style="padding:24px 16px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:10px;">
+      <div style="font-size:42px; line-height:1;">📄</div>
+      <div style="font-size:13.5px; font-weight:800; color:#0f172a; word-break:break-word;">${escapeHtml(fileName)}</div>
+      <div style="font-size:12px; color:#64748b;">Dokumen PDF${sizeKb ? ` • ${sizeKb} KB` : ''}</div>
+      <div style="font-size:11.5px; color:#b45309; font-weight:700; max-width:280px; line-height:1.5;">${escapeHtml(message)}</div>
+    </div>`;
+}
+
+// Render PDF jadi gambar supaya bisa di-zoom seperti foto nota. Halaman 1
+// ditampilkan dulu (umpan balik cepat), halaman 2-3 menyusul di belakang.
+function pdfPreviewCaption(count, total) {
+  if (total >= 3) return '3 halaman pertama ditampilkan. Halaman lain lewat tombol Buka PDF.';
+  return `${count} halaman ditampilkan.`;
+}
+
+function mountPdfPages(pages, fileName, bodyEl) {
+  if (pdfPreviewBlobUrls.length) pdfPreviewBlobUrls.forEach((u) => URL.revokeObjectURL(u));
+  pdfPreviewBlobUrls = pages.map((p) => URL.createObjectURL(p.blob));
+  bodyEl.innerHTML = `
+    <div class="nota-zoom" id="nota-zoom">
+      <div class="nota-zoom-stack" id="nota-zoom-img">
+        ${pages.map((p, i) => `<img src="${pdfPreviewBlobUrls[i]}" alt="${escapeHtml(fileName)} halaman ${p.page}" draggable="false" />`).join('')}
+      </div>
+      <span class="nota-zoom-hint" id="nota-zoom-hint">Geser untuk melihat bagian lain</span>
+    </div>
+    <div class="nota-zoom-bar">
+      <button type="button" class="nota-zoom-btn" id="nota-zoom-out" aria-label="Perkecil">&minus;</button>
+      <span class="nota-zoom-level" id="nota-zoom-level">1x</span>
+      <button type="button" class="nota-zoom-btn" id="nota-zoom-in" aria-label="Perbesar">+</button>
+      <button type="button" class="nota-zoom-reset" id="nota-zoom-reset">Reset</button>
+    </div>
+    <div id="nota-zoom-caption" style="margin-top:6px; font-size:10.5px; color:#94a3b8; font-weight:650; text-align:center;">${escapeHtml(pdfPreviewCaption(pages.length, pages.length))} Cubit atau ketuk dua kali untuk zoom (maks 4x)</div>`;
+  initNotaZoom();
+}
+
+function appendPdfPages(pages) {
+  const stack = document.getElementById('nota-zoom-img');
+  const caption = document.getElementById('nota-zoom-caption');
+  if (!stack) return;
+  const fileName = document.getElementById('nota-preview-subtitle')?.textContent || 'nota';
+  for (const p of pages) {
+    const url = URL.createObjectURL(p.blob);
+    pdfPreviewBlobUrls.push(url);
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = `${fileName} halaman ${p.page}`;
+    img.draggable = false;
+    stack.appendChild(img);
+  }
+  if (caption) {
+    const total = stack.querySelectorAll('img').length;
+    caption.textContent = `${pdfPreviewCaption(total, total)} Cubit atau ketuk dua kali untuk zoom (maks 4x)`;
+  }
+  notaZoomApply(false);
+}
+
+async function renderPdfPreviewPages(blob, fileName, reqId, bodyEl) {
+  const renderer = window.ReceiptPdfRender;
+  try {
+    if (!renderer || typeof renderer.renderPages !== 'function') {
+      throw new Error('Pustaka pembaca PDF belum siap.');
+    }
+    const file = new File([blob], /\.pdf$/i.test(fileName) ? fileName : `${fileName}.pdf`, { type: 'application/pdf' });
+    const opts = { maxWidth: 1600, quality: 0.9, timeoutMs: 25000 };
+    const first = await renderer.renderPages(file, { ...opts, pageNumbers: [1], maxPages: 1 });
+    if (reqId !== activeNotaPreviewReqId) return;
+    if (!first || first.length === 0) throw new Error('Halaman PDF tidak bisa dirender.');
+    mountPdfPages(first, fileName, bodyEl);
+
+    // Halaman berikutnya menyusul; kegagalan di sini tidak menghapus halaman 1.
+    try {
+      const more = await renderer.renderPages(file, { ...opts, pageNumbers: [2, 3], maxPages: 2 });
+      if (reqId !== activeNotaPreviewReqId) return;
+      const extra = (more || []).filter((p) => p.page > 1);
+      if (extra.length) appendPdfPages(extra);
+    } catch { /* biarkan halaman 1 yang sudah tampil */ }
+  } catch (err) {
+    if (reqId !== activeNotaPreviewReqId) return;
+    pdfPreviewFallbackCard(bodyEl, fileName, 0, 'Halaman PDF tidak bisa ditampilkan otomatis di sini. Gunakan tombol Buka PDF atau Unduh PDF.');
+  }
+}
+
 function resetNotaPreviewModal() {
   activeNotaPreviewReqId += 1;
   notaZoomState = { scale: 1, x: 0, y: 0, pointers: new Map(), pinchStart: null, lastTapAt: 0, multiGesture: false, moveDist: 0 };
   if (activeNotaPreviewBlobUrl) {
     URL.revokeObjectURL(activeNotaPreviewBlobUrl);
     activeNotaPreviewBlobUrl = '';
+  }
+  if (pdfPreviewBlobUrls.length) {
+    pdfPreviewBlobUrls.forEach((u) => URL.revokeObjectURL(u));
+    pdfPreviewBlobUrls = [];
   }
   const bodyEl = document.getElementById('nota-preview-body');
   const actionsEl = document.getElementById('nota-preview-actions');
@@ -335,16 +432,12 @@ async function openProtectedUploadPreview(rawUrl) {
     const sizeKb = Math.max(1, Math.round(blob.size / 1024));
 
     if (isPdf) {
-      bodyEl.innerHTML = `
-        <div style="padding:28px 16px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:10px;">
-          <div style="font-size:44px; line-height:1;">📄</div>
-          <div style="font-size:13.5px; font-weight:800; color:#0f172a; word-break:break-word;">${escapeHtml(fileName)}</div>
-          <div style="font-size:12px; color:#64748b;">Dokumen PDF • ${sizeKb} KB</div>
-        </div>`;
       actionsEl.innerHTML = `
         <button type="button" class="btn-secondary" data-action="close-modal" data-arg="modal-nota-preview">Tutup</button>
         <a href="${blobUrl}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center;">Buka PDF</a>
         <a href="${blobUrl}" download="${escapeHtml(fileName)}" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center; width:auto; padding:10px 16px;">Unduh PDF</a>`;
+      bodyEl.innerHTML = `<div style="padding:30px 16px; text-align:center; color:#64748b; font-size:12.5px; font-weight:650; line-height:1.6;">Menyiapkan halaman PDF…</div>`;
+      void renderPdfPreviewPages(blob, fileName, reqId, bodyEl);
     } else {
       bodyEl.innerHTML = `
         <div class="nota-zoom" id="nota-zoom">

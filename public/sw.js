@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v144-zoom';
+const CACHE_NAME = 'st-bp-v145-zoompdf';
 const APP_SHELL = [
   './',
   './index.html',

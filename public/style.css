@@ -7040,13 +7040,24 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
   object-fit: contain;
   border-radius: 10px;
   box-shadow: 0 4px 18px rgba(15, 23, 42, .12);
+  user-select: none;
+  -webkit-user-drag: none;
+  display: block;
+}
+.nota-zoom-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.nota-zoom-stack img { max-height: 60vh; }
+#nota-zoom-img {
   transform-origin: center center;
   transition: transform .16s ease;
   will-change: transform;
-  user-select: none;
-  -webkit-user-drag: none;
 }
-.nota-zoom img.is-dragging { transition: none; }
+#nota-zoom-img.is-dragging { transition: none; }
 .nota-zoom-hint {
   position: absolute;
   right: 8px; bottom: 8px;
