@@ -549,7 +549,7 @@ window.compressReceiptImage = compressReceiptImage;
   };
 
   const accountKeys = [
-    'st_last_sync', 'st_selected_id', 'st_active_page', 'st_pengajuan_draft_v1',
+    'st_last_sync', 'st_selected_id', 'st_active_page', 'st_page_ts', 'st_pengajuan_draft_v1',
     'st_user_nohp', 'st_upd_daily', 'st_upd_overnight',
   ];
   window.getStSetting = (key) => {
@@ -7381,6 +7381,7 @@ function setupEventListeners() {
 
     currentInlinePage = pageName;
     try { window.setStSetting('st_active_page', pageName); } catch {}
+    try { window.setStSetting('st_page_ts', String(Date.now())); } catch {}
 
     Object.values(sections).forEach((cfg) => {
       if (cfg.el) cfg.el.style.display = 'none';
@@ -15079,11 +15080,29 @@ async function submitStagingAssign() {
 }
 
 // Inisialisasi gesture swipe & restore menu terakhir saat DOM siap
+// Halaman terakhir hanya dipulihkan bila aplikasi ditutup < 1 menit; setelah itu
+// aplikasi kembali ke beranda (Rincian ST) sebagai default.
+const PAGE_RESTORE_WINDOW_MS = 60 * 1000;
+
+const stampPageLeftAt = () => {
+  try {
+    if (!window.getStUser?.()?.id) return;
+    window.setStSetting('st_page_ts', String(Date.now()));
+  } catch {}
+};
+window.addEventListener('pagehide', stampPageLeftAt);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') stampPageLeftAt();
+});
+
 const restoreLastActivePage = () => {
   try {
     const u = window.getStUser?.();
     if (!u?.id) return;
     const lastPage = window.getStSetting('st_active_page');
+    const leftAt = Number(window.getStSetting('st_page_ts') || 0);
+    const fresh = leftAt > 0 && (Date.now() - leftAt) <= PAGE_RESTORE_WINDOW_MS;
+    if (!lastPage || !fresh) return;
     if (lastPage === 'review') {
       setTimeout(() => document.getElementById('nav-tab-review')?.click(), 350);
     } else if (lastPage === 'st') {
