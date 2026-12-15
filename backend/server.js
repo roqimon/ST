@@ -1532,7 +1532,7 @@ const API_KEY_DROPIN = process.env.API_KEY_DROPIN
   || '/home/ubuntu/.config/systemd/user/oni-queue-proxy.service.d/30-keys.conf';
 const HERMES_ENV_FILE = process.env.HERMES_ENV_FILE || '/home/ubuntu/.hermes/.env';
 const API_KEY_UNIT = process.env.API_KEY_UNIT || 'oni-key-apply.service';
-const API_KEY_WAIT_MS = Math.max(5000, Number(process.env.API_KEY_WAIT_MS || 45000));
+const API_KEY_WAIT_MS = Math.max(5000, Number(process.env.API_KEY_WAIT_MS || 75000));
 const apiKeyAttempts = new Map();
 
 function apiKeyUser(userId) {
