@@ -16308,11 +16308,11 @@ function renderLemburDayList(items, statusLabels = null) {
   };
 }
 
-function renderLemburStatsBlock({ totalMins, factorText, factorLabel = 'Faktor BP NET' }) {
+function renderLemburStatsBlock({ totalMins, factorText, factorLabel = 'Faktor BP NET', totalLabel = 'Total jam' }) {
   return `
     <div class="lembur-group-stats">
       <div class="lembur-stat">
-        <span class="lembur-stat-label">Total jam</span>
+        <span class="lembur-stat-label">${escapeHtml(totalLabel)}</span>
         <span class="lembur-stat-value">${Math.floor(totalMins / 60)}j ${totalMins % 60}m</span>
       </div>
       <div class="lembur-stat">
@@ -16719,24 +16719,28 @@ function getLemburRequestsForMonth(requests, month) {
   });
 }
 
-function renderLemburHistoryCard(reqRow) {
+function renderLemburHistoryCard(reqRow, item, index, totalItems) {
   const monthLabel = getLemburMonthBounds(lemburMonth).label;
   const status = String(reqRow.status || 'PENDING').toUpperCase();
   const meta = lemburStatusMeta(status);
   const isDraft = status === 'DRAFT';
   const isApproved = status === 'APPROVED';
   const isDeclined = status === 'DECLINED' || status === 'REJECTED' || status === 'CANCELLED';
-  const items = Array.isArray(reqRow.items)
-    ? [...reqRow.items].sort((a, b) => String(a.work_date || '').localeCompare(String(b.work_date || '')))
-    : [];
-  const list = renderLemburDayList(items);
-  let totalMins = list.totalMins;
+  const durText = (mins) => `${Math.floor(mins / 60)}j ${mins % 60}m`;
+  const minsOf = (row) => {
+    const dm = Number(row?.duration_minutes);
+    if (Number.isFinite(dm) && dm > 0) return Math.round(dm);
+    return Math.max(0, computeLemburRowMinutes(row?.start_time, row?.end_time));
+  };
+  const allItems = Array.isArray(reqRow.items) ? reqRow.items : [];
+  let totalMins = allItems.reduce((sum, it) => sum + minsOf(it), 0);
   if (!totalMins && Number(reqRow.total_jam) > 0) totalMins = Math.round(Number(reqRow.total_jam) * 60);
+  const itemMins = item ? minsOf(item) : 0;
   const lockedLabel = isApproved
     ? '✓ Sudah disetujui (tidak dapat diajukan ulang)'
     : (isDeclined ? 'Ditolak' : 'Sudah disubmit (tidak dapat diajukan ulang)');
   const ref = reqRow.no_registrasi || reqRow.title || 'Pengajuan Lembur';
-  const sub = `${list.count} hari · ${monthLabel}`;
+  const sub = `${totalItems || 0} hari · ${monthLabel}`;
   const footerHtml = isDraft
     ? `<footer class="lembur-history-actions">
         <button type="button" class="lembur-hist-btn lembur-hist-btn--submit btn-lembur-preview-req" data-id="${reqRow.id}">Preview &amp; Submit</button>
@@ -16746,6 +16750,28 @@ function renderLemburHistoryCard(reqRow) {
     : `<footer class="lembur-group-foot lembur-history-foot">
         <span class="lembur-history-lock">${LEMBUR_LOCK_ICON}<span>${escapeHtml(lockedLabel)}</span></span>
       </footer>`;
+  let dateHtml = '';
+  if (item) {
+    const isHol = isLemburDateHoliday(item.work_date);
+    const shortDay = String(item.day_name || formatFullDate(item.work_date) || '').slice(0, 3);
+    const dm = String(item.work_date || '').match(/^\d{4}-(\d{2})-(\d{2})/);
+    const dateShort = dm ? `${dm[2]}/${dm[1]}` : '-';
+    const fullDate = `${item.day_name ? item.day_name + ', ' : ''}${formatIsoShortId(item.work_date)}`;
+    dateHtml = `
+      <div class="lembur-history-date">
+        <span class="lembur-day-tile" aria-hidden="true">
+          <span class="lembur-day-tile-dow">${escapeHtml(shortDay.toUpperCase())}</span>
+          <span class="lembur-day-tile-date">${escapeHtml(dateShort)}</span>
+        </span>
+        <span class="lembur-history-date-main">
+          <span class="lembur-history-date-day">${escapeHtml(fullDate)}${isHol ? '<span class="lembur-day-chip lembur-day-chip--holiday">Libur</span>' : ''}</span>
+          <span class="lembur-history-date-time">${escapeHtml(item.start_time)}&ndash;${escapeHtml(item.end_time)}</span>
+        </span>
+        <span class="lembur-history-date-dur">${durText(itemMins)}</span>
+      </div>`;
+  }
+  const itemDesc = item ? String(item.keperluan || '').trim() : '';
+  const itemWo = item && item.wo_number ? item.wo_number : '';
   return `
     <article class="lembur-group-card${lemburCardToneClass(status)}">
       <header class="lembur-group-head">
@@ -16756,10 +16782,11 @@ function renderLemburHistoryCard(reqRow) {
         </span>
         <span class="lembur-status-badge ${meta.cls}">${escapeHtml(meta.label)}</span>
       </header>
-      ${renderLemburStatsBlock({ totalMins, factorText: formatLemburFactor(reqRow.total_faktor), factorLabel: getLemburFactorLabel(reqRow) })}
+      ${dateHtml}
+      ${renderLemburStatsBlock({ totalMins, factorText: formatLemburFactor(reqRow.total_faktor), factorLabel: getLemburFactorLabel(reqRow), totalLabel: 'Total pengajuan' })}
       ${renderLemburApprovalBlock({ rawStatus: reqRow.raw_status || '', status, createdRaw: reqRow.created_at || '', createdLabel: isDraft ? 'Dibuat' : 'Diajukan' })}
-      ${renderLemburDescBlock(list.groupDesc, list.groupWo)}
-      ${list.count ? list.html : '<div class="lembur-approval-note" style="margin-top:10px;">Belum ada item tanggal pada pengajuan ini.</div>'}
+      ${renderLemburDescBlock(itemDesc, itemWo)}
+      ${item ? '' : '<div class="lembur-approval-note" style="margin-top:10px;">Belum ada item tanggal pada pengajuan ini.</div>'}
       ${footerHtml}
     </article>`;
 }
@@ -16775,7 +16802,13 @@ function renderLemburRequestsList() {
     return;
   }
 
-  el.innerHTML = monthRequests.map(renderLemburHistoryCard).join('');
+  el.innerHTML = monthRequests.flatMap((reqRow) => {
+    const items = Array.isArray(reqRow.items)
+      ? [...reqRow.items].sort((a, b) => String(a.work_date || '').localeCompare(String(b.work_date || '')))
+      : [];
+    if (!items.length) return [renderLemburHistoryCard(reqRow, null, 0, 0)];
+    return items.map((item, i) => renderLemburHistoryCard(reqRow, item, i, items.length));
+  }).join('');
 
   el.querySelectorAll('.btn-lembur-edit-req').forEach((btn) => {
     btn.addEventListener('click', () => {

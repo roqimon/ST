@@ -103,8 +103,10 @@ test('UI: kartu grup kaya, copy Sudah Diajukan, counter tab satu angka, action b
 test('kartu Riwayat memakai komponen premium yang sama dengan kartu Lembur', async () => {
   const app = await readAsset('app.js');
   const css = await readAsset('style.css');
-  assert.ok(app.includes('function renderLemburHistoryCard(reqRow)'));
-  assert.ok(app.includes('monthRequests.map(renderLemburHistoryCard)'));
+  assert.ok(app.includes('function renderLemburHistoryCard(reqRow, item, index, totalItems)'));
+  assert.ok(app.includes('monthRequests.flatMap((reqRow) => {'));
+  assert.ok(app.includes('items.map((item, i) => renderLemburHistoryCard(reqRow, item, i, items.length))'));
+  assert.ok(app.includes('lembur-history-date'));
   assert.ok(app.includes('renderLemburStatsBlock({ totalMins, factorText: formatLemburFactor(reqRow.total_faktor)'));
   assert.ok(app.includes('renderLemburApprovalBlock({ rawStatus: reqRow.raw_status'));
   assert.ok(app.includes('lembur-history-actions'));

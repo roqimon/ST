@@ -4586,6 +4586,58 @@ textarea:focus-visible {
   line-height: 1.35;
 }
 
+.lembur-history-date {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-top: 12px;
+  padding: 10px 11px;
+  border-radius: 14px;
+  background: linear-gradient(150deg, var(--bp-orange-light) 0%, #ffffff 78%);
+  border: 1px solid var(--bp-orange-border);
+}
+
+.lembur-history-date .lembur-day-tile {
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+  flex-shrink: 0;
+}
+
+.lembur-history-date-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lembur-history-date-day {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.lembur-history-date-time {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.2px;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lembur-history-date-dur {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--bp-orange-dark);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .lembur-history-foot {
   justify-content: flex-start;
 }
