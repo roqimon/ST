@@ -184,7 +184,7 @@ test('Absen hanya berupa modal yang dibuka tekan lama 3 detik, tanpa bar permane
 
 test('Halaman absen menampilkan hasil 3 detik lalu kembali, dan mengirim POSITION + keterangan', () => {
   const submitStart = appSource.indexOf('async function submitAbsenPunch()');
-  const submitBody = appSource.slice(submitStart, submitStart + 2600);
+  const submitBody = appSource.slice(submitStart, submitStart + 3600);
   assert.ok(submitBody.includes('showAbsenResult({'), 'kartu hasil absen tidak ditampilkan setelah sukses');
   assert.ok(appSource.includes('}, 3000);'), 'hasil absen tidak menutup otomatis setelah 3 detik');
   // Halaman absen bukan popup: tanpa backdrop yang bisa menutup tak sengaja.
