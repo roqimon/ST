@@ -17,7 +17,7 @@ import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fet
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orientation.js';
-import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
+import { getMobileAttendance, punchMobileAttendanceWithOutsite, MOBILE_ABSEN_ACTIONS } from './bp-absen-mobile.js';
 import { parseLocationInput, extractPlusCode, decodePlusCode } from './location-parse.js';
 import { buildAbsenPlan } from './absen-plan.js';
 import { handleExportSummary, handleExportZip } from './st-export.js';
@@ -2571,25 +2571,24 @@ app.get('/api/bp/absen/status', async (req, res) => {
   try {
     assertAbsenDev(req.authUserId);
     const creds = resolveUserBpCredentials(req.authUserId);
-    const data = await getWorkdayStatus({
-      cookies: creds.bpCookies,
+    const status = await getMobileAttendance({
       username: creds.bpLogin,
       password: creds.bpPassword,
-      accountId: creds.accountId,
+      lat: ABSEN_BASE_LAT,
+      lon: ABSEN_BASE_LON,
     });
-    persistRefreshedBpCookies(req.authUserId, data.cookies);
     res.json({
       success: true,
-      status: data.status.STATUS,
-      time_start: data.status.TIME_START,
-      time_finish: data.status.TIME_FINISH,
-      duration: data.status.DURATION,
-      lat_open: data.status.LAT_OPEN,
-      lon_open: data.status.LON_OPEN,
-      lat_close: data.status.LAT_CLOSE,
-      lon_close: data.status.LON_CLOSE,
-      ip_open: data.status.IP_OPEN,
-      ip_close: data.status.IP_CLOSE,
+      status: status.STATUS,
+      time_start: status.TIME_START,
+      time_finish: status.TIME_FINISH,
+      duration: status.DURATION,
+      lat_open: status.LAT_OPEN,
+      lon_open: status.LON_OPEN,
+      lat_close: status.LAT_CLOSE,
+      lon_close: status.LON_CLOSE,
+      ip_open: status.IP_OPEN,
+      ip_close: status.IP_CLOSE,
       // Titik kantor & sebaran default, dipakai UI untuk menampilkan jarak.
       office_lat: ABSEN_BASE_LAT,
       office_lon: ABSEN_BASE_LON,
@@ -2788,8 +2787,8 @@ app.post('/api/bp/absen/punch', async (req, res) => {
   try {
     assertAbsenDev(req.authUserId);
     const action = String(req.body?.action || '').trim().toLowerCase();
-    if (!ABSEN_ACTIONS.has(action)) {
-      return res.status(400).json({ error: `Aksi harus salah satu dari: ${[...ABSEN_ACTIONS].join(', ')}.` });
+    if (!MOBILE_ABSEN_ACTIONS.has(action)) {
+      return res.status(400).json({ error: 'Aksi harus open (Clock In) atau close (Clock Out).' });
     }
     // Rencana absen: Area Kantor (titik kantor acak 5-20 m, tanpa keterangan)
     // atau Jobsite (titik + keterangan wajib). Validasi terjadi SEBELUM BP dipanggil.
@@ -2820,22 +2819,21 @@ app.post('/api/bp/absen/punch', async (req, res) => {
     // Cegah aksi ganda: cek status dulu (read-only), baru tembak BP.
     // Ini yang membuat klik Clock In dua kali atau Clock Out tanpa Clock In
     // tidak menghasilkan record ganda / penolakan dari Bitrix.
-    const current = await getWorkdayStatus({
-      cookies: creds.bpCookies,
+    const current = await getMobileAttendance({
       username: creds.bpLogin,
       password: creds.bpPassword,
-      accountId: creds.accountId,
+      lat: coords.lat,
+      lon: coords.lon,
     });
-    persistRefreshedBpCookies(req.authUserId, current.cookies);
 
-    const state = String(current.status?.STATUS || '').toUpperCase();
+    const state = String(current.STATUS || '').toUpperCase();
     const alreadyIn = state === 'OPENED' || state === 'PAUSED';
     if (action === 'open' && alreadyIn) {
-      const since = String(current.status?.TIME_START || '').slice(11, 16);
+      const since = String(current.TIME_START || '').slice(11, 16);
       return res.status(409).json({
         error: `Sudah Clock In${since ? ` sejak ${since}` : ''}. Klik Clock Out dulu, tidak dikirim ulang.`,
         status: state,
-        time_start: current.status?.TIME_START || null,
+        time_start: current.TIME_START || null,
       });
     }
     if (action === 'close' && !alreadyIn) {
@@ -2844,31 +2842,22 @@ app.post('/api/bp/absen/punch', async (req, res) => {
         status: state,
       });
     }
-    if (action === 'pause' && !alreadyIn) {
-      return res.status(409).json({
-        error: 'Belum Clock In, tidak ada workday yang bisa di-pause.',
-        status: state,
-      });
-    }
-    if (action === 'reopen' && state !== 'CLOSED') {
-      return res.status(409).json({
-        error: `Workday masih berstatus ${state}, tidak perlu dibuka ulang.`,
-        status: state,
-      });
-    }
 
-    const data = await punchWorkday({
-      action,
+    const punched = await punchMobileAttendanceWithOutsite({
+      mode: action === 'open' ? 'In' : 'Out',
       lat: coords.lat,
       lon: coords.lon,
       report: plan.report || '',
-      position: plan.position,
-      cookies: creds.bpCookies,
       username: creds.bpLogin,
       password: creds.bpPassword,
-      accountId: creds.accountId,
     });
-    persistRefreshedBpCookies(req.authUserId, data.cookies);
+    const after = await getMobileAttendance({
+      username: creds.bpLogin,
+      password: creds.bpPassword,
+      lat: coords.lat,
+      lon: coords.lon,
+    });
+    const finalPosition = punched.outsiteUsed ? 'Out Site' : 'On Site';
 
     res.json({
       success: true,
@@ -2877,21 +2866,25 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       step: coords.step || null,
       lat: Number(coords.lat),
       lon: Number(coords.lon),
-      position: plan.position,
-      jobsite: plan.mode === 'jobsite',
+      position: finalPosition,
+      jobsite: punched.outsiteUsed,
       distance_m: plan.distance_m ?? null,
-      report: plan.report || '',
-      status: data.status.STATUS,
-      time_start: data.status.TIME_START,
-      time_finish: data.status.TIME_FINISH,
-      lat_open: data.status.LAT_OPEN,
-      lon_open: data.status.LON_OPEN,
-      lat_close: data.status.LAT_CLOSE,
-      lon_close: data.status.LON_CLOSE,
+      report: punched.outsiteUsed ? (plan.report || '') : '',
+      result: punched.data?.result || '',
+      status: after.STATUS,
+      time_start: after.TIME_START,
+      time_finish: after.TIME_FINISH,
+      lat_open: after.LAT_OPEN,
+      lon_open: after.LON_OPEN,
+      lat_close: after.LAT_CLOSE,
+      lon_close: after.LON_CLOSE,
     });
   } catch (err) {
     console.error('[BP Absen Punch Error]', err.message);
-    res.status(err.statusCode || 500).json({ error: err.message || 'Gagal mengirim absen ke BP NET.' });
+    res.status(err.statusCode || 500).json({
+      error: err.message || 'Gagal mengirim absen ke BP NET.',
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 });
 
