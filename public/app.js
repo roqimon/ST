@@ -1424,6 +1424,129 @@ function initUpdAdminHandlers() {
 }
 
 
+// ==================== KUNCI API PROVIDER (ADMIN) ====================
+// Section ini hanya tampil kalau server menyatakan akun ini admin (bp_login 30114027).
+// Ganti key dikerjakan server lewat systemd unit; di sini cuma form + status.
+let apiKeyStatus = null;
+
+function apiKeySelectedProvider() {
+  return document.getElementById('setting-api-provider')?.value || 'fenrir';
+}
+
+function refreshApiKeyCustomFields() {
+  const box = document.getElementById('settings-api-custom-fields');
+  if (!box) return;
+  const isCustom = apiKeySelectedProvider() === 'custom';
+  box.style.display = isCustom ? '' : 'none';
+  const hint = document.getElementById('settings-api-hint');
+  if (hint) {
+    hint.textContent = isCustom
+      ? 'Isi base URL, endpoint, dan model provider baru. Key disimpan di .env Hermes.'
+      : (apiKeySelectedProvider() === 'fenrir'
+        ? 'Boleh beberapa key dipisah koma; proxy memakai key hidup berikutnya.'
+        : 'Satu key saja untuk provider ini.');
+  }
+  const keys = document.getElementById('setting-api-keys');
+  if (keys) keys.placeholder = isCustom ? 'tempel key provider baru' : 'tempel key di sini';
+}
+
+function renderApiKeyStatus() {
+  const box = document.getElementById('settings-api-key');
+  if (!box) return;
+  if (!apiKeyStatus?.providers) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  const providerId = apiKeySelectedProvider();
+  const provider = apiKeyStatus.providers.find((p) => p.id === providerId);
+  const masks = apiKeyStatus.active?.[providerId] || [];
+  const health = apiKeyStatus.health;
+  const parts = [];
+  parts.push(`${provider?.label || providerId}: ${masks.length ? masks.join(', ') : 'belum ada key'}`);
+  if (health) {
+    parts.push(health.ok ? `upstream OK (${health.status}, ${health.ms} ms)` : `upstream gagal (${health.error || health.status})`);
+  }
+  const lastOk = (apiKeyStatus.last || []).find((row) => row.provider === providerId);
+  if (lastOk) parts.push(`terakhir ${lastOk.result} · ${lastOk.created_at}`);
+  const el = document.getElementById('settings-api-active');
+  if (el) el.textContent = parts.join(' · ');
+  refreshApiKeyCustomFields();
+}
+
+async function loadApiKeyStatus() {
+  try {
+    const res = await fetch(`/api/admin/api-key?provider=${encodeURIComponent(apiKeySelectedProvider())}`);
+    if (!res.ok) { apiKeyStatus = null; renderApiKeyStatus(); return false; }
+    apiKeyStatus = await res.json();
+    renderApiKeyStatus();
+    return true;
+  } catch {
+    apiKeyStatus = null;
+    renderApiKeyStatus();
+    return false;
+  }
+}
+
+function initApiKeyHandlers() {
+  const select = document.getElementById('setting-api-provider');
+  select?.addEventListener('change', () => {
+    refreshApiKeyCustomFields();
+    void loadApiKeyStatus();
+  });
+  const feedback = document.getElementById('settings-api-feedback');
+  const showFb = (text, ok) => {
+    if (!feedback) return;
+    feedback.textContent = text;
+    feedback.style.background = ok ? '#f0fdf4' : '#fef2f2';
+    feedback.style.borderColor = ok ? '#bbf7d0' : '#fecaca';
+    feedback.style.color = ok ? '#15803d' : '#b91c1c';
+    feedback.style.display = 'block';
+  };
+  document.getElementById('btn-save-api-key')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-api-key');
+    const provider = apiKeySelectedProvider();
+    const keys = document.getElementById('setting-api-keys')?.value?.trim() || '';
+    const password = document.getElementById('setting-api-password')?.value || '';
+    if (!keys) return showFb('⚠️ API key belum diisi.', false);
+    if (!password) return showFb('⚠️ Masukkan password akun BP untuk konfirmasi.', false);
+    const payload = { provider, keys, password };
+    if (provider === 'custom') {
+      const baseUrl = document.getElementById('setting-api-base')?.value?.trim() || '';
+      if (!/^https?:\/\//.test(baseUrl)) return showFb('⚠️ Base URL harus diawali http:// atau https://', false);
+      payload.baseUrl = baseUrl;
+      payload.endpoint = document.getElementById('setting-api-endpoint')?.value?.trim() || '/v1';
+      payload.model = document.getElementById('setting-api-model')?.value?.trim() || '';
+    }
+    const label = btn?.textContent;
+    if (btn) { btn.disabled = true; btn.textContent = 'Menguji key…'; }
+    try {
+      const res = await fetch('/api/admin/api-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showFb(`⚠️ ${json.error || 'Gagal mengganti key.'}`, false);
+      } else {
+        const rejected = (json.rejected || []).length
+          ? ` (ditolak: ${json.rejected.map((r) => `${r.mask} ${r.reason}`).join(', ')})`
+          : '';
+        showFb(`✅ ${json.message}${rejected}`, true);
+        const keysEl = document.getElementById('setting-api-keys');
+        const passEl = document.getElementById('setting-api-password');
+        if (keysEl) keysEl.value = '';
+        if (passEl) passEl.value = '';
+      }
+      await loadApiKeyStatus();
+    } catch {
+      showFb('⚠️ Tidak dapat menghubungi server. Coba lagi saat sinyal stabil.', false);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label || 'Simpan & Uji'; }
+      setTimeout(() => { if (feedback) feedback.style.display = 'none'; }, 8000);
+    }
+  });
+}
+
+
 // ==================== APP INIT ====================
 /**
  * Kirim job autofill. Kalau server menjawab NEEDS_CHECK (proses sebelumnya
@@ -1476,6 +1599,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadInitialData();
   void syncUpdRatesFromServer();
   initUpdAdminHandlers();
+  initApiKeyHandlers();
+  void loadApiKeyStatus();
   initRealtimeSse();
   triggerBackgroundAutoSync();
 });
@@ -6017,7 +6142,24 @@ function setupEventListeners() {
       checkIn: isIsoDay(parsed?.checkIn) ? parsed.checkIn : null,
       // Nota penginapan/sewa: jumlah malam untuk memecah total ke tiap tanggal.
       nights: Number.isSafeInteger(nights) && nights > 1 && nights <= 60 ? nights : null,
+      // Server sudah mencoba model cadangan: jangan ulang dengan resolusi lebih
+      // tinggi, biayanya dobel dan detail gambar tidak bertambah.
+      triedFallback: parsed?.triedFallback === true,
+      // true = dua model sama-sama meragukan tanggal/nominal: minta pengguna cek.
+      needsReview: parsed?.needsReview === true,
+      reviewIssues: Array.isArray(parsed?.reviewIssues) ? parsed.reviewIssues : [],
     };
+  };
+
+  // Bagian yang perlu dicek manual ("tanggal", "nominal") tanpa duplikat.
+  const reviewWarningParts = (issues) => {
+    const map = { tahun: 'tanggal', tanggal: 'tanggal', nominal: 'nominal', kosong: 'isi nota' };
+    const seen = [];
+    for (const key of issues || []) {
+      const text = map[key] || String(key);
+      if (text && !seen.includes(text)) seen.push(text);
+    }
+    return seen.join('/');
   };
 
   // Bagian status "✨ Terbaca" tanpa duplikat: label nota sering sama dengan nama
@@ -6206,12 +6348,18 @@ function setupEventListeners() {
         const parsed = await requestReceiptScan(base64List);
         if (scanSeq !== cameraScanSeq) return;
         result = normalizeReceiptScan(parsed);
-        if (result.total) break;
+        // Model cadangan sudah dipakai server: percobaan resolusi berikutnya
+        // tidak akan menambah detail, jadi berhenti di sini.
+        if (result.triedFallback) break;
         if (result.total) break;
       }
 
       const { total, category, date, label } = result || { total: null, category: null, date: null, label: null };
       const amountMissing = result ? result.hasAmount === false : false;
+      // Dua model sama-sama meragukan tanggal/nominal: beri tanda cek manual.
+      const reviewHint = result?.needsReview
+        ? ` · ⚠️ cek ${reviewWarningParts(result.reviewIssues) || 'isian'}`
+        : '';
 
       if (total) fillAmount(total);
 
@@ -6264,10 +6412,10 @@ function setupEventListeners() {
         const readParts = scanStatusParts([label, category, date ? formatShortDate(date) : null]);
         setStatus(`📄 Dokumen ini tidak memuat nominal${readParts.length ? ` (terbaca: ${readParts.join(' • ')})` : ''}. Isi nominal manual.`);
       } else if (!total) {
-        setStatus(`✨ Terbaca: ${scanStatusParts([label, category, date ? formatShortDate(date) : null]).join(' • ')} · nominal belum terbaca, isi manual.`, 'success');
+        setStatus(`✨ Terbaca: ${scanStatusParts([label, category, date ? formatShortDate(date) : null]).join(' • ')} · nominal belum terbaca, isi manual.${reviewHint}`, 'success');
       } else {
         const summaryParts = scanStatusParts([label, category, `Rp ${total.toLocaleString('id-ID')}`, date ? formatShortDate(date) : null]);
-        setStatus(`✨ Terbaca: ${summaryParts.join(' • ')}`, 'success');
+        setStatus(`✨ Terbaca: ${summaryParts.join(' • ')}${reviewHint}`, 'success');
       }
     } catch (err) {
       if (scanSeq !== cameraScanSeq) return;
@@ -10514,22 +10662,64 @@ function updatePengajuanDateSummary() {
 function getPengajuanUpdRateByActivity(activityCode) {
   switch (String(activityCode || '').trim()) {
     case 'A': // Bermalam di Hotel → menginap, UPD full
-      return getUpdOvernightRate(); // UPD full (default Rp 132.500)
-    case 'B': // Bermalam di Mess → tidak menginap, UPD biasa
-      return getUpdDailyRate(); // UPD tidak full (default Rp 79.500)
-    case 'C': // Bermalam di Mess/Htl+Mkn. → standar pengajuan Rp 110.000/hr
-      return 110000;
+      return getUpdOvernightRate(); // cadangan bila BP Net tak terjangkau
+    case 'B': // Bermalam di Mess
+      return getUpdDailyRate();
+    case 'C': // Bermalam di Mess/Htl+Mkn.
+      return getUpdDailyRate();
     case 'D': // Tidak Bermalam
-      return getUpdDailyRate(); // UPD tidak full (default Rp 79.500)
+      return getUpdDailyRate();
     default:
       return 0;
   }
 }
 
+// Tarif acuan pengajuan = portal BP Net (per wilayah). Diambil dari /api/bp-upd-rates
+// yang memanggil ajax getUpd milik portal; menu Pengaturan hanya cadangan.
+const bpUpdRatesCache = new Map(); // 'L2' -> {rates, source, fetchedAt, error}
+let bpUpdRatesInflight = null;
+
+function getBpUpdRatesMemo(wilayah) {
+  const key = String(wilayah || '').trim().toUpperCase();
+  return key ? bpUpdRatesCache.get(key) || null : null;
+}
+
+function loadBpUpdRates(wilayah, { force = false } = {}) {
+  const key = String(wilayah || '').trim().toUpperCase();
+  if (!key) return Promise.resolve(null);
+  const hit = bpUpdRatesCache.get(key);
+  if (hit && !force) return Promise.resolve(hit);
+  if (bpUpdRatesInflight && bpUpdRatesInflight.key === key) return bpUpdRatesInflight.promise;
+  const promise = fetch(`/api/bp-upd-rates?wilayah=${encodeURIComponent(key)}`, { headers: { accept: 'application/json' } })
+    .then(async (res) => {
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.rates) throw new Error(body?.error || `HTTP ${res.status}`);
+      const rec = { rates: body.rates, source: body.source || 'portal', fetchedAt: body.fetchedAt || Date.now() };
+      bpUpdRatesCache.set(key, rec);
+      return rec;
+    })
+    .catch((err) => {
+      const rec = { rates: null, source: 'unavailable', error: err.message, fetchedAt: 0 };
+      bpUpdRatesCache.set(key, rec);
+      return rec;
+    })
+    .finally(() => { if (bpUpdRatesInflight?.promise === promise) bpUpdRatesInflight = null; });
+  bpUpdRatesInflight = { key, promise };
+  return promise;
+}
+
+function resolvePengajuanUpdRate(activityCode) {
+  const act = String(activityCode || '').trim();
+  const wilayah = document.getElementById('pengajuan-wilayah')?.value || '';
+  const official = getBpUpdRatesMemo(wilayah)?.rates;
+  if (official && Number(official[act]) > 0) return { rate: Number(official[act]), source: 'bp' };
+  return { rate: getPengajuanUpdRateByActivity(act), source: 'local' };
+}
+
 function getPengajuanUpdActivityLabel(activityCode) {
   switch (String(activityCode || '').trim()) {
-    case 'A': return 'Hotel · UPD Full';
-    case 'B': return 'Mess · UPD Biasa';
+    case 'A': return 'Hotel';
+    case 'B': return 'Mess';
     case 'C': return 'Mess/Htl+Mkn';
     case 'D': return 'Tidak Bermalam';
     default: return '';
@@ -10541,16 +10731,21 @@ function recalculatePengajuanAutoUpd({ force = false } = {}) {
   const endIso = document.getElementById('pengajuan-end-date')?.value || startIso;
   const days = getPengajuanDayCount(startIso, endIso);
   const act = document.getElementById('pengajuan-activity')?.value || '';
-  const rate = getPengajuanUpdRateByActivity(act);
+  const wilayah = document.getElementById('pengajuan-wilayah')?.value || '';
+  if (wilayah && act && !getBpUpdRatesMemo(wilayah)) {
+    loadBpUpdRates(wilayah).then(() => recalculatePengajuanAutoUpd({ force }));
+  }
+  const { rate, source } = resolvePengajuanUpdRate(act);
+  const sourceTag = source === 'bp' ? ' · BP Net' : ' · Pengaturan';
   const hintEl = document.getElementById('pengajuan-upd-hint');
   const updInp = document.getElementById('pengajuan-biaya-upd');
 
   if (hintEl) {
     if (days > 0 && rate > 0) {
-      hintEl.textContent = `${days} hr × ${fmtRp(rate)} (${getPengajuanUpdActivityLabel(act)})`;
+      hintEl.textContent = `${days} hr × ${fmtRp(rate)} (${getPengajuanUpdActivityLabel(act)}${sourceTag})`;
       hintEl.style.color = 'var(--bp-orange-dark)';
     } else if (rate > 0) {
-      hintEl.textContent = `${fmtRp(rate)}/hr (${getPengajuanUpdActivityLabel(act)}) · pilih tanggal`;
+      hintEl.textContent = `${fmtRp(rate)}/hr (${getPengajuanUpdActivityLabel(act)}${sourceTag}) · pilih tanggal`;
       hintEl.style.color = '#64748b';
     } else if (days > 0) {
       hintEl.textContent = `${days} hari · pilih Akomodasi untuk hitung UPD`;
@@ -11300,6 +11495,11 @@ window.openPengajuanForm = async function(draftItem = null) {
     }
   }
 
+  const preWilayah = document.getElementById('pengajuan-wilayah')?.value || '';
+  if (preWilayah && !getBpUpdRatesMemo(preWilayah)) {
+    loadBpUpdRates(preWilayah).then(() => recalculatePengajuanAutoUpd({ force: false }));
+  }
+
   updatePengajuanDateSummary();
   renderPengajuanCalendar();
   syncLuxSelectTriggers();
@@ -11530,6 +11730,11 @@ function initPengajuanModule() {
   });
   ['pengajuan-wilayah', 'pengajuan-stay', 'pengajuan-status-perjalanan'].forEach((id) => {
     document.getElementById(id)?.addEventListener('change', savePengajuanFormToLocalDraft);
+  });
+  // Tarif UPD bergantung wilayah (BP Net), jadi pilih wilayah harus menghitung ulang.
+  document.getElementById('pengajuan-wilayah')?.addEventListener('change', () => {
+    pengajuanUpdManualOverride = false;
+    recalculatePengajuanAutoUpd({ force: true });
   });
 
   document.querySelectorAll('.pengajuan-lux-trigger[data-lux-select]').forEach((btn) => {

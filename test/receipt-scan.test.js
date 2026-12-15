@@ -166,6 +166,9 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
 
   // 6. Balasan kosong (kuota token habis untuk reasoning) diulang sekali,
   // bukan langsung dianggap nota tidak terbaca.
+  // Tanggal valid dulu: fixture tanggal ngawur dari uji 4 akan memicu model
+  // cadangan dan mengacaukan hitungan panggilan di bawah.
+  AI_REPLY.receiptDate = '13-08-2026 07:42';
   const callsBefore = aiCallCount;
   replyQueue = [{ content: '', finish: 'length' }, { content: JSON.stringify(AI_REPLY), finish: 'stop' }];
   const retried = await scanWith();
@@ -180,6 +183,32 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
     body: JSON.stringify({ imageBase64: tinyJpeg, mimeType: 'image/jpeg', consent: true }),
   });
   assert.equal(emptyTwice.status, 422);
+
+  // 7b. Tahun meleset (2025 pada nota bertahun 2026) memicu model cadangan;
+  // hasil yang masuk akal dipakai dan ditandai triedFallback agar klien tidak
+  // mengulang pemindaian dengan resolusi lain.
+  AI_REPLY.receiptDate = '26-11-2025 05:52';
+  replyQueue = [
+    { content: JSON.stringify(AI_REPLY), finish: 'stop' },
+    { content: JSON.stringify({ ...AI_REPLY, receiptDate: '26-11-2026 05:52' }), finish: 'stop' },
+  ];
+  const callsBeforeFallback = aiCallCount;
+  const yearFixed = await scanWith();
+  assert.equal(yearFixed.triedFallback, true, 'model cadangan dipakai saat tahun meleset');
+  assert.equal(yearFixed.receiptDate, '2026-11-26');
+  assert.equal(yearFixed.needsReview, false);
+  assert.equal(aiCallCount - callsBeforeFallback, 2, 'fallback cukup satu panggilan');
+
+  // 7c. Dua model sama-sama meragukan: data tetap dikirim supaya form terisi,
+  // tetapi ditandai agar pengguna mengecek tanggalnya sebelum menyimpan.
+  replyQueue = [
+    { content: JSON.stringify(AI_REPLY), finish: 'stop' },
+    { content: JSON.stringify(AI_REPLY), finish: 'stop' },
+  ];
+  const suspicious = await scanWith();
+  assert.equal(suspicious.needsReview, true);
+  assert.deepEqual(suspicious.reviewIssues, ['tahun']);
+  assert.equal(suspicious.receiptDate, '2025-11-26', 'hasil model utama tetap dipakai');
 
   // 8. Tanpa consent tetap ditolak
   const noConsent = await realFetch(`${origin}/api/receipts/scan`, {

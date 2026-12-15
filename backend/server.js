@@ -5,9 +5,11 @@ import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
+import { execFile } from 'child_process';
 import { db, initDatabase, checkpointWal } from './db.js';
 import { encryptSecret, decryptSecret } from './crypto-utils.js';
 import { resolveUpdRates, saveUserRates, clearUserRates, saveRates, clearRates, parseRatePair } from './upd-rates.js';
+import { getBpUpdRates, WILAYAH_LABELS, ACTIVITY_LABELS } from './bp-upd-rates.js';
 import { readSession, createSession, revokeSession, isSessionActive, getOfflineKey, wrapLegacyOutboxKey } from './auth-sessions.js';
 import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fetchPengajuanDetailFast, isBpOwner } from './bp-sync.js';
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
@@ -17,6 +19,16 @@ import { getWorkdayStatus, punchWorkday, ABSEN_ACTIONS } from './bp-absen.js';
 import { parseLocationInput, extractPlusCode, decodePlusCode } from './location-parse.js';
 import { buildAbsenPlan } from './absen-plan.js';
 import { isBlockedHost } from './net-guard.js';
+import {
+  API_KEY_PROVIDERS,
+  parseApiKeys,
+  maskApiKey,
+  fingerprintApiKey,
+  providerKeys,
+  writeRequest,
+  readResult,
+  ensureApiKeyTable,
+} from './api-key.js';
 import {
   enqueueDeclarationJob,
   getJobStatus,
@@ -1488,6 +1500,193 @@ app.put('/api/settings/upd', (req, res) => {
     saveUserRates(db, req.authUserId, rates, req.authUserId);
   }
   res.json(updRatesPayload(loadRateUser(req.authUserId)));
+});
+
+// ==================== KUNCI API PROVIDER (AKUN ADMIN) ====================
+// Ganti key provider langsung dari HP: Fenrir (antrean oni-queue-proxy), Sumopod,
+// Appverse, atau provider custom. Node hanya menulis permintaan; penerapan
+// (uji key, backup, restart, verifikasi, rollback) dikerjakan
+// /home/ubuntu/bin/oni-key-apply.py lewat systemd user unit. Key tidak pernah
+// masuk database: yang dicatat hanya masker + fingerprint.
+const API_KEY_ADMIN = String(process.env.API_KEY_ADMIN || '30114027').trim();
+const API_KEY_DIR = process.env.API_KEY_DIR || '/home/ubuntu/oni-queue-proxy';
+const API_KEY_DROPIN = process.env.API_KEY_DROPIN
+  || '/home/ubuntu/.config/systemd/user/oni-queue-proxy.service.d/30-keys.conf';
+const HERMES_ENV_FILE = process.env.HERMES_ENV_FILE || '/home/ubuntu/.hermes/.env';
+const API_KEY_UNIT = process.env.API_KEY_UNIT || 'oni-key-apply.service';
+const API_KEY_WAIT_MS = Math.max(5000, Number(process.env.API_KEY_WAIT_MS || 45000));
+const apiKeyAttempts = new Map();
+
+function apiKeyUser(userId) {
+  return db.prepare('SELECT id, username, bp_login, bp_password, fullname FROM users WHERE id = ?').get(userId) || null;
+}
+
+function isApiKeyAdmin(user) {
+  if (!user) return false;
+  return [user.bp_login, user.username]
+    .filter(Boolean)
+    .some((value) => String(value).trim() === API_KEY_ADMIN);
+}
+
+function apiKeyAttemptAllowed(userId) {
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const hits = (apiKeyAttempts.get(userId) || []).filter((t) => now - t < windowMs);
+  if (hits.length >= 10) { apiKeyAttempts.set(userId, hits); return false; }
+  hits.push(now);
+  apiKeyAttempts.set(userId, hits);
+  return true;
+}
+
+function providerActiveKeys(provider) {
+  return providerKeys(provider, { dropin: API_KEY_DROPIN, envFile: HERMES_ENV_FILE });
+}
+
+// Path unit biasanya sudah menangkap file baru, tapi start eksplisit membuat
+// perilakunya pasti walau watcher sedang tidak aktif (mis. setelah reboot).
+function triggerApiKeyUnit() {
+  const env = { ...process.env };
+  env.XDG_RUNTIME_DIR = env.XDG_RUNTIME_DIR || '/run/user/1000';
+  env.DBUS_SESSION_BUS_ADDRESS = env.DBUS_SESSION_BUS_ADDRESS || 'unix:path=/run/user/1000/bus';
+  execFile('/bin/systemctl', ['--user', 'start', API_KEY_UNIT], { env, timeout: 15000 }, (err) => {
+    if (err) console.warn('[API key] gagal memicu unit penerap:', err.message);
+  });
+}
+
+app.get('/api/admin/api-key', async (req, res) => {
+  const user = apiKeyUser(req.authUserId);
+  if (!isApiKeyAdmin(user)) return res.status(403).json({ error: 'Menu kunci API hanya untuk akun admin.' });
+  ensureApiKeyTable(db);
+  const providers = Object.values(API_KEY_PROVIDERS).map((p) => ({
+    id: p.id, label: p.label, kind: p.kind, multiple: Boolean(p.multiple), hint: p.hint || '',
+  }));
+  const active = {};
+  for (const p of Object.values(API_KEY_PROVIDERS)) {
+    active[p.id] = providerActiveKeys(p).map(maskApiKey);
+  }
+  let health = null;
+  const provider = API_KEY_PROVIDERS[String(req.query.provider || '').trim().toLowerCase()];
+  if (provider && provider.baseUrl) {
+    const [key] = providerActiveKeys(provider);
+    if (!key) {
+      health = { ok: false, status: 0, error: 'belum ada key' };
+    } else {
+      const started = Date.now();
+      try {
+        const resp = await fetch(`${provider.baseUrl.replace(/\/$/, '')}/v1/models`, {
+          headers: { Authorization: `Bearer ${key}`, 'User-Agent': 'curl/8.5.0' },
+          signal: AbortSignal.timeout(9000),
+        });
+        health = { ok: resp.ok, status: resp.status, ms: Date.now() - started };
+      } catch (err) {
+        health = { ok: false, status: 0, error: err.name || 'gagal', ms: Date.now() - started };
+      }
+    }
+  }
+  const last = db.prepare('SELECT provider, result, detail, created_at FROM api_key_log ORDER BY id DESC LIMIT 6').all();
+  res.json({ success: true, providers, active, health, last });
+});
+
+app.post('/api/admin/api-key', async (req, res) => {
+  const user = apiKeyUser(req.authUserId);
+  if (!isApiKeyAdmin(user)) return res.status(403).json({ error: 'Menu kunci API hanya untuk akun admin.' });
+  if (!apiKeyAttemptAllowed(req.authUserId)) {
+    return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi 10 menit lagi.' });
+  }
+  const providerId = String(req.body?.provider || '').trim().toLowerCase();
+  const provider = API_KEY_PROVIDERS[providerId];
+  if (!provider) return res.status(400).json({ error: 'Provider tidak dikenal.' });
+
+  const password = String(req.body?.password || '');
+  let stored = '';
+  try { stored = user?.bp_password ? decryptSecret(user.bp_password) : ''; } catch { stored = ''; }
+  if (!password || password !== stored) {
+    return res.status(400).json({ error: 'Password akun BP salah. Kunci tidak diubah.' });
+  }
+
+  const parsed = parseApiKeys(req.body?.keys, provider.multiple);
+  if (!parsed.keys.length) {
+    return res.status(400).json({ error: parsed.invalid.length ? 'Format key tidak valid.' : 'API key belum diisi.' });
+  }
+
+  let baseUrl = '';
+  let name = String(req.body?.name || '').trim().slice(0, 60);
+  if (provider.kind === 'custom') {
+    baseUrl = String(req.body?.baseUrl || '').trim();
+    if (!/^https?:\/\/\S+$/.test(baseUrl)) {
+      return res.status(400).json({ error: 'Base URL harus diawali http:// atau https://' });
+    }
+    name = name || baseUrl.replace(/^https?:\/\//, '').split('/')[0];
+  }
+
+  ensureApiKeyTable(db);
+  const requestId = crypto.randomUUID();
+  try {
+    writeRequest(API_KEY_DIR, {
+      id: requestId,
+      provider: providerId,
+      keys: parsed.keys,
+      source: `aplikasi ST (${user.username || user.bp_login || user.id})`,
+      base_url: baseUrl,
+      endpoint: String(req.body?.endpoint || '/v1').trim().slice(0, 120),
+      model: String(req.body?.model || '').trim().slice(0, 120),
+      name,
+      requested_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: `Tidak bisa menulis permintaan: ${err.message}` });
+  }
+  triggerApiKeyUnit();
+
+  let result = null;
+  const deadline = Date.now() + API_KEY_WAIT_MS;
+  while (Date.now() < deadline) {
+    result = readResult(API_KEY_DIR, requestId);
+    if (result) break;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+
+  const masks = Array.isArray(result?.applied) ? result.applied.map((item) => item.mask).join(', ') : '';
+  const detail = [provider.label, masks, result?.message || 'menunggu hasil dari unit penerap']
+    .filter(Boolean)
+    .join(' · ');
+  try {
+    db.prepare('INSERT INTO api_key_log (user_id, username, provider, result, detail) VALUES (?, ?, ?, ?, ?)')
+      .run(user.id, user.username || user.bp_login || '', providerId, result?.ok ? 'ok' : 'gagal', detail.slice(0, 500));
+  } catch (err) {
+    console.warn('[API key] gagal mencatat log:', err.message);
+  }
+
+  if (!result) {
+    return res.status(504).json({ error: 'Perubahan masih diproses di server. Tunggu sebentar lalu cek status.' });
+  }
+  if (!result.ok) {
+    return res.status(400).json({ error: result.message || 'Key ditolak.', rejected: result.rejected || [] });
+  }
+  res.json({
+    success: true,
+    provider: providerId,
+    message: result.message || 'Key tersimpan.',
+    applied: result.applied || [],
+    rejected: result.rejected || [],
+  });
+});
+
+// Tarif UPD resmi mengikuti portal BP Net (per wilayah, per akomodasi). Cache 6 jam.
+app.get('/api/bp-upd-rates', async (req, res) => {
+  const wilayah = String(req.query.wilayah || '').trim().toUpperCase();
+  if (!WILAYAH_LABELS[wilayah]) return res.status(400).json({ error: 'Wilayah tidak dikenal.' });
+  const user = db.prepare(
+    'SELECT id, username, fullname, dept, bp_login, bp_account_id, bp_cookies FROM users WHERE id = ?'
+  ).get(req.authUserId);
+  if (!user) return res.status(404).json({ error: 'User tidak ditemukan.' });
+  try {
+    const out = await getBpUpdRates(user, wilayah, { force: String(req.query.refresh || '') === '1' });
+    res.json({ ok: true, wilayah, activity_labels: ACTIVITY_LABELS, ...out });
+  } catch (err) {
+    const status = ['no_bp_cookies', 'bp_session_expired', 'no_bp_account'].includes(err.code) ? 409 : 502;
+    res.status(status).json({ error: err.message || 'Gagal mengambil tarif BP Net.', code: err.code || 'bp_upd_failed' });
+  }
 });
 
 app.delete('/api/settings/upd', (req, res) => {
@@ -3544,6 +3743,27 @@ function buildDuplicateReceiptPayload(dup) {
   };
 }
 
+// Hasil pembacaan nota dianggap "perlu dicek" bila nominal atau tanggalnya
+// tidak wajar. Ini bukan aturan bisnis (nota lama tetap boleh disimpan):
+// tujuannya hanya memicu model cadangan, lalu memberi tanda cek manual bila
+// dua model sama-sama meragukan.
+function receiptSanityIssues(scan) {
+  const issues = [];
+  const total = Number(scan?.total) || 0;
+  if (scan?.hasAmount !== false && (total < 1000 || total > 50000000)) issues.push('nominal');
+  const iso = typeof scan?.receiptDate === 'string' ? scan.receiptDate : '';
+  if (!iso) {
+    issues.push('tanggal');
+  } else {
+    const year = Number(iso.slice(0, 4));
+    const nowYear = Number(getJakartaTodayIso().slice(0, 4));
+    // Tahun lampau pada nota hampir selalu salah baca digit; tahun depan masih
+    // wajar (tiket dipesan lebih awal), lebih dari itu tidak.
+    if (!Number.isInteger(year) || year < nowYear || year > nowYear + 1) issues.push('tahun');
+  }
+  return issues;
+}
+
 // Provider pembacaan nota (server-side proxy). Sejak 2026-12-14 memakai
 // Oni (oni.lio.id, gateway OpenAI-compatible) setelah saldo DeepSeek resmi
 // habis (upstream 402 → semua scan gagal) dan Aethera hanya dipakai sebentar.
@@ -3553,6 +3773,12 @@ const EXTERNAL_AI_ENABLED = process.env.ALLOW_EXTERNAL_AI === '1';
 const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://oni.lio.id/v1').replace(/\/+$/, '');
 const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek/deepseek-v4.1-flash';
 const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'deepseek/deepseek-v4.1-flash';
+// Model cadangan: dipanggil sekali bila hasil model utama tidak masuk akal
+// (nominal di luar batas wajar, tanggal kosong, atau tahun tanggal meleset).
+// Kosongkan env-nya untuk mematikan fallback.
+const RECEIPT_FALLBACK_MODEL = (process.env.DEEPSEEK_VISION_FALLBACK_MODEL ?? 'deepseek-v4-flash').trim();
+const RECEIPT_PRIMARY_TIMEOUT_MS = Math.max(5000, Number(process.env.RECEIPT_PRIMARY_TIMEOUT_MS) || 12000);
+const RECEIPT_FALLBACK_TIMEOUT_MS = Math.max(8000, Number(process.env.RECEIPT_FALLBACK_TIMEOUT_MS) || 20000);
 const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
 const RECEIPT_CATEGORY_RULES = [
   { category: 'Taxi', keywords: ['tiket parkir', 'karcis parkir', 'struk parkir', 'tiket tol', 'karcis tol', 'parkir hotel', 'parkir bandara', 'parkir stasiun', 'cuci mobil', 'car wash', 'doorsmeer', 'sewa mobil', 'rental mobil', 'rent car', 'sewa motor', 'top up tol', 'topup tol', 'isi tol', 'isi e-toll', 'isi etoll', 'isi flazz'] },
@@ -3816,33 +4042,39 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       'Balas JSON murni tanpa markdown: {"total": 0, "hasAmount": true, "category": "Fuel", "merchant": "Nama merchant singkat", "label": "Keterangan singkat", "receiptDate": "YYYY-MM-DD atau null", "checkIn": "YYYY-MM-DD atau null", "checkOut": "YYYY-MM-DD atau null", "nights": null}'
     ].join('\n');
 
-    const callVision = async (suffix = '') => {
-      const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: DEEPSEEK_VISION_MODEL,
-          temperature: 0.1,
-          // 4096 tidak cukup: pada foto miring model bisa menghabiskan seluruh
-          // kuota token untuk reasoning lalu membalas kosong (finish=length),
-          // yang dulu berakhir 422 "nota tidak terbaca jelas" padahal jelas.
-          max_tokens: 8192,
-          reasoning_effort: 'low',
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: prompt + suffix },
-                ...imageList.map((item) => ({ type: 'image_url', image_url: { url: `data:${safeMime};base64,${item}` } }))
-              ]
-            }
-          ]
-        }),
-        signal: AbortSignal.timeout(30000),
-      });
+    const callVision = async (model, suffix = '', timeoutMs = RECEIPT_PRIMARY_TIMEOUT_MS) => {
+      let aiRes;
+      try {
+        aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.1,
+            // 4096 tidak cukup: pada foto miring model bisa menghabiskan seluruh
+            // kuota token untuk reasoning lalu membalas kosong (finish=length),
+            // yang dulu berakhir 422 "nota tidak terbaca jelas" padahal jelas.
+            max_tokens: 8192,
+            reasoning_effort: 'low',
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: prompt + suffix },
+                  ...imageList.map((item) => ({ type: 'image_url', image_url: { url: `data:${safeMime};base64,${item}` } }))
+                ]
+              }
+            ]
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (err) {
+        console.warn(`[ReceiptScan] ${model} gagal dihubungi (${err?.name || err?.message || 'error'}).`);
+        return { httpError: true };
+      }
 
       if (!aiRes.ok) {
         console.warn(`[ReceiptScan] Upstream HTTP ${aiRes.status}`);
@@ -3865,62 +4097,105 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       }
     };
 
-    let outcome = await callVision();
+    // Normalisasi dipakai dua kali (model utama & cadangan), jadi dipisah.
+    const buildScan = (parsed) => {
+      const total = parseReceiptTotal(parsed?.total);
+      const merchant = typeof parsed?.merchant === 'string' ? parsed.merchant.trim().slice(0, 100) : '';
+      const category = normalizeReceiptCategory(parsed?.category, merchant);
+      // Keterangan singkat: jenis pengeluaran menurut nota, lalu diperbaiki bila
+      // isinya cuma pengulangan kategori.
+      const label = normalizeReceiptLabel(parsed?.label, merchant, category);
+      const receiptDate = normalizeReceiptDate(parsed?.receiptDate);
+      const checkOut = normalizeReceiptDate(parsed?.checkOut);
+      const printedNights = Number(parsed?.nights);
+      // Nota penginapan kadang hanya mencetak rentang tanggal ("23 - 25 Nov") dan
+      // tanggal kwitansi = check-out. Bila model tidak mengirim checkIn, turunkan
+      // dari check-out dikurangi jumlah malam tercetak — jangan pakai tanggal cetak,
+      // karena pembagiannya bergeser ke tanggal setelah check-out.
+      const derivedCheckIn = checkOut && receiptDate === checkOut
+        && Number.isSafeInteger(printedNights) && printedNights > 1 && printedNights <= 60
+        ? shiftIsoDays(checkOut, -printedNights)
+        : null;
+      const checkIn = normalizeReceiptDate(parsed?.checkIn) || derivedCheckIn;
+      const nights = normalizeReceiptNights(printedNights, checkIn || receiptDate, checkOut);
+      // Nota N malam dibebankan mulai malam pertama (check-in), bukan tanggal kwitansi.
+      const stayDate = nights > 1 && checkIn ? checkIn : receiptDate;
+
+      return {
+        total,
+        // false = dokumen memang tidak mencantumkan nominal (mis. E-Tiket check-in),
+        // supaya UI tidak menyebut "AI gagal membaca".
+        hasAmount: total ? true : parsed?.hasAmount !== false,
+        category,
+        merchant,
+        // Keterangan singkat untuk kolom Keterangan ("Tol", "Parkir", "Tambal Ban").
+        label,
+        receiptDate: stayDate,
+        // Nota penginapan/sewa: checkIn dipakai UI sebagai tanggal pertama pembagian.
+        checkIn,
+        // Nota penginapan/sewa: jumlah malam dipakai UI untuk memecah total ke
+        // tanggal check-in s/d malam terakhir.
+        checkOut,
+        nights,
+      };
+    };
+
+    let outcome = await callVision(DEEPSEEK_VISION_MODEL, '', RECEIPT_PRIMARY_TIMEOUT_MS);
     // Satu percobaan ulang: balasan kosong hampir selalu soal kuota token,
     // bukan nota yang tak terbaca, jadi jangan langsung bilang gagal.
     if (outcome.empty) {
-      outcome = await callVision('\nPENTING: balas hanya objek JSON di atas, satu baris, tanpa penjelasan.');
+      outcome = await callVision(DEEPSEEK_VISION_MODEL, '\nPENTING: balas hanya objek JSON di atas, satu baris, tanpa penjelasan.', RECEIPT_PRIMARY_TIMEOUT_MS);
     }
-    if (outcome.httpError) {
-      return res.status(502).json({ error: 'Gagal memindai nota saat ini. Silakan isi manual.' });
-    }
-    if (!outcome.parsed) {
-      return res.status(422).json({ error: 'Nota tidak terbaca jelas. Silakan isi manual.' });
-    }
-    const parsed = outcome.parsed;
 
-    const total = parseReceiptTotal(parsed?.total);
-    const merchant = typeof parsed?.merchant === 'string' ? parsed.merchant.trim().slice(0, 100) : '';
-    const category = normalizeReceiptCategory(parsed?.category, merchant);
-    // Keterangan singkat: jenis pengeluaran menurut nota, lalu diperbaiki bila
-    // isinya cuma pengulangan kategori.
-    const label = normalizeReceiptLabel(parsed?.label, merchant, category);
-    const receiptDate = normalizeReceiptDate(parsed?.receiptDate);
-    const checkOut = normalizeReceiptDate(parsed?.checkOut);
-    const printedNights = Number(parsed?.nights);
-    // Nota penginapan kadang hanya mencetak rentang tanggal ("23 - 25 Nov") dan
-    // tanggal kwitansi = check-out. Bila model tidak mengirim checkIn, turunkan
-    // dari check-out dikurangi jumlah malam tercetak — jangan pakai tanggal cetak,
-    // karena pembagiannya bergeser ke tanggal setelah check-out.
-    const derivedCheckIn = checkOut && receiptDate === checkOut
-      && Number.isSafeInteger(printedNights) && printedNights > 1 && printedNights <= 60
-      ? shiftIsoDays(checkOut, -printedNights)
-      : null;
-    const checkIn = normalizeReceiptDate(parsed?.checkIn) || derivedCheckIn;
-    const nights = normalizeReceiptNights(printedNights, checkIn || receiptDate, checkOut);
-    // Nota N malam dibebankan mulai malam pertama (check-in), bukan tanggal kwitansi.
-    const stayDate = nights > 1 && checkIn ? checkIn : receiptDate;
+    let scan = outcome.parsed ? buildScan(outcome.parsed) : null;
+    let reviewIssues = scan ? receiptSanityIssues(scan) : ['kosong'];
+    let usedModel = DEEPSEEK_VISION_MODEL;
+    let triedFallback = false;
+
+    // Model utama kadang yakin tapi salah digit (tahun 2025 vs 2026, nominal
+    // 40.000 vs 112.000). Daripada langsung memaksa isi manual, coba sekali
+    // model cadangan; hanya hasil yang lebih masuk akal yang dipakai.
+    // Fallback tidak dijalankan bila model utama gagal total (kosong/timeout):
+    // penyedia & kuncinya sama, kegagalan seperti itu tidak akan berubah.
+    if (scan && reviewIssues.length && RECEIPT_FALLBACK_MODEL && RECEIPT_FALLBACK_MODEL !== DEEPSEEK_VISION_MODEL) {
+      triedFallback = true;
+      const fbOutcome = await callVision(RECEIPT_FALLBACK_MODEL, '', RECEIPT_FALLBACK_TIMEOUT_MS);
+      if (fbOutcome.parsed) {
+        const fbScan = buildScan(fbOutcome.parsed);
+        const fbIssues = receiptSanityIssues(fbScan);
+        if (!scan || fbIssues.length < reviewIssues.length) {
+          scan = fbScan;
+          reviewIssues = fbIssues;
+          usedModel = RECEIPT_FALLBACK_MODEL;
+        }
+      }
+    }
+
+    if (!scan) {
+      if (outcome.httpError) {
+        return res.status(502).json({ error: 'Gagal memindai nota saat ini. Silakan isi manual.', triedFallback });
+      }
+      return res.status(422).json({ error: 'Nota tidak terbaca jelas. Silakan isi manual.', triedFallback });
+    }
+
+    if (reviewIssues.length) {
+      console.warn(`[ReceiptScan] Hasil perlu dicek (${reviewIssues.join(', ')}) dari model ${usedModel}.`);
+    }
 
     return res.json({
       success: true,
-      total,
-      // false = dokumen memang tidak mencantumkan nominal (mis. E-Tiket check-in),
-      // supaya UI tidak menyebut "AI gagal membaca".
-      hasAmount: total ? true : parsed?.hasAmount !== false,
-      category,
-      merchant,
-      // Keterangan singkat untuk kolom Keterangan ("Tol", "Parkir", "Tambal Ban").
-      label,
-      receiptDate: stayDate,
-      // Nota penginapan/sewa: checkIn dipakai UI sebagai tanggal pertama pembagian.
-      checkIn,
-      // Nota penginapan/sewa: jumlah malam dipakai UI untuk memecah total ke
-      // tanggal check-in s/d malam terakhir.
-      checkOut,
-      nights,
+      ...scan,
+      // Model cadangan sudah dipakai: klien tidak perlu mengulang resolusi
+      // gambar (biayanya dobel dan detail gambar tidak bertambah).
+      triedFallback,
+      model: usedModel,
+      // true = dua model sama-sama meragukan; UI minta pengguna mengecek
+      // tanggal/nominal sebelum menyimpan.
+      needsReview: reviewIssues.length > 0,
+      reviewIssues,
     });
-  } catch {
-    console.warn('[ReceiptScan] Gagal memproses respons penyedia AI.');
+  } catch (err) {
+    console.warn('[ReceiptScan] Gagal memproses respons penyedia AI:', err?.message || err);
     return res.status(500).json({ error: 'Gagal membaca nota otomatis. Silakan isi manual.' });
   }
 });
