@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v152-riwayat-per-tanggal';
+const CACHE_NAME = 'st-bp-v153-riwayat-clean';
 const APP_SHELL = [
   './',
   './index.html',

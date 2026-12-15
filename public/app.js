@@ -16740,7 +16740,48 @@ function renderLemburHistoryCard(reqRow, item, index, totalItems) {
     ? '✓ Sudah disetujui (tidak dapat diajukan ulang)'
     : (isDeclined ? 'Ditolak' : 'Sudah disubmit (tidak dapat diajukan ulang)');
   const ref = reqRow.no_registrasi || reqRow.title || 'Pengajuan Lembur';
-  const sub = `${totalItems || 0} hari · ${monthLabel}`;
+
+  const fullDate = item
+    ? `${item.day_name ? item.day_name + ', ' : ''}${formatIsoShortId(item.work_date)}`
+    : ref;
+  const subLine = item ? ref : `${totalItems || 0} hari · ${monthLabel}`;
+  const isHol = item ? isLemburDateHoliday(item.work_date) : false;
+  const factorLabel = getLemburFactorLabel(reqRow);
+  const factorText = formatLemburFactor(reqRow.total_faktor);
+
+  const steps = parseLemburApprovalSteps(reqRow.raw_status || '', status);
+  const createdRaw = reqRow.created_at || '';
+  const createdText = createdRaw ? `${isDraft ? 'Dibuat' : 'Diajukan'} ${formatWibTimestamp(createdRaw, { withZone: false })}` : '';
+  const stepsHtml = steps.map((s) => `
+      <span class="lembur-step lembur-step--${s.state}">
+        <span class="lembur-step-dot">${s.state === 'done' ? LEMBUR_CHECK_ICON : ''}</span>
+        <span class="lembur-step-label">${escapeHtml(s.label)}</span>
+      </span>`).join('');
+
+  const itemTimeHtml = item ? `
+      <div class="lembur-history-time">
+        <span class="lembur-history-time-range">${escapeHtml(item.start_time)}&ndash;${escapeHtml(item.end_time)}</span>
+        <span class="lembur-history-time-dur">${durText(itemMins)}</span>
+      </div>
+      <div class="lembur-history-facts">
+        <span>Total pengajuan <strong>${durText(totalMins)}</strong> (${totalItems || 0} hari)</span>
+        <span class="lembur-history-fact-sep">&middot;</span>
+        <span>${escapeHtml(factorLabel)} <strong>${escapeHtml(factorText)}</strong></span>
+      </div>` : `
+      <div class="lembur-history-facts" style="margin-top:10px;">
+        <span>Total pengajuan <strong>${durText(totalMins)}</strong> (${totalItems || 0} hari)</span>
+        <span class="lembur-history-fact-sep">&middot;</span>
+        <span>${escapeHtml(factorLabel)} <strong>${escapeHtml(factorText)}</strong></span>
+      </div>`;
+
+  const itemDesc = item ? String(item.keperluan || '').trim() : '';
+  const itemWo = item && item.wo_number ? item.wo_number : '';
+  const descHtml = (itemDesc || itemWo) ? `
+      <div class="lembur-history-desc">
+        <span class="lembur-history-desc-label">Uraian</span>
+        <span class="lembur-history-desc-text">${escapeHtml(itemDesc)}${itemDesc && itemWo ? ' · ' : ''}${itemWo ? `WO ${escapeHtml(itemWo)}` : ''}</span>
+      </div>` : '';
+
   const footerHtml = isDraft
     ? `<footer class="lembur-history-actions">
         <button type="button" class="lembur-hist-btn lembur-hist-btn--submit btn-lembur-preview-req" data-id="${reqRow.id}">Preview &amp; Submit</button>
@@ -16750,43 +16791,26 @@ function renderLemburHistoryCard(reqRow, item, index, totalItems) {
     : `<footer class="lembur-group-foot lembur-history-foot">
         <span class="lembur-history-lock">${LEMBUR_LOCK_ICON}<span>${escapeHtml(lockedLabel)}</span></span>
       </footer>`;
-  let dateHtml = '';
-  if (item) {
-    const isHol = isLemburDateHoliday(item.work_date);
-    const shortDay = String(item.day_name || formatFullDate(item.work_date) || '').slice(0, 3);
-    const dm = String(item.work_date || '').match(/^\d{4}-(\d{2})-(\d{2})/);
-    const dateShort = dm ? `${dm[2]}/${dm[1]}` : '-';
-    const fullDate = `${item.day_name ? item.day_name + ', ' : ''}${formatIsoShortId(item.work_date)}`;
-    dateHtml = `
-      <div class="lembur-history-date">
-        <span class="lembur-day-tile" aria-hidden="true">
-          <span class="lembur-day-tile-dow">${escapeHtml(shortDay.toUpperCase())}</span>
-          <span class="lembur-day-tile-date">${escapeHtml(dateShort)}</span>
-        </span>
-        <span class="lembur-history-date-main">
-          <span class="lembur-history-date-day">${escapeHtml(fullDate)}${isHol ? '<span class="lembur-day-chip lembur-day-chip--holiday">Libur</span>' : ''}</span>
-          <span class="lembur-history-date-time">${escapeHtml(item.start_time)}&ndash;${escapeHtml(item.end_time)}</span>
-        </span>
-        <span class="lembur-history-date-dur">${durText(itemMins)}</span>
-      </div>`;
-  }
-  const itemDesc = item ? String(item.keperluan || '').trim() : '';
-  const itemWo = item && item.wo_number ? item.wo_number : '';
+
   return `
-    <article class="lembur-group-card${lemburCardToneClass(status)}">
+    <article class="lembur-group-card lembur-history-card${lemburCardToneClass(status)}">
       <header class="lembur-group-head">
         <span class="lembur-group-icon">${LEMBUR_DOC_ICON}</span>
         <span class="lembur-group-title">
-          <span class="lembur-group-ref">${escapeHtml(ref)}</span>
-          <span class="lembur-group-sub">${escapeHtml(sub)}</span>
+          <span class="lembur-history-date-title">${escapeHtml(fullDate)}${isHol ? '<span class="lembur-day-chip lembur-day-chip--holiday">Libur</span>' : ''}</span>
+          <span class="lembur-group-sub">${escapeHtml(subLine)}</span>
         </span>
         <span class="lembur-status-badge ${meta.cls}">${escapeHtml(meta.label)}</span>
       </header>
-      ${dateHtml}
-      ${renderLemburStatsBlock({ totalMins, factorText: formatLemburFactor(reqRow.total_faktor), factorLabel: getLemburFactorLabel(reqRow), totalLabel: 'Total pengajuan' })}
-      ${renderLemburApprovalBlock({ rawStatus: reqRow.raw_status || '', status, createdRaw: reqRow.created_at || '', createdLabel: isDraft ? 'Dibuat' : 'Diajukan' })}
-      ${renderLemburDescBlock(itemDesc, itemWo)}
-      ${item ? '' : '<div class="lembur-approval-note" style="margin-top:10px;">Belum ada item tanggal pada pengajuan ini.</div>'}
+      ${itemTimeHtml}
+      <div class="lembur-history-approval">
+        <div class="lembur-history-approval-cap"><strong>Status persetujuan</strong>${createdText ? ` &middot; ${escapeHtml(createdText)}` : ''}</div>
+        ${steps.length
+          ? `<div class="lembur-steps">${stepsHtml}</div>`
+          : `<div class="lembur-approval-note">Draft — belum diajukan ke BP NET</div>`}
+      </div>
+      ${descHtml}
+      ${item ? '' : '<div class="lembur-approval-note" style="margin-top:8px;">Belum ada item tanggal pada pengajuan ini.</div>'}
       ${footerHtml}
     </article>`;
 }

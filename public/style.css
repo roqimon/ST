@@ -4586,56 +4586,167 @@ textarea:focus-visible {
   line-height: 1.35;
 }
 
-.lembur-history-date {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  margin-top: 12px;
-  padding: 10px 11px;
-  border-radius: 14px;
-  background: linear-gradient(150deg, var(--bp-orange-light) 0%, #ffffff 78%);
-  border: 1px solid var(--bp-orange-border);
+.lembur-history-card {
+  padding: 14px 14px 2px;
 }
 
-.lembur-history-date .lembur-day-tile {
-  background: #ffffff;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
-  flex-shrink: 0;
+.lembur-history-card .lembur-group-head {
+  align-items: flex-start;
+  gap: 9px;
 }
 
-.lembur-history-date-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 auto;
+.lembur-history-card .lembur-group-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  box-shadow: 0 4px 10px var(--accent-glow);
 }
 
-.lembur-history-date-day {
+.lembur-history-card .lembur-group-sub {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.lembur-history-card .lembur-status-badge {
+  margin-top: 2px;
+}
+
+.lembur-history-date-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #64748b;
-}
-
-.lembur-history-date-time {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
   letter-spacing: -0.2px;
+  line-height: 1.3;
+  color: var(--bp-navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.lembur-history-time {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 11px;
+}
+
+.lembur-history-time-range {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
   color: #0f172a;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.lembur-history-date-dur {
+.lembur-history-time-dur {
   font-size: 15px;
   font-weight: 800;
-  color: var(--bp-orange-dark);
+  color: var(--bp-orange);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.lembur-history-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #64748b;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.lembur-history-facts strong {
+  font-weight: 800;
+  color: #334155;
+}
+
+.lembur-history-fact-sep {
+  color: #cbd5e1;
+  font-weight: 800;
+}
+
+.lembur-history-approval {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.lembur-history-approval-cap {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #64748b;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.lembur-history-approval-cap strong {
+  font-weight: 800;
+  color: #475569;
+}
+
+.lembur-history-approval .lembur-steps {
+  margin-top: 9px;
+}
+
+.lembur-history-approval .lembur-step {
+  gap: 4px;
+}
+
+.lembur-history-approval .lembur-step-dot {
+  width: 13px;
+  height: 13px;
+  border-width: 1.5px;
+}
+
+.lembur-history-approval .lembur-step-dot svg {
+  width: 7px;
+  height: 7px;
+}
+
+.lembur-history-approval .lembur-step::before {
+  top: 6px;
+  left: calc(-50% + 8px);
+  right: calc(50% + 8px);
+}
+
+.lembur-history-approval .lembur-step--current .lembur-step-dot::after {
+  width: 5px;
+  height: 5px;
+}
+
+.lembur-history-approval .lembur-step-label {
+  font-size: 9.5px;
+}
+
+.lembur-history-desc {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.lembur-history-desc-label {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.lembur-history-desc-text {
+  min-width: 0;
 }
 
 .lembur-history-foot {

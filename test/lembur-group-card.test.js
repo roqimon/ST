@@ -106,12 +106,15 @@ test('kartu Riwayat memakai komponen premium yang sama dengan kartu Lembur', asy
   assert.ok(app.includes('function renderLemburHistoryCard(reqRow, item, index, totalItems)'));
   assert.ok(app.includes('monthRequests.flatMap((reqRow) => {'));
   assert.ok(app.includes('items.map((item, i) => renderLemburHistoryCard(reqRow, item, i, items.length))'));
-  assert.ok(app.includes('lembur-history-date'));
-  assert.ok(app.includes('renderLemburStatsBlock({ totalMins, factorText: formatLemburFactor(reqRow.total_faktor)'));
-  assert.ok(app.includes('renderLemburApprovalBlock({ rawStatus: reqRow.raw_status'));
+  assert.ok(app.includes('lembur-history-time'));
+  assert.ok(app.includes('lembur-history-approval'));
+  assert.ok(app.includes('formatLemburFactor(reqRow.total_faktor)'));
+  assert.ok(app.includes('getLemburFactorLabel(reqRow)'));
+  assert.ok(app.includes("parseLemburApprovalSteps(reqRow.raw_status || '', status)"));
   assert.ok(app.includes('lembur-history-actions'));
   assert.ok(app.includes('btn-lembur-preview-req') && app.includes('btn-lembur-edit-req') && app.includes('btn-lembur-del-req'));
-  assert.ok(!app.includes('lembur-history-card'), 'kartu riwayat lama sudah diganti');
+  assert.ok(!app.includes('lembur-history-chain'), 'baris raw status mentah sudah diganti timeline');
+  assert.ok(app.includes('lembur-history-card'));
   assert.ok(css.includes('.lembur-group-card--approved::before'));
   assert.ok(css.includes('.lembur-history-lock'));
 
