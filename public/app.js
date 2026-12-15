@@ -15461,10 +15461,10 @@ function clearAbsenCustomPoint() {
   try { localStorage.removeItem(ABSEN_POINT_KEY); } catch { /* abaikan */ }
 }
 
-// ---------- Akses & status absen (tekan lama 3 detik) ----------
-// Tidak ada blok absen permanen di layar: tekan lama tab "Semua Absen" 3 detik
+// ---------- Akses & status absen (tekan lama 1 detik) ----------
+// Tidak ada blok absen permanen di layar: tekan lama tab "Semua Absen" 1 detik
 // membuka modal absen, dan modal menutup sendiri setelah absen terkirim.
-const ABSEN_POINT_HOLD_MS = 3000;
+const ABSEN_POINT_HOLD_MS = 1000;
 const ABSEN_MIN_REPORT = 5;
 
 async function ensureAbsenSession() {

@@ -3456,7 +3456,7 @@ textarea:focus-visible {
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
 }
 
-/* Indikator tekan lama (3 detik) pada tab "Semua Absen" untuk titik absen */
+/* Indikator tekan lama (1 detik) pada tab "Semua Absen" untuk titik absen */
 .lembur-subtab {
   position: relative;
 }
@@ -3472,7 +3472,7 @@ textarea:focus-visible {
   background: currentColor;
   opacity: 0.5;
   transform-origin: left center;
-  animation: absen-hold-progress 3s linear forwards;
+  animation: absen-hold-progress 1s linear forwards;
 }
 
 @keyframes absen-hold-progress {

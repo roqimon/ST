@@ -169,11 +169,11 @@ test('Parser teks tidak salah membaca angka di dalam Plus Code', () => {
   assert.equal(vm.runInContext("looksLikePlusCode('PVCW+XQM, Watervang')", context), true);
 });
 
-test('Absen hanya berupa modal yang dibuka tekan lama 3 detik, tanpa bar permanen', () => {
+test('Absen hanya berupa modal yang dibuka tekan lama 1 detik, tanpa bar permanen', () => {
   assert.ok(!indexHtml.includes('lembur-clock-bar'), 'bar absen permanen harus dihapus');
   assert.ok(!indexHtml.includes('btn-clock-in'), 'tombol Clock In di bar harus dihapus');
   assert.ok(indexHtml.includes('id="absen-punch-status-line"'), 'baris status di modal tidak ada');
-  assert.ok(appSource.includes('const ABSEN_POINT_HOLD_MS = 3000'), 'durasi tekan lama harus 3000 ms');
+  assert.ok(appSource.includes('const ABSEN_POINT_HOLD_MS = 1000'), 'durasi tekan lama harus 1000 ms');
   assert.ok(appSource.includes('async function openAbsenModal()'), 'pembuka modal absen tidak ada');
   assert.ok(appSource.includes("'.lembur-subtab[data-lembur-tab=\"all\"]'"), 'tekan lama menempel di tab Semua Absen');
   // Tekan lama tidak boleh memunculkan menu copy teks tab.
