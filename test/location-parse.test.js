@@ -195,6 +195,10 @@ test('Halaman absen menampilkan hasil 3 detik lalu kembali, dan mengirim POSITIO
   assert.ok(appSource.includes('const ABSEN_MIN_REPORT = 5'), 'batas minimal keterangan tidak ada');
   assert.ok(appSource.includes("fetch('/api/bp/absen/resolve-location'"), 'resolusi link/plus code tidak terpasang');
   assert.ok(appSource.includes('loadAbsenStatus'), 'status absen tidak dimuat saat modal dibuka');
+  // Sama seperti BPEasy: absen outsite yang menunggu approval mengunci tombol jadi "Waiting Approval".
+  assert.ok(appSource.includes("submit.textContent = 'Waiting Approval'"), 'label Waiting Approval tidak ada');
+  assert.ok(appSource.includes('absenPunchState.waiting = waiting'), 'flag in_progress dari server tidak dipakai UI');
+  assert.ok(appSource.includes("data.code === 'OUTSITE_WAITING_APPROVAL'"), 'penolakan waiting approval tidak ditangani UI');
 });
 
 test('Status On Site / Outside ditentukan otomatis dari jarak HP ke kantor', () => {

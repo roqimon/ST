@@ -15485,13 +15485,26 @@ function setAbsenStatusLine(text) {
 function setAbsenAction(action) {
   absenPunchState.action = action === 'close' ? 'close' : 'open';
   const title = document.getElementById('absen-punch-title');
-  if (title) title.textContent = absenPunchState.action === 'open' ? 'Absen Clock In' : 'Absen Clock Out';
+  if (title) {
+    title.textContent = absenPunchState.waiting
+      ? 'Menunggu Persetujuan'
+      : (absenPunchState.action === 'open' ? 'Absen Clock In' : 'Absen Clock Out');
+  }
   syncAbsenSubmitLabel();
 }
 
 function syncAbsenSubmitLabel() {
   const submit = document.getElementById('absen-punch-submit');
   if (!submit) return;
+  if (absenPunchState.waiting) {
+    // Sama seperti aplikasi BPEasy: tombol jadi "Waiting Approval" dan tidak bisa ditekan.
+    submit.textContent = 'Waiting Approval';
+    submit.classList.remove('is-out', 'is-waiting');
+    submit.classList.add('is-waiting');
+    submit.disabled = true;
+    return;
+  }
+  submit.classList.remove('is-waiting');
   const label = absenPunchState.action === 'open' ? 'Clock In' : 'Clock Out';
   submit.textContent = absenPunchState.mode === 'jobsite' ? `Kirim ${label} · Outside` : label;
   submit.classList.toggle('is-out', absenPunchState.action === 'close');
@@ -15521,14 +15534,20 @@ async function loadAbsenStatus() {
     if (Number.isFinite(siteRadius) && siteRadius > 0) {
       absenSiteRadiusM = siteRadius;
     }
+    const waiting = data.in_progress === true;
+    absenPunchState.waiting = waiting;
     const open = data.status === 'OPENED' || data.status === 'PAUSED';
     const since = formatClockTime(data.time_start);
-    setAbsenStatusLine(open
-      ? `Sedang Clock In${since ? ` sejak ${since}` : ''} — absen berikutnya Clock Out.`
-      : `Belum Clock In hari ini${since ? ` · terakhir ${since}` : ''} — absen berikutnya Clock In.`);
+    setAbsenStatusLine(waiting
+      ? `Absen outsite menunggu persetujuan atasan${since ? ` (Clock In ${since})` : ''}. Tunggu disetujui sebelum absen lagi.`
+      : (open
+        ? `Sedang Clock In${since ? ` sejak ${since}` : ''} — absen berikutnya Clock Out.`
+        : `Belum Clock In hari ini${since ? ` · terakhir ${since}` : ''} — absen berikutnya Clock In.`));
     setAbsenAction(open ? 'close' : 'open');
+    updateAbsenPunchSubmitState();
   } catch {
     setAbsenStatusLine('Gagal memuat status absen (jaringan).');
+    absenPunchState.waiting = false;
     setAbsenAction('open');
   }
 }
@@ -15538,7 +15557,7 @@ async function openAbsenModal() {
   if (!sheet) return;
   const session = await ensureAbsenSession();
   if (!session?.absenDev) return; // fitur hanya untuk akun ber-hak (NRP 30114027)
-  absenPunchState = { action: 'open', mode: 'office', busy: false };
+  absenPunchState = { action: 'open', mode: 'office', busy: false, waiting: false };
   const saved = getAbsenCustomPoint();
   const pointInput = document.getElementById('absen-punch-point');
   if (pointInput) pointInput.value = saved ? formatLocationPoint(saved) : '';
@@ -15591,7 +15610,7 @@ function bindAbsenPointLongPress() {
 }
 
 // ---------- Sheet absen: Area Kantor / Jobsite ----------
-let absenPunchState = { action: 'open', mode: 'office', busy: false };
+let absenPunchState = { action: 'open', mode: 'office', busy: false, waiting: false };
 let absenResultTimer = null;
 
 function setAbsenPunchStatus(text, tone = 'neutral') {
@@ -15725,7 +15744,7 @@ function updateAbsenPunchPointStatus() {
 function updateAbsenPunchSubmitState() {
   const submit = document.getElementById('absen-punch-submit');
   if (!submit) return;
-  if (absenPunchState.busy) { submit.disabled = true; return; }
+  if (absenPunchState.busy || absenPunchState.waiting) { submit.disabled = true; return; }
   if (absenPunchState.mode !== 'jobsite') { submit.disabled = false; return; }
   const raw = readAbsenPointInput();
   const report = readAbsenReportInput();
@@ -15814,7 +15833,7 @@ async function resolveAbsenPunchPoint(raw) {
 }
 
 async function submitAbsenPunch() {
-  if (absenPunchState.busy) return;
+  if (absenPunchState.busy || absenPunchState.waiting) return;
   const action = absenPunchState.action;
   const label = action === 'open' ? 'Clock In' : 'Clock Out';
   const payload = { action, position: absenPunchState.mode === 'jobsite' ? 'Out Site' : 'On Site' };
@@ -15863,6 +15882,10 @@ async function submitAbsenPunch() {
     const data = await res.json();
     if (!res.ok) {
       absenPunchState.busy = false;
+      if (data.code === 'OUTSITE_WAITING_APPROVAL' || data.in_progress === true) {
+        absenPunchState.waiting = true;
+        applyAbsenPunchModeUi();
+      }
       // Server menghitung ulang jarak: kalau ternyata di luar radius, minta keterangan.
       if (data.code === 'JOB_SITE_REASON_REQUIRED' || data.code === 'JOB_SITE_POINT_REQUIRED') {
         absenPunchState.mode = 'jobsite';
