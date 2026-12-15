@@ -210,4 +210,7 @@ test('Status On Site / Outside ditentukan otomatis dari jarak HP ke kantor', () 
   assert.ok(appSource.includes('data.site_radius_m'), 'radius dari server tidak dibaca');
   // Titik tetap dikirim saat On Site supaya server bisa memverifikasi jarak sendiri.
   assert.ok(appSource.includes('payload.lat = absenCurrentPoint.lat'), 'titik tidak dikirim pada mode kantor');
+  // On Site = area kantor: kolom keterangan disembunyikan dan tombol tidak menunggu keterangan.
+  assert.ok(appSource.includes("reportBox.style.display = jobsite ? 'block' : 'none'"), 'kolom keterangan tidak disembunyikan saat On Site');
+  assert.ok(appSource.includes("if (absenPunchState.mode !== 'jobsite') { submit.disabled = false; return; }"), 'tombol On Site masih menunggu keterangan');
 });

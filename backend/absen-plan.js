@@ -4,8 +4,9 @@
  * Aturan yang dipakai aplikasi ST (otomatis, bukan pilih manual):
  * - Server menghitung jarak titik yang dikirim klien ke titik kantor.
  * - Jarak <= radius (default 100 m) -> "Area Kantor" (On Site): memakai titik
- *   kantor + sebaran acak 5-20 m, tidak butuh keterangan. Titik kiriman klien
- *   sengaja dibuang supaya label On Site tidak pernah membawa koordinat jauh.
+ *   kantor + sebaran acak 5-20 m dan TIDAK butuh keterangan (keterangan hanya
+ *   untuk absen di luar area kantor). Titik kiriman klien sengaja dibuang
+ *   supaya label On Site tidak pernah membawa koordinat jauh.
  * - Jarak > radius -> "Jobsite" (Out Site): titik kiriman dipakai apa adanya dan
  *   keterangan wajib (dikirim ke BP NET sebagai REPORT / "Reason").
  * - Klien tanpa titik (GPS mati/ditolak) jatuh ke perilaku lama: `position`
@@ -57,16 +58,6 @@ function officeModePlan(distanceM = null, report = '') {
   };
 }
 
-function requireReason(reason, code) {
-  if (reason.length < MIN_REPORT_LENGTH) {
-    return {
-      error: `Keterangan wajib diisi minimal ${MIN_REPORT_LENGTH} karakter.`,
-      code,
-    };
-  }
-  return null;
-}
-
 /**
  * @param {{position?:string, lat?:any, lon?:any, report?:string,
  *          office?:{lat:number, lon:number}, radiusM?:number}} input
@@ -84,12 +75,10 @@ export function buildAbsenPlan({ position, lat, lon, report, office, radiusM } =
   const reason = normalizeAbsenReport(report);
 
   // Jalur utama: keputusan On Site / Out Site diambil dari JARAK, bukan label
-  // mode klien. Keterangan wajib di KEDUA mode (On Site maupun Out Site).
+  // mode klien. Keterangan hanya wajib di luar area kantor (Out Site).
   if (point && officePoint) {
     const distance = distanceMeters(officePoint.lat, officePoint.lon, point.lat, point.lon);
     if (distance <= radius) {
-      const missing = requireReason(reason, 'OFFICE_REASON_REQUIRED');
-      if (missing) return { ...missing, distance_m: Math.round(distance) };
       return officeModePlan(distance, reason);
     }
     if (reason.length < MIN_REPORT_LENGTH) {
@@ -110,8 +99,6 @@ export function buildAbsenPlan({ position, lat, lon, report, office, radiusM } =
   }
 
   if (mode === 'office') {
-    const missing = requireReason(reason, 'OFFICE_REASON_REQUIRED');
-    if (missing) return missing;
     return officeModePlan(null, reason);
   }
   if (mode === 'jobsite') {

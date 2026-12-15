@@ -26,12 +26,16 @@ test('titik dalam radius 100 m otomatis On Site, walau klien mengirim label Out 
   assert.ok(plan.distance_m <= 100, String(plan.distance_m));
 });
 
-test('On Site tanpa keterangan ditolak (keterangan wajib juga di dalam area kantor)', () => {
-  const nearMissing = buildAbsenPlan({ position: 'On Site', lat: NEAR.lat, lon: NEAR.lon, report: '', office: OFFICE });
-  assert.equal(nearMissing.code, 'OFFICE_REASON_REQUIRED');
-  assert.ok(nearMissing.distance_m <= 100, String(nearMissing.distance_m));
-  const noPointMissing = buildAbsenPlan({ position: 'On Site', report: '  ', office: OFFICE });
-  assert.equal(noPointMissing.code, 'OFFICE_REASON_REQUIRED');
+test('On Site (dalam area kantor) tidak butuh keterangan', () => {
+  const near = buildAbsenPlan({ position: 'On Site', lat: NEAR.lat, lon: NEAR.lon, report: '', office: OFFICE });
+  assert.equal(near.mode, 'office');
+  assert.equal(near.position, 'On Site');
+  assert.equal(near.report, '');
+  assert.ok(near.distance_m <= 100, String(near.distance_m));
+  const noPoint = buildAbsenPlan({ position: 'On Site', report: '  ', office: OFFICE });
+  assert.equal(noPoint.mode, 'office');
+  assert.equal(noPoint.position, 'On Site');
+  assert.equal(noPoint.report, '');
 });
 
 test('titik di luar radius tanpa keterangan ditolak', () => {

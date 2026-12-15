@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v153-riwayat-clean';
+const CACHE_NAME = 'st-bp-v154-absen-onsite';
 const APP_SHELL = [
   './',
   './index.html',

@@ -15624,6 +15624,9 @@ function applyAbsenPunchModeUi() {
   const jobsite = absenPunchState.mode === 'jobsite';
   const jobsiteBox = document.getElementById('absen-punch-jobsite');
   if (jobsiteBox) jobsiteBox.style.display = jobsite ? 'block' : 'none';
+  // On Site = absen di area kantor, tidak perlu keterangan: sembunyikan kolomnya.
+  const reportBox = document.getElementById('absen-punch-report-box');
+  if (reportBox) reportBox.style.display = jobsite ? 'block' : 'none';
   syncAbsenSubmitLabel();
   updateAbsenPunchSubmitState();
 }
@@ -15652,7 +15655,7 @@ function syncAbsenModeFromPoint(point) {
   absenPunchState.mode = dist <= absenSiteRadiusM ? 'office' : 'jobsite';
   applyAbsenPunchModeUi();
   if (absenPunchState.mode === 'office') {
-    setAbsenLocationBadge('success', 'On Site', `Dalam area kantor · ${formatLocationDistance(dist)} dari titik kantor. Keterangan wajib diisi.`);
+    setAbsenLocationBadge('success', 'On Site', `Dalam area kantor · ${formatLocationDistance(dist)} dari titik kantor.`);
   } else {
     setAbsenLocationBadge('warning', 'Outside', `${formatLocationDistance(dist)} dari kantor (batas ${Math.round(absenSiteRadiusM)} m) · keterangan wajib diisi.`);
   }
@@ -15745,8 +15748,8 @@ function updateAbsenPunchSubmitState() {
   const submit = document.getElementById('absen-punch-submit');
   if (!submit) return;
   if (absenPunchState.busy || absenPunchState.waiting) { submit.disabled = true; return; }
+  if (absenPunchState.mode !== 'jobsite') { submit.disabled = false; return; }
   const reportOk = readAbsenReportInput().length >= ABSEN_MIN_REPORT;
-  if (absenPunchState.mode !== 'jobsite') { submit.disabled = !reportOk; return; }
   const raw = readAbsenPointInput();
   const pointOk = Boolean(raw) && (Boolean(parseLocationInput(raw)) || looksLikePlusCode(raw) || /^https?:\/\//i.test(raw));
   submit.disabled = !(pointOk && reportOk);
@@ -15863,12 +15866,9 @@ async function submitAbsenPunch() {
       : null;
     setAbsenPunchStatus(`Mengirim ${label} di luar area kantor${dist == null ? '' : ` (${formatLocationDistance(dist)} dari kantor)`}…`);
   } else {
+    // On Site = area kantor: keterangan tidak wajib (kolomnya pun disembunyikan).
     const report = readAbsenReportInput();
-    if (report.length < ABSEN_MIN_REPORT) {
-      setAbsenPunchStatus(`Keterangan wajib diisi minimal ${ABSEN_MIN_REPORT} karakter.`, 'error');
-      return;
-    }
-    payload.report = report;
+    if (report) payload.report = report;
     // Titik tetap dikirim walau On Site: server yang memutuskan jarak (jangan percaya label klien).
     if (absenCurrentPoint) {
       payload.lat = absenCurrentPoint.lat;
