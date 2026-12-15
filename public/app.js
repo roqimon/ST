@@ -1441,7 +1441,7 @@ function refreshApiKeyCustomFields() {
   const hint = document.getElementById('settings-api-hint');
   if (hint) {
     hint.textContent = isCustom
-      ? 'Isi base URL, endpoint, dan model provider baru. Key disimpan di .env Hermes.'
+      ? 'Tempel base URL lengkap (mis. https://oni.lio.id/v1), lalu tekan Deteksi untuk membaca daftar model.'
       : (apiKeySelectedProvider() === 'fenrir'
         ? 'Boleh beberapa key dipisah koma; proxy memakai key hidup berikutnya.'
         : 'Satu key saja untuk provider ini.');
@@ -1485,12 +1485,74 @@ async function loadApiKeyStatus() {
   }
 }
 
+function updateApiKeyBaseWarning() {
+  const warn = document.getElementById('settings-api-base-warn');
+  if (!warn) return;
+  const base = document.getElementById('setting-api-base')?.value?.trim() || '';
+  const isOni = /oni\.lio\.id/i.test(base);
+  if (isOni) {
+    warn.textContent = 'Untuk oni.lio.id sebaiknya pakai pilihan Fenrir: entri ini akan menimpa provider Oni.lio.id dan melewati antrean oni-queue-proxy.';
+    warn.style.display = 'block';
+  } else {
+    warn.style.display = 'none';
+  }
+}
+
+async function detectApiKeyModels() {
+  const btn = document.getElementById('btn-detect-models');
+  const feedback = document.getElementById('settings-api-feedback');
+  const show = (text, ok) => {
+    if (!feedback) return;
+    feedback.textContent = text;
+    feedback.style.background = ok ? '#f0fdf4' : '#fef2f2';
+    feedback.style.borderColor = ok ? '#bbf7d0' : '#fecaca';
+    feedback.style.color = ok ? '#15803d' : '#b91c1c';
+    feedback.style.display = 'block';
+  };
+  const baseUrl = document.getElementById('setting-api-base')?.value?.trim() || '';
+  const keys = document.getElementById('setting-api-keys')?.value?.trim() || '';
+  if (!/^https?:\/\//.test(baseUrl)) return show('⚠️ Isi Base URL dulu (diawali https://).', false);
+  if (!keys) return show('⚠️ Isi API key dulu supaya model bisa dibaca.', false);
+  const label = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
+  try {
+    const res = await fetch('/api/admin/api-key/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl, keys }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      show(`⚠️ ${json.error || 'Gagal membaca daftar model.'}`, false);
+      return;
+    }
+    const list = document.getElementById('settings-api-models');
+    if (list) {
+      list.innerHTML = '';
+      for (const id of json.models) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        list.appendChild(opt);
+      }
+    }
+    const modelInput = document.getElementById('setting-api-model');
+    if (modelInput && !modelInput.value) modelInput.value = json.models[0];
+    show(`✅ ${json.models.length} model terdeteksi dari ${json.baseUrl}. Pilih di kolom Model.`, true);
+  } catch {
+    show('⚠️ Tidak dapat menghubungi server. Coba lagi saat sinyal stabil.', false);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label || 'Deteksi'; }
+  }
+}
+
 function initApiKeyHandlers() {
   const select = document.getElementById('setting-api-provider');
   select?.addEventListener('change', () => {
     refreshApiKeyCustomFields();
     void loadApiKeyStatus();
   });
+  document.getElementById('setting-api-base')?.addEventListener('input', updateApiKeyBaseWarning);
+  document.getElementById('btn-detect-models')?.addEventListener('click', () => void detectApiKeyModels());
   const feedback = document.getElementById('settings-api-feedback');
   const showFb = (text, ok) => {
     if (!feedback) return;
@@ -1512,7 +1574,6 @@ function initApiKeyHandlers() {
       const baseUrl = document.getElementById('setting-api-base')?.value?.trim() || '';
       if (!/^https?:\/\//.test(baseUrl)) return showFb('⚠️ Base URL harus diawali http:// atau https://', false);
       payload.baseUrl = baseUrl;
-      payload.endpoint = document.getElementById('setting-api-endpoint')?.value?.trim() || '/v1';
       payload.model = document.getElementById('setting-api-model')?.value?.trim() || '';
     }
     const label = btn?.textContent;

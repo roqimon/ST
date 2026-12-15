@@ -12,6 +12,8 @@ import {
   readDropinKeys,
   readEnvKeys,
   providerKeys,
+  normalizeCustomBase,
+  parseModelList,
   writeRequest,
   readResult,
   ensureApiKeyTable,
@@ -92,6 +94,27 @@ test('writeRequest + readResult hanya mengembalikan hasil dengan id yang sama', 
   fs.writeFileSync(path.join(dir, 'pending-key.result.json'), JSON.stringify({ id: 'req-1', ok: true }));
   assert.deepEqual(readResult(dir, 'req-1'), { id: 'req-1', ok: true });
   assert.equal(readResult(dir, 'req-2'), null);
+});
+
+test('normalizeCustomBase memakai URL apa adanya dan menambah /v1 hanya untuk host', () => {
+  assert.equal(normalizeCustomBase('https://oni.lio.id/v1'), 'https://oni.lio.id/v1');
+  assert.equal(normalizeCustomBase('https://oni.lio.id/v1/'), 'https://oni.lio.id/v1');
+  assert.equal(normalizeCustomBase('https://api.contoh.id'), 'https://api.contoh.id/v1');
+  assert.equal(normalizeCustomBase('https://api.contoh.id/'), 'https://api.contoh.id/v1');
+  assert.equal(normalizeCustomBase('https://api.contoh.id/openai/v1'), 'https://api.contoh.id/openai/v1');
+  assert.throws(() => normalizeCustomBase('oni.lio.id/v1'), /http/);
+  assert.throws(() => normalizeCustomBase(''), /http/);
+});
+
+test('parseModelList menerima bentuk data/models/array dan membuang duplikat', () => {
+  assert.deepEqual(
+    parseModelList({ object: 'list', data: [{ id: 'a' }, { id: 'b' }, { id: 'a' }] }),
+    ['a', 'b'],
+  );
+  assert.deepEqual(parseModelList({ models: [{ name: 'x' }, 'y'] }), ['x', 'y']);
+  assert.deepEqual(parseModelList(['p', { model: 'q' }]), ['p', 'q']);
+  assert.deepEqual(parseModelList({}), []);
+  assert.deepEqual(parseModelList(null), []);
 });
 
 test('ensureApiKeyTable membuat tabel log tanpa menyimpan key', () => {

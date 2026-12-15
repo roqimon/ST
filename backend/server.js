@@ -28,6 +28,8 @@ import {
   writeRequest,
   readResult,
   ensureApiKeyTable,
+  normalizeCustomBase,
+  parseModelList,
 } from './api-key.js';
 import {
   enqueueDeclarationJob,
@@ -1587,6 +1589,47 @@ app.get('/api/admin/api-key', async (req, res) => {
   res.json({ success: true, providers, active, health, last });
 });
 
+// Deteksi model untuk provider custom: GET {base}/models pakai key yang diketik.
+// Tidak mengubah konfigurasi apa pun, jadi tidak perlu konfirmasi password.
+const apiKeyModelLookups = new Map();
+app.post('/api/admin/api-key/models', async (req, res) => {
+  const user = apiKeyUser(req.authUserId);
+  if (!isApiKeyAdmin(user)) return res.status(403).json({ error: 'Menu kunci API hanya untuk akun admin.' });
+  const now = Date.now();
+  const hits = (apiKeyModelLookups.get(req.authUserId) || []).filter((t) => now - t < 10 * 60 * 1000);
+  if (hits.length >= 30) return res.status(429).json({ error: 'Terlalu banyak permintaan deteksi model. Coba lagi nanti.' });
+  hits.push(now);
+  apiKeyModelLookups.set(req.authUserId, hits);
+
+  let baseUrl;
+  try {
+    baseUrl = normalizeCustomBase(req.body?.baseUrl);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const parsed = parseApiKeys(req.body?.keys, false);
+  if (!parsed.keys.length) return res.status(400).json({ error: 'Isi API key dulu supaya model bisa dibaca.' });
+
+  const started = Date.now();
+  try {
+    const resp = await fetch(`${baseUrl}/models`, {
+      headers: { Authorization: `Bearer ${parsed.keys[0]}`, 'User-Agent': 'curl/8.5.0', Accept: 'application/json' },
+      signal: AbortSignal.timeout(12000),
+    });
+    const body = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      return res.status(400).json({ error: `Endpoint ${baseUrl}/models menjawab HTTP ${resp.status}.`, baseUrl });
+    }
+    const models = parseModelList(body);
+    if (!models.length) {
+      return res.status(400).json({ error: 'Endpoint tidak mengembalikan daftar model. Isi model manual.', baseUrl });
+    }
+    res.json({ success: true, baseUrl, models, ms: Date.now() - started });
+  } catch (err) {
+    res.status(400).json({ error: `Tidak bisa membaca daftar model: ${err.name || err.message}`, baseUrl });
+  }
+});
+
 app.post('/api/admin/api-key', async (req, res) => {
   const user = apiKeyUser(req.authUserId);
   if (!isApiKeyAdmin(user)) return res.status(403).json({ error: 'Menu kunci API hanya untuk akun admin.' });
@@ -1612,11 +1655,12 @@ app.post('/api/admin/api-key', async (req, res) => {
   let baseUrl = '';
   let name = String(req.body?.name || '').trim().slice(0, 60);
   if (provider.kind === 'custom') {
-    baseUrl = String(req.body?.baseUrl || '').trim();
-    if (!/^https?:\/\/\S+$/.test(baseUrl)) {
-      return res.status(400).json({ error: 'Base URL harus diawali http:// atau https://' });
+    try {
+      baseUrl = normalizeCustomBase(req.body?.baseUrl);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
     }
-    name = name || baseUrl.replace(/^https?:\/\//, '').split('/')[0];
+    name = name || new URL(baseUrl).host;
   }
 
   ensureApiKeyTable(db);
@@ -1628,8 +1672,8 @@ app.post('/api/admin/api-key', async (req, res) => {
       keys: parsed.keys,
       source: `aplikasi ST (${user.username || user.bp_login || user.id})`,
       base_url: baseUrl,
-      endpoint: String(req.body?.endpoint || '/v1').trim().slice(0, 120),
-      model: String(req.body?.model || '').trim().slice(0, 120),
+      endpoint: '',
+      model: String(req.body?.model || '').trim().slice(0, 160),
       name,
       requested_at: new Date().toISOString(),
     });

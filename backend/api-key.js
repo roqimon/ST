@@ -98,6 +98,36 @@ export function providerKeys(provider, { dropin, envFile }) {
   return readEnvKeys(envFile, provider.envVar);
 }
 
+// Base URL custom dipakai apa adanya. Kalau user hanya menulis host tanpa path
+// (https://api.contoh.id), tambahkan /v1 supaya endpoint models/chat ketemu.
+export function normalizeCustomBase(raw) {
+  const value = String(raw || '').trim();
+  if (!/^https?:\/\/\S+$/i.test(value)) {
+    throw new Error('Base URL harus diawali http:// atau https://');
+  }
+  const url = new URL(value);
+  url.hash = '';
+  url.search = '';
+  let href = url.href.replace(/\/+$/, '');
+  if (!url.pathname || url.pathname === '/' || url.pathname === '') {
+    href = `${url.origin}/v1`;
+  }
+  return href;
+}
+
+// Provider OpenAI-compatible menjawab /models dengan beberapa bentuk berbeda.
+export function parseModelList(payload) {
+  const raw = Array.isArray(payload)
+    ? payload
+    : (payload?.data || payload?.models || []);
+  const ids = [];
+  for (const item of raw) {
+    const id = typeof item === 'string' ? item : (item?.id || item?.name || item?.model);
+    if (typeof id === 'string' && id.trim() && !ids.includes(id.trim())) ids.push(id.trim());
+  }
+  return ids.slice(0, 200);
+}
+
 export function requestPath(dir) {
   return path.join(dir, 'pending-key.json');
 }
