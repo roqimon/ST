@@ -125,12 +125,15 @@ export async function punchMobileAttendance({
     lat: coords.lat,
     long: coords.lon,
   };
+  const text = normalizeReason(reason).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').slice(0, MAX_REASON_LENGTH);
   if (outsite) {
-    const text = String(reason || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_REASON_LENGTH);
     if (!text) {
       throw apiError('Alasan wajib diisi untuk absen di luar area kantor.', 400, 'OUTSITE_REASON_REQUIRED');
     }
     params.outsite = 'true';
+    params.reason = text;
+  } else if (text) {
+    // Keterangan juga dikirim untuk absen On Site (sama-sama membawa reason).
     params.reason = text;
   }
   return callMobile('do_attendance', params, fetchImpl);
@@ -181,7 +184,7 @@ export async function punchMobileAttendanceWithOutsite({
   fetchImpl = fetch,
 }) {
   const base = { mode, lat, lon, username, password, fetchImpl };
-  const first = await punchMobileAttendance(base);
+  const first = await punchMobileAttendance({ ...base, reason: report });
   if (!normalizeReason(first.reason)) {
     return { data: first, outsiteUsed: false, firstResponse: first };
   }

@@ -16,14 +16,22 @@ test('titik dalam radius 100 m otomatis On Site, walau klien mengirim label Out 
     position: 'Out Site',
     lat: NEAR.lat,
     lon: NEAR.lon,
-    report: 'diabaikan',
+    report: 'Parkir kantor',
     office: OFFICE,
   });
   assert.equal(plan.mode, 'office');
   assert.equal(plan.position, 'On Site');
-  assert.equal(plan.report, '');
+  assert.equal(plan.report, 'Parkir kantor');
   assert.equal(plan.lat, undefined, 'titik manual harus dibuang pada mode kantor');
   assert.ok(plan.distance_m <= 100, String(plan.distance_m));
+});
+
+test('On Site tanpa keterangan ditolak (keterangan wajib juga di dalam area kantor)', () => {
+  const nearMissing = buildAbsenPlan({ position: 'On Site', lat: NEAR.lat, lon: NEAR.lon, report: '', office: OFFICE });
+  assert.equal(nearMissing.code, 'OFFICE_REASON_REQUIRED');
+  assert.ok(nearMissing.distance_m <= 100, String(nearMissing.distance_m));
+  const noPointMissing = buildAbsenPlan({ position: 'On Site', report: '  ', office: OFFICE });
+  assert.equal(noPointMissing.code, 'OFFICE_REASON_REQUIRED');
 });
 
 test('titik di luar radius tanpa keterangan ditolak', () => {
@@ -49,15 +57,17 @@ test('titik di luar radius dengan keterangan jadi Out Site + jarak', () => {
 });
 
 test('radius bisa diatur lewat env (radiusM)', () => {
-  const plan = buildAbsenPlan({ lat: FAR.lat, lon: FAR.lon, report: '', office: OFFICE, radiusM: 2000 });
+  const plan = buildAbsenPlan({ lat: FAR.lat, lon: FAR.lon, report: 'Kunjungan lapangan', office: OFFICE, radiusM: 2000 });
   assert.equal(plan.mode, 'office');
+  assert.equal(plan.report, 'Kunjungan lapangan');
 });
 
 test('tanpa titik: label office tetap On Site (fallback GPS mati)', () => {
   for (const position of [undefined, '', 'On Site', 'onsite', 'office', 'kantor']) {
-    const plan = buildAbsenPlan({ position, office: OFFICE });
+    const plan = buildAbsenPlan({ position, report: 'Aktivitas kantor', office: OFFICE });
     assert.equal(plan.mode, 'office', `position=${position}`);
     assert.equal(plan.position, 'On Site');
+    assert.equal(plan.report, 'Aktivitas kantor');
   }
 });
 

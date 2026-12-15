@@ -72,6 +72,23 @@ test('punchMobileAttendance mengirim mode In/Out dan outsite hanya bila diminta'
   assert.equal(calls[2].params.get('reason'), 'Jobsite PT ABC');
 });
 
+test('keterangan On Site ikut dikirim sebagai reason tanpa outsite', async () => {
+  const { fetchImpl, calls } = makeFetch(() => ({
+    status: 'success',
+    data: { status: '200', result: 'Clock In Success' },
+  }));
+  await punchMobileAttendance({
+    ...CREDS,
+    mode: 'In',
+    lat: -2.934,
+    lon: 104.717,
+    reason: 'Kantor pusat - administrasi',
+    fetchImpl,
+  });
+  assert.equal(calls[0].params.get('outsite'), null);
+  assert.equal(calls[0].params.get('reason'), 'Kantor pusat - administrasi');
+});
+
 test('punchMobileAttendanceWithOutsite mengirim ulang dengan outsite=true saat server minta alasan', async () => {
   const { fetchImpl, calls } = makeFetch((call) => {
     if (call.params.get('act') === 'do_attendance' && call.params.get('outsite') !== 'true') {

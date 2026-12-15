@@ -15652,7 +15652,7 @@ function syncAbsenModeFromPoint(point) {
   absenPunchState.mode = dist <= absenSiteRadiusM ? 'office' : 'jobsite';
   applyAbsenPunchModeUi();
   if (absenPunchState.mode === 'office') {
-    setAbsenLocationBadge('success', 'On Site', `Dalam area kantor · ${formatLocationDistance(dist)} dari titik kantor. Tidak perlu keterangan.`);
+    setAbsenLocationBadge('success', 'On Site', `Dalam area kantor · ${formatLocationDistance(dist)} dari titik kantor. Keterangan wajib diisi.`);
   } else {
     setAbsenLocationBadge('warning', 'Outside', `${formatLocationDistance(dist)} dari kantor (batas ${Math.round(absenSiteRadiusM)} m) · keterangan wajib diisi.`);
   }
@@ -15745,11 +15745,11 @@ function updateAbsenPunchSubmitState() {
   const submit = document.getElementById('absen-punch-submit');
   if (!submit) return;
   if (absenPunchState.busy || absenPunchState.waiting) { submit.disabled = true; return; }
-  if (absenPunchState.mode !== 'jobsite') { submit.disabled = false; return; }
+  const reportOk = readAbsenReportInput().length >= ABSEN_MIN_REPORT;
+  if (absenPunchState.mode !== 'jobsite') { submit.disabled = !reportOk; return; }
   const raw = readAbsenPointInput();
-  const report = readAbsenReportInput();
   const pointOk = Boolean(raw) && (Boolean(parseLocationInput(raw)) || looksLikePlusCode(raw) || /^https?:\/\//i.test(raw));
-  submit.disabled = !(pointOk && report.length >= ABSEN_MIN_REPORT);
+  submit.disabled = !(pointOk && reportOk);
 }
 
 function closeAbsenPunchSheet() {
@@ -15863,6 +15863,12 @@ async function submitAbsenPunch() {
       : null;
     setAbsenPunchStatus(`Mengirim ${label} di luar area kantor${dist == null ? '' : ` (${formatLocationDistance(dist)} dari kantor)`}…`);
   } else {
+    const report = readAbsenReportInput();
+    if (report.length < ABSEN_MIN_REPORT) {
+      setAbsenPunchStatus(`Keterangan wajib diisi minimal ${ABSEN_MIN_REPORT} karakter.`, 'error');
+      return;
+    }
+    payload.report = report;
     // Titik tetap dikirim walau On Site: server yang memutuskan jarak (jangan percaya label klien).
     if (absenCurrentPoint) {
       payload.lat = absenCurrentPoint.lat;

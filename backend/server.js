@@ -2884,7 +2884,7 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       jobsite: punched.outsiteUsed,
       pending_approval: confirmation.pendingApproval,
       distance_m: plan.distance_m ?? null,
-      report: punched.outsiteUsed ? (plan.report || '') : '',
+      report: plan.report || '',
       result: punched.data?.result || '',
       status: after.STATUS,
       time_start: after.TIME_START,

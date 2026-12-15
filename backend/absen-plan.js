@@ -48,19 +48,29 @@ function distanceMeters(aLat, aLon, bLat, bLon) {
   return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-function officeModePlan(distanceM = null) {
+function officeModePlan(distanceM = null, report = '') {
   return {
     mode: 'office',
     position: 'On Site',
-    report: '',
+    report,
     distance_m: distanceM === null ? null : Math.round(distanceM),
   };
+}
+
+function requireReason(reason, code) {
+  if (reason.length < MIN_REPORT_LENGTH) {
+    return {
+      error: `Keterangan wajib diisi minimal ${MIN_REPORT_LENGTH} karakter.`,
+      code,
+    };
+  }
+  return null;
 }
 
 /**
  * @param {{position?:string, lat?:any, lon?:any, report?:string,
  *          office?:{lat:number, lon:number}, radiusM?:number}} input
- * @returns {{mode:'office', position:'On Site', report:'', distance_m:number|null} |
+ * @returns {{mode:'office', position:'On Site', report:string, distance_m:number|null} |
  *           {mode:'jobsite', position:'Out Site', lat:number, lon:number, report:string, distance_m:number|null} |
  *           {error:string, code:string, distance_m?:number}}
  */
@@ -71,14 +81,17 @@ export function buildAbsenPlan({ position, lat, lon, report, office, radiusM } =
     : DEFAULT_SITE_RADIUS_M;
   const point = coerceCoordinatePair(lat, lon);
   const officePoint = office && Number.isFinite(office.lat) && Number.isFinite(office.lon) ? office : null;
+  const reason = normalizeAbsenReport(report);
 
-  // Jalur utama: keputusan diambil dari jarak, bukan dari label mode klien.
+  // Jalur utama: keputusan On Site / Out Site diambil dari JARAK, bukan label
+  // mode klien. Keterangan wajib di KEDUA mode (On Site maupun Out Site).
   if (point && officePoint) {
     const distance = distanceMeters(officePoint.lat, officePoint.lon, point.lat, point.lon);
     if (distance <= radius) {
-      return officeModePlan(distance);
+      const missing = requireReason(reason, 'OFFICE_REASON_REQUIRED');
+      if (missing) return { ...missing, distance_m: Math.round(distance) };
+      return officeModePlan(distance, reason);
     }
-    const reason = normalizeAbsenReport(report);
     if (reason.length < MIN_REPORT_LENGTH) {
       return {
         error: `Titik ${Math.round(distance)} m dari kantor (di luar ${radius} m). Keterangan wajib diisi minimal ${MIN_REPORT_LENGTH} karakter.`,
@@ -97,13 +110,14 @@ export function buildAbsenPlan({ position, lat, lon, report, office, radiusM } =
   }
 
   if (mode === 'office') {
-    return officeModePlan(null);
+    const missing = requireReason(reason, 'OFFICE_REASON_REQUIRED');
+    if (missing) return missing;
+    return officeModePlan(null, reason);
   }
   if (mode === 'jobsite') {
     if (!point) {
       return { error: 'Titik lokasi wajib diisi untuk absen di luar area kantor.', code: 'JOB_SITE_POINT_REQUIRED' };
     }
-    const reason = normalizeAbsenReport(report);
     if (reason.length < MIN_REPORT_LENGTH) {
       return {
         error: `Keterangan wajib diisi minimal ${MIN_REPORT_LENGTH} karakter untuk absen di luar area kantor.`,
