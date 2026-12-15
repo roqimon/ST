@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v143-expzip2';
+const CACHE_NAME = 'st-bp-v144-zoom';
 const APP_SHELL = [
   './',
   './index.html',

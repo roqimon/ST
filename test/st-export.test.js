@@ -194,3 +194,17 @@ test('halaman Pengaturan memuat section Ekspor Deklarasi + pemilih ST', () => {
   assert.match(app, /'X-ST-Session': session\.id/, 'header sesi wajib untuk unduhan');
   assert.match(app, /applyExportStDefaultSelection/, 'bawaan memilih ST yang sedang terbuka');
 });
+
+test('preview nota punya kontrol zoom (pinch, ketuk 2x, tombol)', () => {
+  const app = readSource('public/app.js');
+  assert.match(app, /id="nota-zoom"/);
+  assert.match(app, /id="nota-zoom-img"/);
+  assert.match(app, /id="nota-zoom-in"/);
+  assert.match(app, /id="nota-zoom-out"/);
+  assert.match(app, /id="nota-zoom-reset"/);
+  assert.match(app, /const NOTA_ZOOM_MAX = 4;/, 'batas zoom 4x');
+  assert.match(app, /function initNotaZoom\(\)/, 'zoom dipasang setelah gambar dimuat');
+  assert.match(app, /pointermove/, 'geser gambar saat zoom');
+  assert.match(app, /dblclick/, 'ketuk dua kali untuk zoom');
+  assert.match(app, /initNotaZoom\(\);/, 'dipanggil pada cabang gambar preview');
+});

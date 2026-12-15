@@ -7018,3 +7018,66 @@ html,body,.phone,button,input,textarea,select { font-family:Inter,-apple-system,
 .exp-card-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
 .exp-card-meta > span { flex: 0 0 auto; }
 .exp-card-meta > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+
+/* ===== Zoom preview nota ===== */
+.nota-zoom {
+  position: relative;
+  width: 100%;
+  max-height: 64vh;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #0f172a0a;
+  touch-action: none;
+}
+.nota-zoom img {
+  max-width: 100%;
+  max-height: 64vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, .12);
+  transform-origin: center center;
+  transition: transform .16s ease;
+  will-change: transform;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.nota-zoom img.is-dragging { transition: none; }
+.nota-zoom-hint {
+  position: absolute;
+  right: 8px; bottom: 8px;
+  padding: 3px 8px; border-radius: 999px;
+  background: rgba(15, 23, 42, .62); color: #fff;
+  font-size: 10px; font-weight: 750; letter-spacing: .2px;
+  pointer-events: none;
+  opacity: 0; transition: opacity .2s ease;
+}
+.nota-zoom-hint.is-on { opacity: 1; }
+.nota-zoom-bar {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin-top: 10px;
+}
+.nota-zoom-btn {
+  width: 40px; height: 40px; flex: 0 0 40px;
+  border: 1px solid #e2e8f0; border-radius: 12px;
+  background: #fff; color: #334155;
+  font-size: 19px; font-weight: 800; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; box-shadow: 0 1px 2px rgba(15, 42, 90, .05);
+}
+.nota-zoom-btn:active { background: #f1f5f9; }
+.nota-zoom-btn:disabled { opacity: .4; cursor: default; }
+.nota-zoom-level {
+  min-width: 58px; text-align: center;
+  font-size: 12.5px; font-weight: 850; color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+.nota-zoom-reset {
+  height: 40px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid #e2e8f0; background: #f8fafc; color: #475569;
+  font-size: 12px; font-weight: 800; cursor: pointer;
+}

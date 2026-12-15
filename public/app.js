@@ -114,8 +114,182 @@ async function loadProtectedImage(imgEl, rawUrl) {
 let activeNotaPreviewReqId = 0;
 let activeNotaPreviewBlobUrl = '';
 
+// ===== Zoom preview nota (gambar) =====
+const NOTA_ZOOM_MIN = 1;
+const NOTA_ZOOM_MAX = 4;
+const NOTA_ZOOM_STEP = 1.5;
+let notaZoomState = { scale: 1, x: 0, y: 0, pointers: new Map(), pinchStart: null, lastTapAt: 0, multiGesture: false, moveDist: 0 };
+
+function notaZoomEls() {
+  return {
+    wrap: document.getElementById('nota-zoom'),
+    img: document.getElementById('nota-zoom-img'),
+    level: document.getElementById('nota-zoom-level'),
+    out: document.getElementById('nota-zoom-out'),
+    reset: document.getElementById('nota-zoom-reset'),
+    hint: document.getElementById('nota-zoom-hint'),
+  };
+}
+
+function notaZoomClamp() {
+  const { img } = notaZoomEls();
+  const st = notaZoomState;
+  st.scale = Math.min(NOTA_ZOOM_MAX, Math.max(NOTA_ZOOM_MIN, st.scale));
+  if (!img) return;
+  if (st.scale <= 1.001) {
+    st.scale = 1;
+    st.x = 0;
+    st.y = 0;
+    return;
+  }
+  const w = img.clientWidth || 1;
+  const h = img.clientHeight || 1;
+  const maxX = (w * (st.scale - 1)) / 2;
+  const maxY = (h * (st.scale - 1)) / 2;
+  st.x = Math.min(maxX, Math.max(-maxX, st.x));
+  st.y = Math.min(maxY, Math.max(-maxY, st.y));
+}
+
+function notaZoomApply(animate = true) {
+  const { img, level, out, reset, hint } = notaZoomEls();
+  if (!img) return;
+  notaZoomClamp();
+  img.style.transition = animate ? '' : 'none';
+  img.style.transform = `translate(${notaZoomState.x}px, ${notaZoomState.y}px) scale(${notaZoomState.scale})`;
+  const pct = Math.round(notaZoomState.scale * 100);
+  if (level) level.textContent = `${(pct / 100).toFixed(notaZoomState.scale < 1.25 ? 0 : 1).replace('.', ',')}x`;
+  if (out) out.disabled = notaZoomState.scale <= NOTA_ZOOM_MIN + 0.001;
+  if (reset) reset.disabled = notaZoomState.scale <= 1.001;
+  if (hint) hint.classList.toggle('is-on', notaZoomState.scale > 1.001);
+}
+
+function notaZoomSet(scale, { animate = true } = {}) {
+  notaZoomState.scale = scale;
+  if (scale <= 1.001) {
+    notaZoomState.x = 0;
+    notaZoomState.y = 0;
+  }
+  notaZoomApply(animate);
+}
+
+function notaZoomToggleAt(clientX, clientY) {
+  const { img } = notaZoomEls();
+  if (!img) return;
+  if (notaZoomState.scale > 1.001) {
+    notaZoomSet(1);
+    return;
+  }
+  const rect = img.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const target = 2.5;
+  // Geser titik yang diketuk ke tengah supaya bagian kecil nota langsung terbaca.
+  notaZoomState.x = (cx - clientX) * target;
+  notaZoomState.y = (cy - clientY) * target;
+  notaZoomState.scale = target;
+  notaZoomApply();
+}
+
+function initNotaZoom() {
+  const { wrap, img, out, reset, level } = notaZoomEls();
+  const inBtn = document.getElementById('nota-zoom-in');
+  notaZoomState = { scale: 1, x: 0, y: 0, pointers: new Map(), pinchStart: null, lastTapAt: 0, multiGesture: false, moveDist: 0 };
+  if (!img || !wrap) return;
+  notaZoomApply(false);
+
+  inBtn?.addEventListener('click', () => notaZoomSet(notaZoomState.scale * NOTA_ZOOM_STEP));
+  out?.addEventListener('click', () => notaZoomSet(notaZoomState.scale / NOTA_ZOOM_STEP));
+  reset?.addEventListener('click', () => notaZoomSet(1));
+  if (level) level.textContent = '1x';
+
+  const dist = () => {
+    const pts = Array.from(notaZoomState.pointers.values());
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  };
+
+  wrap.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    try { wrap.setPointerCapture?.(event.pointerId); } catch { /* pointer sintetis / sudah lepas */ }
+    notaZoomState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    img.classList.add('is-dragging');
+    if (notaZoomState.pointers.size === 2) {
+      notaZoomState.pinchStart = { dist: dist(), scale: notaZoomState.scale };
+      notaZoomState.multiGesture = true;
+    }
+  });
+
+  wrap.addEventListener('pointermove', (event) => {
+    const prev = notaZoomState.pointers.get(event.pointerId);
+    if (!prev) return;
+    const next = { x: event.clientX, y: event.clientY };
+    notaZoomState.pointers.set(event.pointerId, next);
+
+    if (notaZoomState.pointers.size >= 2 && notaZoomState.pinchStart) {
+      const d = dist();
+      if (d > 0) {
+        notaZoomState.scale = (notaZoomState.pinchStart.scale * d) / notaZoomState.pinchStart.dist;
+        notaZoomApply(false);
+      }
+      return;
+    }
+    if (notaZoomState.scale > 1.001) {
+      notaZoomState.x += next.x - prev.x;
+      notaZoomState.y += next.y - prev.y;
+      notaZoomState.moveDist += Math.hypot(next.x - prev.x, next.y - prev.y);
+      notaZoomApply(false);
+    }
+  });
+
+  const endPointer = (event) => {
+    if (!notaZoomState.pointers.has(event.pointerId)) return;
+    notaZoomState.pointers.delete(event.pointerId);
+    if (notaZoomState.pointers.size < 2) notaZoomState.pinchStart = null;
+    if (notaZoomState.pointers.size === 0) {
+      img.classList.remove('is-dragging');
+      notaZoomState.lastMoveDist = notaZoomState.moveDist;
+      notaZoomState.moveDist = 0;
+      notaZoomApply();
+      // Cubit selalu menghasilkan dua pointerup berdekatan; jangan dibaca
+      // sebagai ketukan dua kali.
+      if (notaZoomState.multiGesture) {
+        setTimeout(() => { notaZoomState.multiGesture = false; }, 350);
+      }
+    }
+  };
+  wrap.addEventListener('pointerup', endPointer);
+  wrap.addEventListener('pointercancel', endPointer);
+  wrap.addEventListener('pointerleave', endPointer);
+
+  // Ketuk dua kali (mouse) dan dua ketukan cepat (sentuh) untuk zoom cepat.
+  wrap.addEventListener('dblclick', (event) => {
+    event.preventDefault();
+    notaZoomToggleAt(event.clientX, event.clientY);
+  });
+  wrap.addEventListener('pointerup', (event) => {
+    if (event.pointerType === 'mouse') return;
+    if (notaZoomState.multiGesture || (notaZoomState.lastMoveDist || 0) > 8) return;
+    const now = Date.now();
+    if (now - notaZoomState.lastTapAt < 300) {
+      notaZoomState.lastTapAt = 0;
+      notaZoomToggleAt(event.clientX, event.clientY);
+    } else {
+      notaZoomState.lastTapAt = now;
+    }
+  });
+
+  wrap.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    notaZoomSet(notaZoomState.scale * (event.deltaY < 0 ? 1.12 : 0.89), { animate: false });
+  }, { passive: false });
+
+  window.addEventListener('resize', () => notaZoomApply(false));
+}
+
 function resetNotaPreviewModal() {
   activeNotaPreviewReqId += 1;
+  notaZoomState = { scale: 1, x: 0, y: 0, pointers: new Map(), pinchStart: null, lastTapAt: 0, multiGesture: false, moveDist: 0 };
   if (activeNotaPreviewBlobUrl) {
     URL.revokeObjectURL(activeNotaPreviewBlobUrl);
     activeNotaPreviewBlobUrl = '';
@@ -172,7 +346,19 @@ async function openProtectedUploadPreview(rawUrl) {
         <a href="${blobUrl}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center;">Buka PDF</a>
         <a href="${blobUrl}" download="${escapeHtml(fileName)}" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center; width:auto; padding:10px 16px;">Unduh PDF</a>`;
     } else {
-      bodyEl.innerHTML = `<img src="${blobUrl}" alt="${escapeHtml(fileName)}" style="max-width:100%; max-height:64vh; width:auto; height:auto; object-fit:contain; border-radius:10px; box-shadow:0 4px 18px rgba(15,23,42,0.12);" />`;
+      bodyEl.innerHTML = `
+        <div class="nota-zoom" id="nota-zoom">
+          <img id="nota-zoom-img" src="${blobUrl}" alt="${escapeHtml(fileName)}" draggable="false" />
+          <span class="nota-zoom-hint" id="nota-zoom-hint">Geser untuk melihat bagian lain</span>
+        </div>
+        <div class="nota-zoom-bar">
+          <button type="button" class="nota-zoom-btn" id="nota-zoom-out" aria-label="Perkecil">&minus;</button>
+          <span class="nota-zoom-level" id="nota-zoom-level">1x</span>
+          <button type="button" class="nota-zoom-btn" id="nota-zoom-in" aria-label="Perbesar">+</button>
+          <button type="button" class="nota-zoom-reset" id="nota-zoom-reset">Reset</button>
+        </div>
+        <div style="margin-top:6px; font-size:10.5px; color:#94a3b8; font-weight:650; text-align:center;">Cubit atau ketuk dua kali gambar untuk zoom (maks 4x)</div>`;
+      initNotaZoom();
       actionsEl.innerHTML = `
         <button type="button" class="btn-secondary" data-action="close-modal" data-arg="modal-nota-preview">Tutup</button>
         <a href="${blobUrl}" download="${escapeHtml(fileName)}" class="btn-primary" style="text-decoration:none; display:inline-flex; align-items:center; justify-content:center; width:auto; padding:10px 16px;">Unduh Nota</a>`;
