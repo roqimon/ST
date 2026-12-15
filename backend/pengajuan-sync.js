@@ -14,8 +14,14 @@ import { db } from './db.js';
  * lokasi, uang muka, catatan) tetap dipertahankan.
  */
 export function upsertPengajuanFromEss(userId, pengajuanList) {
-  const summary = { inserted: 0, updated: 0, adopted: 0, merged: 0 };
-  if (!Array.isArray(pengajuanList) || pengajuanList.length === 0) return summary;
+  const summary = { inserted: 0, updated: 0, adopted: 0, merged: 0, swept: 0 };
+  if (!Array.isArray(pengajuanList) || pengajuanList.length === 0) {
+    summary.swept = reconcileLocalDuplicates(userId);
+    if (summary.swept > 0) {
+      console.warn(`[PengajuanSync] user ${userId}: ${summary.swept} baris lokal dobel dibereskan (sweep)`);
+    }
+    return summary;
+  }
 
   const checkEssStmt = db.prepare(
     "SELECT id FROM pengajuan_st WHERE user_id = ? AND st_number = ? AND source = 'BP_ESS'"
@@ -185,5 +191,71 @@ export function upsertPengajuanFromEss(userId, pengajuanList) {
     summary.inserted++;
   }
 
+  // Penjaga terakhir: bila masih ada baris LOCAL terkirim yang menduplikasi baris ESS
+  // (apa pun jalur sync-nya), gabungkan ke baris ESS lalu hapus baris lokalnya.
+  summary.swept = reconcileLocalDuplicates(userId);
+
+  if (summary.adopted > 0 || summary.merged > 0 || summary.swept > 0) {
+    console.warn(`[PengajuanSync] user ${userId}: duplikat lokal dibereskan (adopted=${summary.adopted}, merged=${summary.merged}, swept=${summary.swept})`);
+  }
+  if (summary.inserted || summary.updated || summary.adopted || summary.merged || summary.swept) {
+    console.log(`[PengajuanSync] user ${userId}: inserted=${summary.inserted} updated=${summary.updated} adopted=${summary.adopted} merged=${summary.merged} swept=${summary.swept}`);
+  }
   return summary;
+}
+
+/**
+ * Sapu baris LOCAL berstatus PENDING tanpa nomor ST yang periodenya sama dengan
+ * baris BP_ESS milik user yang sama: pindahkan field lokal yang belum ada lalu hapus.
+ * Dua baris BP_ESS berbeda nomor ST sengaja TIDAK disentuh (bisa pengajuan ulang).
+ */
+export function reconcileLocalDuplicates(userId) {
+  const locals = db.prepare(`
+    SELECT id, pemohon, nrp, dept, customer, lokasi, wo_number, advance_money, notes,
+           extra_fields_json, start_date, end_date, keperluan
+    FROM pengajuan_st
+    WHERE user_id = ?
+      AND COALESCE(source, 'LOCAL') = 'LOCAL'
+      AND status = 'PENDING'
+      AND COALESCE(st_number, '') = ''
+  `).all(userId);
+  if (locals.length === 0) return 0;
+
+  const findEss = db.prepare(`
+    SELECT id FROM pengajuan_st
+    WHERE user_id = ? AND source = 'BP_ESS'
+      AND start_date = ? AND end_date = ?
+      AND lower(trim(COALESCE(keperluan, ''))) = lower(trim(?))
+    ORDER BY id DESC LIMIT 1
+  `);
+  const mergeInto = db.prepare(`
+    UPDATE pengajuan_st
+    SET pemohon = COALESCE(NULLIF(pemohon, ''), ?),
+        nrp = COALESCE(NULLIF(nrp, ''), ?),
+        dept = COALESCE(NULLIF(dept, ''), ?),
+        customer = COALESCE(NULLIF(customer, ''), ?),
+        lokasi = COALESCE(NULLIF(lokasi, ''), ?),
+        wo_number = COALESCE(NULLIF(wo_number, ''), ?),
+        advance_money = CASE WHEN COALESCE(advance_money, 0) = 0 THEN ? ELSE advance_money END,
+        notes = COALESCE(NULLIF(notes, ''), ?),
+        extra_fields_json = COALESCE(extra_fields_json, ?),
+        updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `);
+  const delLocal = db.prepare('DELETE FROM pengajuan_st WHERE id = ?');
+
+  let removed = 0;
+  for (const l of locals) {
+    const ess = findEss.get(userId, l.start_date, l.end_date, l.keperluan || 'Dinas Lapangan');
+    if (!ess) continue;
+    mergeInto.run(
+      l.pemohon || '', l.nrp || '', l.dept || '',
+      l.customer || '', l.lokasi || '', l.wo_number || '',
+      Number(l.advance_money) || 0, l.notes || '', l.extra_fields_json || null,
+      ess.id
+    );
+    delLocal.run(l.id);
+    removed++;
+  }
+  return removed;
 }

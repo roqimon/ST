@@ -306,4 +306,33 @@ test('scan nota: nominal bertitik & tanggal DD-MM-YYYY dinormalisasi, multi-hala
   assert.equal((await scanWith()).label, null);
   AI_REPLY.label = null;
   assert.equal((await scanWith()).label, null);
+
+  // 19. Hotel 1 malam: kwitansi tercetak di tanggal check-out (09), menginap 08.
+  //     Tanggal pembebanan harus check-in (08), bukan tanggal cetak.
+  AI_REPLY.category = 'Hotel';
+  AI_REPLY.receiptDate = '09-12-2026';
+  AI_REPLY.checkIn = '08-12-2026';
+  AI_REPLY.checkOut = '09-12-2026';
+  AI_REPLY.nights = 1;
+  const oneNight = await scanWith();
+  assert.equal(oneNight.checkIn, '2026-12-08');
+  assert.equal(oneNight.receiptDate, '2026-12-08', 'satu malam dibebankan di tanggal check-in');
+  assert.equal(oneNight.nights, null, 'jumlah malam tetap tidak dipaksa untuk 1 malam');
+
+  // 19b. Model tidak mengirim checkIn tapi mencetak check-out + "1 malam".
+  AI_REPLY.checkIn = null;
+  AI_REPLY.checkOut = '09-12-2026';
+  AI_REPLY.nights = 1;
+  const oneNightDerived = await scanWith();
+  assert.equal(oneNightDerived.checkIn, '2026-12-08', 'check-in diturunkan dari check-out - 1 malam');
+  assert.equal(oneNightDerived.receiptDate, '2026-12-08');
+
+  // 19c. Nota non-penginapan tidak boleh ikut bergeser walau model mengirim checkIn/checkOut.
+  AI_REPLY.category = 'Taxi';
+  AI_REPLY.receiptDate = '03-12-2026';
+  AI_REPLY.checkIn = '05-12-2026';
+  AI_REPLY.checkOut = '06-12-2026';
+  AI_REPLY.nights = null;
+  const taxiNotStay = await scanWith();
+  assert.equal(taxiNotStay.receiptDate, '2026-12-03', 'hanya kategori Hotel yang digeser ke check-in');
 });

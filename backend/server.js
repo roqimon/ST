@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 import { execFile } from 'child_process';
 import { db, initDatabase, checkpointWal } from './db.js';
 import { upsertPengajuanFromEss } from './pengajuan-sync.js';
+import { upsertLemburFromBp } from './lembur-sync.js';
 import { encryptSecret, decryptSecret } from './crypto-utils.js';
 import { resolveUpdRates, saveUserRates, clearUserRates, saveRates, clearRates, parseRatePair } from './upd-rates.js';
 import { getBpUpdRates, WILAYAH_LABELS, ACTIVITY_LABELS } from './bp-upd-rates.js';
@@ -2896,76 +2897,9 @@ app.post('/api/bp/absen/punch', async (req, res) => {
 
 function upsertBpLemburHistory(userId, splList) {
   if (!Array.isArray(splList) || splList.length === 0) return 0;
-
-  const findExisting = db.prepare(`
-    SELECT id FROM lembur_requests
-    WHERE user_id = ? AND source = 'BP_ESS' AND ess_lembur_id = ?
-    LIMIT 1
-  `);
-  const insertReq = db.prepare(`
-    INSERT INTO lembur_requests (
-      user_id, periode, title, status, raw_status, source,
-      ess_lembur_id, no_registrasi, total_jam, total_faktor, updated_at
-    ) VALUES (?, ?, ?, ?, ?, 'BP_ESS', ?, ?, ?, ?, CURRENT_TIMESTAMP)
-  `);
-  const updateReq = db.prepare(`
-    UPDATE lembur_requests
-    SET periode = ?, title = ?, status = ?, raw_status = ?, no_registrasi = ?, bp_owner_verified = 1,
-        total_jam = ?, total_faktor = ?, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `);
-
   db.exec('BEGIN IMMEDIATE;');
   try {
-    for (const spl of splList) {
-      const existing = findExisting.get(userId, spl.ess_lembur_id);
-      const title = `${spl.no_registrasi} (${spl.items?.length || 0} hari)`;
-      let lemburId = existing?.id;
-      if (lemburId) {
-        updateReq.run(
-          spl.periode || '',
-          title,
-          spl.status || 'PENDING',
-          spl.raw_status || '',
-          spl.no_registrasi || '',
-          Number(spl.total_jam || 0),
-          Number(spl.total_faktor || 0),
-          lemburId
-        );
-      } else {
-        const info = insertReq.run(
-          userId,
-          spl.periode || '',
-          title,
-          spl.status || 'PENDING',
-          spl.raw_status || '',
-          spl.ess_lembur_id,
-          spl.no_registrasi || '',
-          Number(spl.total_jam || 0),
-          Number(spl.total_faktor || 0)
-        );
-        lemburId = Number(info.lastInsertRowid);
-      }
-
-      const normalizedItems = (spl.items || []).map((it) => {
-        const [sh = '00', sm = '00'] = String(it.start_time || '00:00').split(':');
-        const [eh = '00', em = '00'] = String(it.end_time || '00:00').split(':');
-        const mins = Math.max(0, (Number(eh) * 60 + Number(em)) - (Number(sh) * 60 + Number(sm)));
-        return {
-          work_date: it.work_date,
-          day_name: it.day_name || '',
-          keterangan: it.keterangan || 'Hari Kerja',
-          start_time: it.start_time,
-          end_time: it.end_time,
-          duration_minutes: mins,
-          wo_number: '',
-          keperluan: it.keperluan || 'Lembur BP NET',
-          source_clock_in: '',
-          source_clock_out: '',
-        };
-      });
-      replaceLemburItems(lemburId, userId, normalizedItems);
-    }
+    upsertLemburFromBp(userId, splList);
     db.exec('COMMIT;');
   } catch (err) {
     try { db.exec('ROLLBACK;'); } catch {}
@@ -4142,14 +4076,17 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       // tanggal kwitansi = check-out. Bila model tidak mengirim checkIn, turunkan
       // dari check-out dikurangi jumlah malam tercetak — jangan pakai tanggal cetak,
       // karena pembagiannya bergeser ke tanggal setelah check-out.
-      const derivedCheckIn = checkOut && receiptDate === checkOut
-        && Number.isSafeInteger(printedNights) && printedNights > 1 && printedNights <= 60
+      const isLodging = category === 'Hotel';
+      const derivedCheckIn = isLodging && checkOut && receiptDate === checkOut
+        && Number.isSafeInteger(printedNights) && printedNights >= 1 && printedNights <= 60
         ? shiftIsoDays(checkOut, -printedNights)
         : null;
       const checkIn = normalizeReceiptDate(parsed?.checkIn) || derivedCheckIn;
       const nights = normalizeReceiptNights(printedNights, checkIn || receiptDate, checkOut);
       // Nota N malam dibebankan mulai malam pertama (check-in), bukan tanggal kwitansi.
-      const stayDate = nights > 1 && checkIn ? checkIn : receiptDate;
+      // Nota penginapan 1 malam juga: kwitansi tercetak di tanggal check-out.
+      const hasStayRange = Boolean(isLodging && checkIn && checkOut && checkOut > checkIn);
+      const stayDate = (nights > 1 || hasStayRange) && checkIn ? checkIn : receiptDate;
 
       return {
         total,

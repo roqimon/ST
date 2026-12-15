@@ -6697,7 +6697,10 @@ function setupEventListeners() {
         if (result.total) break;
       }
 
-      const { total, category, date, label } = result || { total: null, category: null, date: null, label: null };
+      const scanResult = result || { total: null, category: null, date: null, checkIn: null, label: null };
+      const { total, category, label } = scanResult;
+      // Nota penginapan 1 malam: tanggal kwitansi = check-out, jadi pakai check-in.
+      const date = scanResult.checkIn || scanResult.date;
       const amountMissing = result ? result.hasAmount === false : false;
       // Dua model sama-sama meragukan tanggal/nominal: beri tanda cek manual.
       const reviewHint = result?.needsReview
@@ -16215,6 +16218,9 @@ function renderLemburReadyCards() {
     const earlyMinStart = (!isHol && row.min_start_time && lemburTimeToMinutes(row.min_start_time) < lemburTimeToMinutes(defaultWorkStart))
       ? row.min_start_time
       : '';
+    // Jam mulai paling awal yang diizinkan (hasil kompensasi absen): tampil sebagai
+    // tombol; sekali diklik, Jam Mulai langsung terisi jam tersebut.
+    const showEarlyMinBtn = Boolean(earlyMinStart) && row.start_time !== earlyMinStart;
     return `
       <div class="${cardCls}">
         <div class="lembur-card-head">
@@ -16241,7 +16247,7 @@ function renderLemburReadyCards() {
               <input type="date" class="lembur-row-date" data-idx="${idx}" value="${escapeHtml(row.work_date || '')}" />
             </div>` : ''}
           <div class="lembur-time-box">
-            <label>Jam Mulai${row.source_clock_in ? ` (${escapeHtml(row.source_clock_in)})` : ''}${earlyMinStart ? ` <span class="lembur-early-min-hint">${escapeHtml(earlyMinStart)}</span>` : ''}</label>
+            <label>Jam Mulai${row.source_clock_in ? ` (${escapeHtml(row.source_clock_in)})` : ''}${showEarlyMinBtn ? ` <button type="button" class="lembur-early-min-hint btn-lembur-early-min" data-idx="${idx}" data-time="${escapeHtml(earlyMinStart)}" title="Pakai jam mulai ${escapeHtml(earlyMinStart)}">${escapeHtml(earlyMinStart)}</button>` : ''}</label>
             <input type="text" inputmode="numeric" maxlength="5" placeholder="17:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" class="lembur-row-start" data-idx="${idx}" value="${escapeHtml(row.start_time || '')}" />
           </div>
           <div class="lembur-time-box">
@@ -16341,6 +16347,16 @@ function renderLemburReadyCards() {
   container.querySelectorAll('.btn-lembur-pick-wo').forEach((btn) => {
     btn.addEventListener('click', () => {
       openWoPickerFor(`lembur-row-${Number(btn.dataset.idx)}`);
+    });
+  });
+  container.querySelectorAll('.btn-lembur-early-min').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.idx);
+      const row = lemburEditorRows[idx];
+      const time = btn.dataset.time || '';
+      if (!row || !normalizeLemburTime24(time)) return;
+      row.start_time = normalizeLemburTime24(time);
+      renderLemburReadyCards();
     });
   });
   container.querySelectorAll('.btn-lembur-quick-wo').forEach((btn) => {

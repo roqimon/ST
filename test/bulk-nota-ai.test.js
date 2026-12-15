@@ -56,7 +56,8 @@ test('nota N malam: tanggal = check-in + (N-1) hari, bukan N+1', () => {
 
 test('keterangan otomatis: Catat Cepat mengisi kolom Keterangan dari nota', () => {
   const body = sliceBetween(appJs, 'const analyzeReceiptWithAI = async (file', '// Peringatan dini: setelah AI selesai membaca');
-  assert.match(body, /const \{ total, category, date, label \} = result/, 'label harus ikut dibaca');
+  assert.match(body, /const \{ total, category, label \} = scanResult/, 'label harus ikut dibaca');
+  assert.match(body, /const date = scanResult\.checkIn \|\| scanResult\.date/, 'hotel 1 malam memakai tanggal check-in');
   assert.match(body, /camNotesEl\.value = label/, 'kolom keterangan diisi otomatis');
   assert.match(body, /cameraUserTouched\.notes/, 'tulisan user tidak boleh ditimpa');
 });

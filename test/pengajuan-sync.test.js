@@ -48,7 +48,7 @@ test('pengajuan LOCAL terkirim diadopsi baris ESS; ESS baru di-insert; draft lok
     status: 'PENDING',
   };
 
-  assert.deepEqual(upsertPengajuanFromEss(3, [essItem]), { inserted: 0, updated: 0, adopted: 1, merged: 0 });
+  assert.deepEqual(upsertPengajuanFromEss(3, [essItem]), { inserted: 0, updated: 0, adopted: 1, merged: 0, swept: 0 });
 
   const rows = db.prepare('SELECT * FROM pengajuan_st WHERE user_id = 3').all();
   assert.equal(rows.length, 1);
@@ -63,7 +63,7 @@ test('pengajuan LOCAL terkirim diadopsi baris ESS; ESS baru di-insert; draft lok
   // Sync berikutnya dengan item ESS yang sama: update di tempat, tetap satu baris.
   assert.deepEqual(
     upsertPengajuanFromEss(3, [{ ...essItem, raw_status: 'AUTHOR -> SPV/SECT HEAD (APPROVED)' }]),
-    { inserted: 0, updated: 1, adopted: 0, merged: 0 }
+    { inserted: 0, updated: 1, adopted: 0, merged: 0, swept: 0 }
   );
   assert.equal(db.prepare('SELECT COUNT(*) c FROM pengajuan_st WHERE user_id = 3').get().c, 1);
   // Sync berikutnya mengirim customer '' dari ESS — data lokal tidak boleh terhapus.
@@ -88,7 +88,7 @@ test('pengajuan LOCAL terkirim diadopsi baris ESS; ESS baru di-insert; draft lok
     keperluan: 'T/S KG15 PT Astra Internasional', customer: '', lokasi: '',
     raw_status: 'AUTHOR -> SPV/SECT HEAD (NEED CONFIRMATION)', status: 'PENDING',
   };
-  assert.deepEqual(upsertPengajuanFromEss(4, [essItem2]), { inserted: 1, updated: 0, adopted: 0, merged: 0 });
+  assert.deepEqual(upsertPengajuanFromEss(4, [essItem2]), { inserted: 1, updated: 0, adopted: 0, merged: 0, swept: 0 });
 
   const rows2 = db.prepare('SELECT status, source, st_number FROM pengajuan_st WHERE user_id = 4 ORDER BY id').all();
   assert.equal(rows2.length, 2);
@@ -120,11 +120,35 @@ test('pengajuan LOCAL terkirim diadopsi baris ESS; ESS baru di-insert; draft lok
     start_date: '2026-12-21', end_date: '2026-12-23', keperluan: 'Dinas Uji', customer: '', lokasi: '',
     raw_status: 'AUTHOR -> SPV/SECT HEAD (NEED CONFIRMATION)', status: 'PENDING',
   };
-  assert.deepEqual(upsertPengajuanFromEss(5, [essItem3]), { inserted: 0, updated: 1, adopted: 0, merged: 1 });
+  assert.deepEqual(upsertPengajuanFromEss(5, [essItem3]), { inserted: 0, updated: 1, adopted: 0, merged: 1, swept: 0 });
   const rows3 = db.prepare('SELECT * FROM pengajuan_st WHERE user_id = 5').all();
   assert.equal(rows3.length, 1);
   assert.equal(rows3[0].st_number, 'BP/HC/PST/12/26/10222');
   assert.equal(rows3[0].customer, 'PT Uji');
   assert.equal(rows3[0].advance_money, 250000);
   assert.equal(rows3[0].notes, 'catatan lokal');
+
+  // --- Kasus 4: penjaga akhir (sweep) — baris LOCAL dobel yang tertinggal tetap dibereskan
+  //     walau daftar ESS yang masuk kosong.
+  db.prepare("INSERT INTO users (id, username, fullname, bp_login, nrp) VALUES (6, '00604', 'USER EMPAT', '00604', '30114101')").run();
+  db.prepare(`
+    INSERT INTO pengajuan_st (
+      user_id, st_number, ess_pengajuan_id, pemohon, nrp, start_date, end_date, keperluan,
+      raw_status, status, source
+    ) VALUES (6, 'BP/HC/PST/12/26/10333', 4400, 'USER EMPAT', '30114101', '2026-12-27', '2026-12-28',
+      'Dinas Sweep', 'AUTHOR -> SPV/SECT HEAD (NEED CONFIRMATION)', 'PENDING', 'BP_ESS')
+  `).run();
+  db.prepare(`
+    INSERT INTO pengajuan_st (
+      user_id, st_number, pemohon, nrp, start_date, end_date, keperluan, customer, advance_money,
+      raw_status, status, source
+    ) VALUES (6, '', 'USER EMPAT', '30114101', '2026-12-27', '2026-12-28', 'Dinas Sweep', 'PT Sweep', 99000,
+      'Submitted ke Bitrix (Menunggu Approval)', 'PENDING', 'LOCAL')
+  `).run();
+  assert.deepEqual(upsertPengajuanFromEss(6, []), { inserted: 0, updated: 0, adopted: 0, merged: 0, swept: 1 });
+  const rows4 = db.prepare('SELECT * FROM pengajuan_st WHERE user_id = 6').all();
+  assert.equal(rows4.length, 1);
+  assert.equal(rows4[0].source, 'BP_ESS');
+  assert.equal(rows4[0].customer, 'PT Sweep');
+  assert.equal(rows4[0].advance_money, 99000);
 });

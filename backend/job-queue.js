@@ -2,6 +2,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
 import { upsertPengajuanFromEss } from './pengajuan-sync.js';
+import { reconcileLocalLemburDuplicates } from './lembur-sync.js';
 import { encryptSecret, decryptSecret } from './crypto-utils.js';
 import { runBitrixAutofill, runBitrixPengajuanAutofill, runBitrixLemburAutofill } from './bitrix-autofill.js';
 import { broadcastUserEvent } from './realtime-sync.js';
@@ -143,30 +144,39 @@ async function verifyLemburAfterSubmit(userId, lemburId, noRegistrasi) {
   }
 
   if (matched) {
-    db.prepare(`
-      UPDATE lembur_requests
-      SET ess_lembur_id = COALESCE(?, ess_lembur_id),
-          no_registrasi = COALESCE(NULLIF(?, ''), no_registrasi),
-          periode = COALESCE(NULLIF(?, ''), periode),
-          status = ?,
-          raw_status = COALESCE(NULLIF(?, ''), raw_status),
-          total_jam = CASE WHEN ? > 0 THEN ? ELSE total_jam END,
-          total_faktor = CASE WHEN ? > 0 THEN ? ELSE total_faktor END,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND user_id = ?
-    `).run(
-      matched.ess_lembur_id || null,
-      matched.no_registrasi || '',
-      matched.periode || '',
-      matched.status || 'PENDING',
-      matched.raw_status || '',
-      Number(matched.total_jam || 0),
-      Number(matched.total_jam || 0),
-      Number(matched.total_faktor || 0),
-      Number(matched.total_faktor || 0),
-      lemburId,
-      userId
-    );
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.prepare(`
+        UPDATE lembur_requests
+        SET ess_lembur_id = COALESCE(?, ess_lembur_id),
+            no_registrasi = COALESCE(NULLIF(?, ''), no_registrasi),
+            periode = COALESCE(NULLIF(?, ''), periode),
+            status = ?,
+            raw_status = COALESCE(NULLIF(?, ''), raw_status),
+            total_jam = CASE WHEN ? > 0 THEN ? ELSE total_jam END,
+            total_faktor = CASE WHEN ? > 0 THEN ? ELSE total_faktor END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND user_id = ?
+      `).run(
+        matched.ess_lembur_id || null,
+        matched.no_registrasi || '',
+        matched.periode || '',
+        matched.status || 'PENDING',
+        matched.raw_status || '',
+        Number(matched.total_jam || 0),
+        Number(matched.total_jam || 0),
+        Number(matched.total_faktor || 0),
+        Number(matched.total_faktor || 0),
+        lemburId,
+        userId
+      );
+      // Bila sync BP sudah lebih dulu membuat baris BP_ESS untuk SPL ini, gabungkan.
+      reconcileLocalLemburDuplicates(userId);
+      db.exec('COMMIT;');
+    } catch (err) {
+      try { db.exec('ROLLBACK;'); } catch {}
+      throw err;
+    }
   }
 
   broadcastUserEvent(userId, 'sync_update', {
