@@ -5,6 +5,74 @@ import path from 'node:path';
 import { buildXlsx, STYLE } from './xlsx-lite.js';
 import { ZipStreamWriter } from './zip-lite.js';
 
+// Kolom lembar "Deklarasi" mengikuti contoh deklarasi BP bulanan milik user:
+// Tanggal | UPD | Hotel (Hotel, Laundry) | Tiket (Tiket, Wrapping) |
+// Taxi (Cuci Mobil, Taxi, TOL, Parkir) | Fuel | Keterangan | No WO | TOTAL
+const DEKLARASI_COLUMNS = [
+  { key: 'upd', label: 'UPD', group: null },
+  { key: 'hotel', label: 'Hotel', group: 'Hotel' },
+  { key: 'laundry', label: 'Laundry', group: 'Hotel' },
+  { key: 'tiket', label: 'Tiket', group: 'Tiket' },
+  { key: 'wrapping', label: 'Wrapping', group: 'Tiket' },
+  { key: 'cuci', label: 'Cuci Mobil', group: 'Taxi' },
+  { key: 'taxi', label: 'Taxi', group: 'Taxi' },
+  { key: 'tol', label: 'TOL', group: 'Taxi' },
+  { key: 'parkir', label: 'Parkir', group: 'Taxi' },
+  { key: 'fuel', label: 'Fuel', group: null },
+];
+
+// Sub-kolom hanya diisi bila keterangan nota memang label singkat itu
+// ("Tol", "Parkir", "Cuci Mobil", "Laundry", "Wrapping"); keterangan berupa
+// uraian pekerjaan panjang tidak boleh memindahkan nominal.
+export function deklarasiColumnFor(row) {
+  const category = String(row?.category || '').trim().toLowerCase();
+  const rawLabel = String(row?.keterangan || '').trim().toLowerCase().replace(/[.!:,]+$/, '');
+  const label = rawLabel.length <= 20 ? rawLabel : '';
+  if (category.includes('upah perjalanan dinas') || category.includes('upd') || category === 'upah') return 'upd';
+  if (category.includes('hotel')) return label === 'laundry' ? 'laundry' : 'hotel';
+  if (category.includes('ticket') || category.includes('tiket')) return label === 'wrapping' ? 'wrapping' : 'tiket';
+  if (category.includes('taxi')) {
+    if (label === 'tol') return 'tol';
+    if (label === 'parkir') return 'parkir';
+    if (label === 'cuci mobil' || label === 'carwash' || label === 'cuci') return 'cuci';
+    return 'taxi';
+  }
+  if (category.includes('fuel') || category.includes('bbm')) return 'fuel';
+  return null;
+}
+
+function colLetterOf(index) {
+  let n = index + 1;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function shiftIso(iso, days) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return iso;
+  const utc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) + days * 86400000;
+  return new Date(utc).toISOString().slice(0, 10);
+}
+
+// Semua tanggal antara start..end + tanggal rencana/pengeluaran di luar rentang.
+function deklarasiDates(data) {
+  const dates = new Set();
+  for (const p of data.plans || []) if (p.date) dates.add(String(p.date).slice(0, 10));
+  for (const r of data.rows || []) if (r.date) dates.add(String(r.date).slice(0, 10));
+  let start = String(data.st?.start_date || '').slice(0, 10);
+  const end = String(data.st?.end_date || '').slice(0, 10);
+  if (start && end && start <= end) {
+    let guard = 0;
+    for (let d = start; d <= end && guard < 400; d = shiftIso(d, 1), guard += 1) dates.add(d);
+  }
+  return Array.from(dates).filter(Boolean).sort();
+}
+
 export const MAX_EXPORT_STS = 20;
 export const MAX_TOTAL_BYTES = 900 * 1024 * 1024;
 
@@ -101,13 +169,16 @@ export function collectStExport(db, userId, stId, { uploadDir, isStFinished, wit
     planned: false,
   }));
 
+  // Rencana harian dipakai lembar Deklarasi (keterangan + No WO per tanggal)
+  // dan untuk menambahkan UPD yang belum tercatat sebagai pengeluaran.
+  const plans = db
+    .prepare('SELECT date, wo_number, job_description, upd_amount FROM daily_plans WHERE st_id = ? ORDER BY date ASC')
+    .all(stId);
+
   // ST yang belum selesai: UPD dari rencana harian yang belum tercatat sebagai
   // pengeluaran ikut diekspor, sama seperti /api/st/:id/export-csv.
   if (typeof isStFinished === 'function' && !isStFinished(st)) {
     const updDates = new Set(rows.filter(isUpdRow).map((r) => r.date));
-    const plans = db
-      .prepare('SELECT date, wo_number, job_description, upd_amount FROM daily_plans WHERE st_id = ? ORDER BY date ASC')
-      .all(stId);
     for (const p of plans) {
       const amount = Number(p.upd_amount) || 0;
       if (amount <= 0 || updDates.has(p.date)) continue;
@@ -180,6 +251,7 @@ export function collectStExport(db, userId, stId, { uploadDir, isStFinished, wit
   return {
     st,
     rows,
+    plans,
     files,
     stats: {
       rowCount: rows.length,
@@ -198,6 +270,144 @@ function periodLabel(st) {
     return `${formatDmy(st.start_date)} – ${formatDmy(st.end_date)} (resmi s/d ${formatDmy(official)})`;
   }
   return `${formatDmy(st.start_date)} – ${formatDmy(st.end_date)}`;
+}
+
+// Lembar "Deklarasi": grid harian mengikuti contoh Excel BP milik user
+// (satu baris per tanggal, nominal per kategori, TOTAL per baris + baris TOTAL
+// di bawah). Tanpa warna, hanya garis tipis dan header tebal.
+export function buildDeklarasiSheet(data) {
+  const dates = deklarasiDates(data);
+  const plansByDate = new Map();
+  for (const p of data.plans || []) {
+    const iso = String(p.date || '').slice(0, 10);
+    if (iso) plansByDate.set(iso, p);
+  }
+
+  // Kolom tambahan untuk kategori di luar grid contoh (mis. Airport Tax, Makan)
+  // supaya tidak ada nominal yang hilang atau pindah kolom diam-diam.
+  const extraKeys = new Map();
+  for (const r of data.rows || []) {
+    const key = deklarasiColumnFor(r);
+    if (key) continue;
+    const name = String(r.category || 'Lainnya').trim() || 'Lainnya';
+    if (!extraKeys.has(name)) extraKeys.set(name, `extra:${name}`);
+  }
+  const columns = [
+    ...DEKLARASI_COLUMNS,
+    ...Array.from(extraKeys.entries()).map(([name, key]) => ({ key, label: name, group: null })),
+  ];
+  const columnByKey = new Map(columns.map((c) => [c.key, c]));
+
+  const dayMap = new Map();
+  const ensureDay = (iso) => {
+    if (!dayMap.has(iso)) dayMap.set(iso, { date: iso, amounts: new Map(), labels: [], wo: '' });
+    return dayMap.get(iso);
+  };
+  for (const r of data.rows || []) {
+    const iso = String(r.date || '').slice(0, 10);
+    if (!iso) continue;
+    const day = ensureDay(iso);
+    const key = deklarasiColumnFor(r) || extraKeys.get(String(r.category || 'Lainnya').trim() || 'Lainnya');
+    if (!key || !columnByKey.has(key)) continue;
+    day.amounts.set(key, (day.amounts.get(key) || 0) + (Number(r.amount) || 0));
+    const ket = String(r.keterangan || '').trim();
+    if (ket && !day.labels.includes(ket)) day.labels.push(ket);
+    if (!day.wo && r.wo_number) day.wo = String(r.wo_number).trim();
+  }
+  for (const iso of dates) ensureDay(iso);
+
+  const amountCount = columns.length;
+  const firstAmountCol = 1;
+  const lastAmountCol = amountCount;
+  const ketCol = lastAmountCol + 1;
+  const woCol = ketCol + 1;
+  const totalCol = woCol + 1;
+
+  // Baris 1: judul grup (A, Keterangan, No WO, TOTAL digabung 2 baris).
+  // Baris 2: nama kolom di dalam grup.
+  const headerTop = [];
+  const headerBottom = [];
+  const merges = [];
+  const letter = (i) => colLetterOf(i);
+
+  headerTop[0] = { v: 'Tanggal', s: STYLE.header };
+  headerBottom[0] = { v: '', s: STYLE.header };
+  merges.push(`A1:A2`);
+
+  let i = 0;
+  while (i < columns.length) {
+    const col = columns[i];
+    const colIdx = firstAmountCol + i;
+    if (col.group) {
+      let end = i;
+      while (end + 1 < columns.length && columns[end + 1].group === col.group) end += 1;
+      headerTop[colIdx] = { v: col.group, s: STYLE.header };
+      for (let k = i; k <= end; k += 1) {
+        headerBottom[firstAmountCol + k] = { v: columns[k].label, s: STYLE.header };
+      }
+      if (end > i) {
+        merges.push(`${letter(colIdx)}1:${letter(firstAmountCol + end)}1`);
+      }
+      i = end + 1;
+      continue;
+    }
+    headerTop[colIdx] = { v: col.label, s: STYLE.header };
+    headerBottom[colIdx] = { v: '', s: STYLE.header };
+    merges.push(`${letter(colIdx)}1:${letter(colIdx)}2`);
+    i += 1;
+  }
+
+  headerTop[ketCol] = { v: 'Keterangan', s: STYLE.header };
+  headerTop[woCol] = { v: 'No WO', s: STYLE.header };
+  headerTop[totalCol] = { v: 'TOTAL', s: STYLE.header };
+  for (const idx of [ketCol, woCol, totalCol]) {
+    headerBottom[idx] = { v: '', s: STYLE.header };
+    merges.push(`${letter(idx)}1:${letter(idx)}2`);
+  }
+
+  const sheetRows = [headerTop, headerBottom];
+  const columnTotals = new Array(amountCount).fill(0);
+  let grandTotal = 0;
+
+  for (const iso of dates) {
+    const day = dayMap.get(iso);
+    const plan = plansByDate.get(iso);
+    const rowIdx = sheetRows.length + 1;
+    const row = [{ d: iso, s: STYLE.date }];
+    let rowTotal = 0;
+    columns.forEach((col, colIndex) => {
+      const amount = Number(day.amounts.get(col.key)) || 0;
+      rowTotal += amount;
+      columnTotals[colIndex] += amount;
+      row.push({ v: amount, s: STYLE.moneyPlain });
+    });
+    const keterangan = (plan && String(plan.job_description || '').trim()) || day.labels.join(' / ');
+    const wo = (plan && String(plan.wo_number || '').trim()) || day.wo;
+    row.push({ v: keterangan || '', s: STYLE.textBorder });
+    row.push({ v: wo || (rowTotal > 0 ? '-' : ''), s: STYLE.textBorder });
+    row.push({ v: rowTotal, f: `SUM(${letter(firstAmountCol)}${rowIdx}:${letter(lastAmountCol)}${rowIdx})`, s: STYLE.totalMoneyPlain });
+    grandTotal += rowTotal;
+    sheetRows.push(row);
+  }
+
+  const totalRow = [{ v: 'TOTAL', s: STYLE.totalText }];
+  columns.forEach((_, idx) => totalRow.push({ v: columnTotals[idx], s: STYLE.totalMoneyPlain }));
+  totalRow.push({ v: '', s: STYLE.totalText });
+  totalRow.push({ v: '', s: STYLE.totalText });
+  const totalRowIdx = sheetRows.length + 1;
+  totalRow.push({ v: grandTotal, f: `SUM(${letter(totalCol)}3:${letter(totalCol)}${totalRowIdx - 1})`, s: STYLE.totalMoneyPlain });
+  sheetRows.push(totalRow);
+
+  const cols = [12, ...columns.map(() => 11.5), 46, 16, 14];
+  return {
+    name: 'Deklarasi',
+    cols,
+    rows: sheetRows,
+    merges,
+    freezeRows: 2,
+    rowHeights: { 1: 20, 2: 30 },
+    autoFilter: false,
+  };
 }
 
 export function buildStWorkbook(data, { exportedAt } = {}) {
@@ -305,6 +515,7 @@ export function buildStWorkbook(data, { exportedAt } = {}) {
   ];
 
   return buildXlsx([
+    buildDeklarasiSheet({ ...data, plans: data.plans || [] }),
     { name: 'Rincian', cols: [5, 12, 22, 15, 42, 22, 44, 16], rows: rincianRows, autoFilter: true },
     { name: 'Rekap Kategori', cols: [28, 13, 16], rows: categoryRows },
     { name: 'Rekap WO', cols: [28, 13, 16], rows: woRows },

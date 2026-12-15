@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { buildXlsx, STYLE } from '../backend/xlsx-lite.js';
+import { buildXlsx, STYLE, STYLE_COUNT, dateSerial } from '../backend/xlsx-lite.js';
 import { buildZipBuffer, crc32 } from '../backend/zip-lite.js';
 import {
   parseStIds,
   stFolderName,
   formatDmy,
   buildStWorkbook,
+  buildDeklarasiSheet,
+  deklarasiColumnFor,
   collectStExport,
   MAX_EXPORT_STS,
 } from '../backend/st-export.js';
@@ -87,9 +89,9 @@ test('XLSX berisi struktur minimal yang dikenali Excel', () => {
   assert.match(sheet1, /r="A1" s="1"/, 'header memakai style header');
   assert.match(sheet1, /<v>526473<\/v>/, 'nominal ditulis sebagai angka');
   assert.match(sheet1, /<autoFilter ref="A1:C2"\/>/);
-  // semua indeks style harus ada di cellXfs (8 style)
+  // semua indeks style harus ada di cellXfs
   for (const m of sheet1.matchAll(/ s="(\d+)"/g)) {
-    assert.ok(Number(m[1]) < 8, `style ${m[1]} tidak terdaftar`);
+    assert.ok(Number(m[1]) < STYLE_COUNT, `style ${m[1]} tidak terdaftar`);
   }
 });
 
@@ -131,7 +133,65 @@ test('collectStExport tidak membocorkan ST milik user lain', () => {
   assert.match(calls[0], /visible_surat_tugas WHERE id = \? AND user_id = \?/);
 });
 
-test('workbook berisi 4 sheet dan menandai nota yang tidak tersedia', () => {
+test('nomor seri tanggal Excel dihitung dari 1899-12-30', () => {
+  assert.equal(dateSerial('2026-09-23'), 46288);
+  assert.equal(dateSerial('2026-12-01'), 46357);
+  assert.equal(dateSerial('bukan tanggal'), null);
+});
+
+test('pemetaan kolom deklarasi memakai kategori, sub-kolom hanya label singkat', () => {
+  assert.equal(deklarasiColumnFor({ category: 'Upah Perjalanan Dinas', keterangan: 'PS 2 MX5100 PT STEELINDO - BELITUNG' }), 'upd');
+  assert.equal(deklarasiColumnFor({ category: 'Hotel', keterangan: 'Hotel' }), 'hotel');
+  assert.equal(deklarasiColumnFor({ category: 'Hotel', keterangan: 'Laundry' }), 'laundry');
+  assert.equal(deklarasiColumnFor({ category: 'Ticket', keterangan: 'Tiket Kapal' }), 'tiket');
+  assert.equal(deklarasiColumnFor({ category: 'Ticket', keterangan: 'Wrapping' }), 'wrapping');
+  assert.equal(deklarasiColumnFor({ category: 'Taxi', keterangan: 'Taxi' }), 'taxi');
+  assert.equal(deklarasiColumnFor({ category: 'Taxi', keterangan: 'Tol' }), 'tol');
+  assert.equal(deklarasiColumnFor({ category: 'Taxi', keterangan: 'Parkir' }), 'parkir');
+  assert.equal(deklarasiColumnFor({ category: 'Taxi', keterangan: 'Cuci Mobil' }), 'cuci');
+  // Uraian pekerjaan panjang tidak boleh memindahkan nominal ke sub-kolom.
+  assert.equal(deklarasiColumnFor({ category: 'Taxi', keterangan: 'PS 2 MX5100 - TOL PALEMBANG (TOL BBM)' }), 'taxi');
+  assert.equal(deklarasiColumnFor({ category: 'Fuel', keterangan: 'BBM' }), 'fuel');
+  assert.equal(deklarasiColumnFor({ category: 'Airport Tax', keterangan: 'Airport Tax' }), null);
+});
+
+test('lembar Deklarasi = grid harian tanpa warna + baris TOTAL', () => {
+  const data = {
+    st: { start_date: '2026-12-01', end_date: '2026-12-03' },
+    rows: [
+      { date: '2026-12-01', category: 'Fuel', amount: 500000, keterangan: 'BBM', wo_number: 'W1' },
+      { date: '2026-12-01', category: 'Taxi', amount: 100000, keterangan: 'Tol', wo_number: 'W1' },
+      { date: '2026-12-02', category: 'Hotel', amount: 400000, keterangan: 'Hotel', wo_number: 'W2' },
+    ],
+    plans: [{ date: '2026-12-03', wo_number: 'W3', job_description: 'PM KMSI' }],
+  };
+  const sheet = buildDeklarasiSheet(data);
+  assert.equal(sheet.name, 'Deklarasi');
+  assert.equal(sheet.freezeRows, 2);
+  assert.deepEqual(sheet.rows[0].map((c) => (c ? c.v : '')).filter(Boolean).slice(0, 3), ['Tanggal', 'UPD', 'Hotel']);
+  assert.ok(sheet.merges.includes('A1:A2'));
+  assert.ok(sheet.merges.includes('C1:D1'), 'grup Hotel menggabungkan 2 kolom');
+  assert.ok(sheet.merges.includes('G1:J1'), 'grup Taxi menggabungkan 4 kolom');
+  // 3 tanggal (1–3 Des) + 2 baris header + 1 baris TOTAL
+  assert.equal(sheet.rows.length, 6);
+  const row1 = sheet.rows[2];
+  assert.equal(row1[0].d, '2026-12-01');
+  assert.equal(row1[2].v, 0); // UPD
+  const header = sheet.rows[0].map((c) => (c ? c.v : ''));
+  const sub = sheet.rows[1].map((c) => (c ? c.v : ''));
+  // UPD dan Fuel digabung vertikal (1:2), jadi baris 2 hanya berisi sub-kolom grup.
+  assert.deepEqual(sub.slice(2, 10), ['Hotel', 'Laundry', 'Tiket', 'Wrapping', 'Cuci Mobil', 'Taxi', 'TOL', 'Parkir']);
+  assert.ok(sheet.merges.includes('K1:K2'), 'Fuel digabung 2 baris seperti contoh');
+  assert.deepEqual(header.slice(-3), ['Keterangan', 'No WO', 'TOTAL']);
+  const totalRow = sheet.rows[sheet.rows.length - 1];
+  assert.equal(totalRow[0].v, 'TOTAL');
+  assert.equal(totalRow[2].v, 400000); // kolom Hotel
+  assert.equal(totalRow[8].v, 100000); // TOL (satu baris Taxi berlabel Tol)
+  assert.equal(totalRow[13].v, 1000000); // total seluruh hari
+  assert.match(sheet.rows[2][13].f, /^SUM\(B3:K3\)$/);
+});
+
+test('workbook berisi 5 sheet: Deklarasi pertama + nota tidak tersedia ditandai', () => {
   const data = {
     st: {
       id: 1,
@@ -149,21 +209,38 @@ test('workbook berisi 4 sheet dan menandai nota yang tidak tersedia', () => {
       { date: '2026-12-02', category: 'Hotel', amount: 400000, keterangan: '', wo_number: 'W1', file: '', status: 'Tidak tersedia', planned: false },
       { date: '2026-12-03', category: 'Upah Perjalanan Dinas', amount: 132500, keterangan: 'UPD', wo_number: 'W1', file: '', status: 'Rencana UPD', planned: true },
     ],
+    plans: [{ date: '2026-12-03', wo_number: 'W1', job_description: 'PM KMSI' }],
     files: [],
     stats: { rowCount: 3, fileCount: 1, missingCount: 1, noReceiptCount: 0, totalBytes: 100 },
   };
   const entries = unzipBuffer(buildStWorkbook(data, { exportedAt: '2026-12-15 12:00' }));
   const workbook = entries.find((e) => e.name === 'xl/workbook.xml').data.toString('utf8');
+  assert.match(workbook, /name="Deklarasi"/);
   assert.match(workbook, /name="Rincian"/);
   assert.match(workbook, /name="Rekap Kategori"/);
   assert.match(workbook, /name="Rekap WO"/);
   assert.match(workbook, /name="Info ST"/);
-  const rincian = entries.find((e) => e.name === 'xl/worksheets/sheet1.xml').data.toString('utf8');
+  assert.ok(workbook.indexOf('name="Deklarasi"') < workbook.indexOf('name="Rincian"'), 'Deklarasi jadi sheet pertama');
+
+  const deklarasi = entries.find((e) => e.name === 'xl/worksheets/sheet1.xml').data.toString('utf8');
+  assert.match(deklarasi, /<mergeCells count="\d+">/);
+  assert.match(deklarasi, /<mergeCell ref="C1:D1"\/>/);
+  assert.match(deklarasi, /Cuci Mobil/);
+  assert.match(deklarasi, /<v>46357<\/v>/, 'tanggal ditulis sebagai nomor seri');
+  assert.match(deklarasi, /<f>SUM\(B3:K3\)<\/f>/);
+  assert.match(deklarasi, /<v>1058973<\/v>/, 'total = jumlah seluruh baris');
+
+  const rincian = entries.find((e) => e.name === 'xl/worksheets/sheet2.xml').data.toString('utf8');
   assert.match(rincian, /Tidak tersedia/);
   assert.match(rincian, /Rencana UPD/);
-  assert.match(rincian, /<v>1058973<\/v>/, 'total = jumlah seluruh baris');
-  const info = entries.find((e) => e.name === 'xl/worksheets/sheet4.xml').data.toString('utf8');
+
+  const info = entries.find((e) => e.name === 'xl/worksheets/sheet5.xml').data.toString('utf8');
   assert.match(info, /BP\/HC\/PST\/12\/26\/10051/);
+
+  // Tidak ada warna: style hanya punya fill none + gray125 bawaan.
+  const styles = entries.find((e) => e.name === 'xl/styles.xml').data.toString('utf8');
+  assert.ok(!/patternFill patternType="solid"/.test(styles), 'tidak boleh ada fill solid');
+  assert.ok(!/EA580C|1F4E78|92D050/.test(styles), 'tidak boleh ada warna header lama');
 });
 
 test('route ekspor didaftarkan sebelum /api/st/:id', () => {

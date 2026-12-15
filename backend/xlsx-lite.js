@@ -1,6 +1,7 @@
 // Penulis XLSX minimal (Office Open XML) tanpa dependensi.
-// Cukup untuk ekspor rekap: beberapa sheet, header berwarna, format Rupiah,
-// lebar kolom, dan baris header dibekukan. Tidak ada chart/gambar/rumus.
+// Cukup untuk ekspor rekap: beberapa sheet, header tebal, format Rupiah,
+// lebar kolom, baris header dibekukan, sel gabungan, dan rumus sederhana.
+// Tanpa warna: seluruh tabel memakai latar putih + garis tipis.
 import { buildZipBuffer } from './zip-lite.js';
 
 export const STYLE = {
@@ -12,39 +13,49 @@ export const STYLE = {
   totalText: 5,
   totalMoney: 6,
   title: 7,
+  date: 8,
+  moneyPlain: 9,
+  textBorder: 10,
+  totalMoneyPlain: 11,
 };
 
+export const STYLE_COUNT = 12;
+
 const NUM_FMT_RUPIAH = 164;
+const NUM_FMT_PLAIN = 165;
+const NUM_FMT_DATE = 166;
 
 const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="${NUM_FMT_RUPIAH}" formatCode="&quot;Rp&quot;\\ #,##0"/></numFmts>
+<numFmts count="3"><numFmt numFmtId="${NUM_FMT_RUPIAH}" formatCode="&quot;Rp&quot;\\ #,##0"/><numFmt numFmtId="${NUM_FMT_PLAIN}" formatCode="#,##0;-#,##0;&quot;-&quot;"/><numFmt numFmtId="${NUM_FMT_DATE}" formatCode="dd/mm/yyyy"/></numFmts>
 <fonts count="4">
 <font><sz val="11"/><name val="Calibri"/><family val="2"/></font>
 <font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font>
-<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="12"/><name val="Calibri"/><family val="2"/></font>
 <font><b/><sz val="14"/><name val="Calibri"/><family val="2"/></font>
 </fonts>
-<fills count="4">
+<fills count="2">
 <fill><patternFill patternType="none"/></fill>
 <fill><patternFill patternType="gray125"/></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFEA580C"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill>
 </fills>
 <borders count="2">
 <border><left/><right/><top/><bottom/><diagonal/></border>
-<border><left/><right/><top style="thin"><color rgb="FFCBD5E1"/></top><bottom/><diagonal/></border>
+<border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="8">
+<cellXfs count="${STYLE_COUNT}">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-<xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="${NUM_FMT_RUPIAH}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="${NUM_FMT_RUPIAH}" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>
-<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
-<xf numFmtId="${NUM_FMT_RUPIAH}" fontId="1" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+<xf numFmtId="${NUM_FMT_RUPIAH}" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>
 <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="${NUM_FMT_DATE}" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="${NUM_FMT_PLAIN}" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+<xf numFmtId="${NUM_FMT_PLAIN}" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -74,9 +85,19 @@ function colLetter(index) {
   return out;
 }
 
+// ISO (YYYY-MM-DD) → nomor seri tanggal Excel (basis 1899-12-30).
+export function dateSerial(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const utc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!Number.isFinite(utc)) return null;
+  return Math.round((utc - Date.UTC(1899, 11, 30)) / 86400000);
+}
+
 function sheetXml(sheet) {
   const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
   const cols = Array.isArray(sheet.cols) ? sheet.cols : [];
+  const heights = sheet.rowHeights && typeof sheet.rowHeights === 'object' ? sheet.rowHeights : null;
   let maxCols = cols.length;
   const body = [];
 
@@ -89,21 +110,32 @@ function sheetXml(sheet) {
       const ref = `${colLetter(colIdx)}${rowIdx + 1}`;
       let value = cell;
       let style = STYLE.text;
+      let formula = '';
       if (typeof cell === 'object') {
-        value = cell.v;
-        style = cell.s === undefined ? STYLE.text : cell.s;
+        if (cell.d !== undefined && cell.d !== null) {
+          const serial = dateSerial(cell.d);
+          if (serial === null) return;
+          value = serial;
+          style = cell.s === undefined ? STYLE.date : cell.s;
+        } else {
+          value = cell.v;
+          style = cell.s === undefined ? STYLE.text : cell.s;
+        }
+        if (cell.f) formula = String(cell.f);
         if (value === null || value === undefined) return;
-        if (value === '' && style === STYLE.text) return;
+        if (value === '' && style === STYLE.text && !formula) return;
       }
+      const formulaXml = formula ? `<f>${escapeXml(formula)}</f>` : '';
       if (typeof value === 'number' && Number.isFinite(value)) {
-        cellXml.push(`<c r="${ref}" s="${style}"><v>${value}</v></c>`);
-      } else {
+        cellXml.push(`<c r="${ref}" s="${style}">${formulaXml}<v>${value}</v></c>`);
+      } else if (!formula) {
         cellXml.push(
           `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(cleanText(value))}</t></is></c>`
         );
       }
     });
-    body.push(`<row r="${rowIdx + 1}">${cellXml.join('')}</row>`);
+    const heightAttr = heights && heights[rowIdx + 1] ? ` ht="${Number(heights[rowIdx + 1])}" customHeight="1"` : '';
+    body.push(`<row r="${rowIdx + 1}"${heightAttr}>${cellXml.join('')}</row>`);
   });
 
   const colsXml = cols.length
@@ -114,17 +146,26 @@ function sheetXml(sheet) {
     : '';
 
   const lastRef = `${colLetter(Math.max(maxCols - 1, 0))}${Math.max(rows.length, 1)}`;
-  const freeze = sheet.freeze === false ? '' : '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>';
+  const freezeRows = sheet.freeze === false ? 0 : Number(sheet.freezeRows) > 0 ? Number(sheet.freezeRows) : 1;
+  const freeze = freezeRows
+    ? `<pane ySplit="${freezeRows}" topLeftCell="A${freezeRows + 1}" activePane="bottomLeft" state="frozen"/>`
+    : '';
   const autoFilter = sheet.autoFilter ? `<autoFilter ref="A1:${lastRef}"/>` : '';
+  const merges = Array.isArray(sheet.merges) && sheet.merges.length
+    ? `<mergeCells count="${sheet.merges.length}">${sheet.merges
+        .map((ref) => `<mergeCell ref="${escapeXml(ref)}"/>`)
+        .join('')}</mergeCells>`
+    : '';
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <dimension ref="A1:${lastRef}"/>
-<sheetViews><sheetView workbookViewId="0"${sheet.tabSelected ? ' tabSelected="1"' : ''}>${freeze}</sheetView></sheetViews>
+<sheetViews><sheetView showGridLines="0" workbookViewId="0"${sheet.tabSelected ? ' tabSelected="1"' : ''}>${freeze}</sheetView></sheetViews>
 <sheetFormatPr defaultRowHeight="15"/>
 ${colsXml}
 <sheetData>${body.join('')}</sheetData>
 ${autoFilter}
+${merges}
 </worksheet>`;
 }
 
