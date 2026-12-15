@@ -7,6 +7,7 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { execFile } from 'child_process';
 import { db, initDatabase, checkpointWal } from './db.js';
+import { upsertPengajuanFromEss } from './pengajuan-sync.js';
 import { encryptSecret, decryptSecret } from './crypto-utils.js';
 import { resolveUpdRates, saveUserRates, clearUserRates, saveRates, clearRates, parseRatePair } from './upd-rates.js';
 import { getBpUpdRates, WILAYAH_LABELS, ACTIVITY_LABELS } from './bp-upd-rates.js';
@@ -1076,6 +1077,13 @@ app.post('/api/pengajuan-st/:id/submit', jobSubmitLimiter, async (req, res) => {
     const id = Number(req.params.id);
     const item = db.prepare('SELECT * FROM visible_pengajuan_st WHERE id = ? AND user_id = ?').get(id, userId);
     if (!item) return res.status(404).json({ error: 'Pengajuan ST tidak ditemukan.' });
+    if (item.source !== 'LOCAL' || item.status !== 'DRAFT') {
+      return res.status(400).json({
+        error: item.st_number
+          ? `Pengajuan ST ${item.st_number} sudah dikirim dan tidak bisa di-submit ulang.`
+          : 'Pengajuan ST ini sudah dikirim ke Bitrix dan sedang menunggu approval.',
+      });
+    }
     if (item.status !== 'DRAFT') {
       return res.status(400).json({ error: 'Pengajuan ST yang sudah dikirim atau disetujui tidak dapat diajukan ulang.' });
     }
@@ -2075,62 +2083,9 @@ async function executeUserSync(userId, syncOptions = {}) {
       }
 
       // 4. Upsert daftar Pengajuan ST dari /ess/list_pengajuandinas.php
+      // (baris LOCAL terkirim dengan periode+keperluan sama diadopsi, tidak ditambah baris baru)
       if (Array.isArray(result.pengajuanList) && result.pengajuanList.length > 0) {
-        const checkPengStmt = db.prepare("SELECT id FROM pengajuan_st WHERE user_id = ? AND st_number = ? AND source = 'BP_ESS'");
-        const insPengStmt = db.prepare(`
-          INSERT INTO pengajuan_st (
-            user_id, st_number, ess_pengajuan_id, detail_path, pemohon, nrp, dept,
-            start_date, end_date, keperluan, customer, lokasi, raw_status, status, source, synced_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BP_ESS', CURRENT_TIMESTAMP)
-        `);
-        const updPengStmt = db.prepare(`
-          UPDATE pengajuan_st
-          SET ess_pengajuan_id = COALESCE(?, ess_pengajuan_id),
-              detail_path = COALESCE(NULLIF(?, ''), detail_path),
-              pemohon = ?, nrp = ?, dept = ?,
-              start_date = ?, end_date = ?, keperluan = ?, customer = ?, lokasi = ?,
-              raw_status = ?, status = ?, synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `);
-
-        for (const p of result.pengajuanList) {
-          if (!p.st_number || !p.start_date || !p.end_date) continue;
-          const existingPeng = checkPengStmt.get(userId, p.st_number);
-          if (existingPeng) {
-            updPengStmt.run(
-              p.ess_pengajuan_id || null,
-              p.detail_path || '',
-              p.pemohon || '',
-              p.nrp || '',
-              p.dept || '',
-              p.start_date,
-              p.end_date,
-              p.keperluan || 'Dinas Lapangan',
-              p.customer || '',
-              p.lokasi || '',
-              p.raw_status || 'Menunggu Approval',
-              p.status || 'PENDING',
-              existingPeng.id
-            );
-          } else {
-            insPengStmt.run(
-              userId,
-              p.st_number,
-              p.ess_pengajuan_id || null,
-              p.detail_path || '',
-              p.pemohon || '',
-              p.nrp || '',
-              p.dept || '',
-              p.start_date,
-              p.end_date,
-              p.keperluan || 'Dinas Lapangan',
-              p.customer || '',
-              p.lokasi || '',
-              p.raw_status || 'Menunggu Approval',
-              p.status || 'PENDING'
-            );
-          }
-        }
+        upsertPengajuanFromEss(userId, result.pengajuanList);
       }
 
       // 5. Simpan schema form Pengajuan ST (/ess/form_pengajuandinas.php?id=0) bila berhasil ditarik (terisolasi per user_id)

@@ -1,6 +1,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
+import { upsertPengajuanFromEss } from './pengajuan-sync.js';
 import { encryptSecret, decryptSecret } from './crypto-utils.js';
 import { runBitrixAutofill, runBitrixPengajuanAutofill, runBitrixLemburAutofill } from './bitrix-autofill.js';
 import { broadcastUserEvent } from './realtime-sync.js';
@@ -90,44 +91,10 @@ async function verifyPengajuanAfterSubmit(userId, pengajuanId) {
   saveRefreshedCookies(userId, res.refreshedCookies);
   const pengajuanList = res.pengajuanList || [];
 
-  const checkStmt = db.prepare("SELECT id FROM pengajuan_st WHERE user_id = ? AND st_number = ? AND source = 'BP_ESS'");
-  const insStmt = db.prepare(`
-    INSERT INTO pengajuan_st (
-      user_id, st_number, ess_pengajuan_id, detail_path, pemohon, nrp, dept,
-      start_date, end_date, keperluan, customer, lokasi, raw_status, status, source, synced_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BP_ESS', CURRENT_TIMESTAMP)
-  `);
-  const updStmt = db.prepare(`
-    UPDATE pengajuan_st
-    SET ess_pengajuan_id = COALESCE(?, ess_pengajuan_id),
-        detail_path = COALESCE(NULLIF(?, ''), detail_path),
-        pemohon = ?, nrp = ?, dept = ?,
-        start_date = ?, end_date = ?, keperluan = ?, customer = ?, lokasi = ?,
-        raw_status = ?, status = ?, synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `);
-
   db.exec('BEGIN IMMEDIATE;');
   try {
-    for (const p of pengajuanList) {
-      if (!p.st_number || !p.start_date || !p.end_date) continue;
-      const existing = checkStmt.get(userId, p.st_number);
-      if (existing) {
-        updStmt.run(
-          p.ess_pengajuan_id || null, p.detail_path || '',
-          p.pemohon || '', p.nrp || '', p.dept || '',
-          p.start_date, p.end_date, p.keperluan || 'Dinas Lapangan', p.customer || '', p.lokasi || '',
-          p.raw_status || 'Menunggu Approval', p.status || 'PENDING', existing.id
-        );
-      } else {
-        insStmt.run(
-          userId, p.st_number, p.ess_pengajuan_id || null, p.detail_path || '',
-          p.pemohon || '', p.nrp || '', p.dept || '',
-          p.start_date, p.end_date, p.keperluan || 'Dinas Lapangan', p.customer || '', p.lokasi || '',
-          p.raw_status || 'Menunggu Approval', p.status || 'PENDING'
-        );
-      }
-    }
+    // Baris LOCAL yang baru di-submit diadopsi oleh baris ESS yang cocok (tidak ditambah dobel).
+    upsertPengajuanFromEss(userId, pengajuanList);
     db.exec('COMMIT;');
   } catch (err) {
     try { db.exec('ROLLBACK;'); } catch {}
