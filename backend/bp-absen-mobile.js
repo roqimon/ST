@@ -136,6 +136,32 @@ export async function punchMobileAttendance({
   return callMobile('do_attendance', params, fetchImpl);
 }
 
+function normalizeReason(value) {
+  return String(value === null || value === undefined ? '' : value).trim();
+}
+
+/**
+ * Pastikan BP NET benar-benar mencatat punch: bandingkan status setelah kirim.
+ * - Clock In sukses: STATUS OPENED (atau IN_PROGRESS untuk outsite yang menunggu approval).
+ * - Clock Out sukses: STATUS bukan OPENED lagi (atau IN_PROGRESS bila menunggu approval).
+ * Kalau status tidak berubah, lempar 409 supaya UI tidak menampilkan "berhasil" palsu.
+ */
+export function assertPunchConfirmed({ action, after, resultText = '' }) {
+  const status = String(after?.STATUS || '').toUpperCase();
+  const inProgress = after?.IN_PROGRESS === true;
+  if (inProgress) return { confirmed: true, pendingApproval: true };
+  const ok = action === 'open' ? status === 'OPENED' : status !== 'OPENED';
+  if (!ok) {
+    const detail = resultText ? ` (${String(resultText).slice(0, 160)})` : '';
+    throw apiError(
+      `BP NET belum mencatat ${action === 'open' ? 'Clock In' : 'Clock Out'}; status masih ${status || 'kosong'}${detail}.`,
+      409,
+      'PUNCH_NOT_CONFIRMED',
+    );
+  }
+  return { confirmed: true, pendingApproval: false };
+}
+
 /**
  * Kirim absen mengikuti alur aplikasi BPEasy:
  * 1) do_attendance tanpa outsite;
@@ -156,20 +182,20 @@ export async function punchMobileAttendanceWithOutsite({
 }) {
   const base = { mode, lat, lon, username, password, fetchImpl };
   const first = await punchMobileAttendance(base);
-  if (!first.reason) {
+  if (!normalizeReason(first.reason)) {
     return { data: first, outsiteUsed: false, firstResponse: first };
   }
-  const reason = String(report || '').trim();
+  const reason = normalizeReason(report);
   if (!reason) {
     throw apiError(
-      `Lokasi Anda di luar area kantor (${String(first.reason).slice(0, 120)}). Keterangan wajib diisi.`,
+      `Lokasi Anda di luar area kantor (${normalizeReason(first.reason).slice(0, 120)}). Keterangan wajib diisi.`,
       409,
       'OUTSITE_REASON_REQUIRED',
     );
   }
   const data = await punchMobileAttendance({ ...base, outsite: true, reason });
-  if (data.reason) {
-    throw apiError(`BP NET menolak absen di luar kantor: ${data.reason}`, 409, 'OUTSITE_REJECTED');
+  if (normalizeReason(data.reason)) {
+    throw apiError(`BP NET menolak absen di luar kantor: ${normalizeReason(data.reason)}`, 409, 'OUTSITE_REJECTED');
   }
   return { data, outsiteUsed: true, firstResponse: first };
 }

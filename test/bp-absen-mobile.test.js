@@ -4,6 +4,7 @@ import {
   getMobileAttendance,
   punchMobileAttendance,
   punchMobileAttendanceWithOutsite,
+  assertPunchConfirmed,
 } from '../backend/bp-absen-mobile.js';
 
 function makeFetch(handler) {
@@ -111,5 +112,45 @@ test('respons bukan JSON menjadi error 502 yang jelas', async () => {
   await assert.rejects(
     () => getMobileAttendance({ ...CREDS, lat: -2.934, lon: 104.717, fetchImpl }),
     (err) => err.statusCode === 502 && /bukan JSON/i.test(err.message),
+  );
+});
+
+test('reason kosong/spasi dianggap sukses, bukan outsite', async () => {
+  const { fetchImpl, calls } = makeFetch(() => ({
+    status: 'success',
+    data: { status: '200', result: 'Clock Out Success', reason: '   ' },
+  }));
+  const res = await punchMobileAttendanceWithOutsite({
+    ...CREDS,
+    mode: 'Out',
+    lat: -2.934,
+    lon: 104.717,
+    report: '',
+    fetchImpl,
+  });
+  assert.equal(res.outsiteUsed, false);
+  assert.equal(calls.length, 1);
+});
+
+test('assertPunchConfirmed memastikan status benar-benar berubah', () => {
+  assert.deepEqual(
+    assertPunchConfirmed({ action: 'open', after: { STATUS: 'OPENED' } }),
+    { confirmed: true, pendingApproval: false },
+  );
+  assert.deepEqual(
+    assertPunchConfirmed({ action: 'close', after: { STATUS: 'CLOSED' } }),
+    { confirmed: true, pendingApproval: false },
+  );
+  assert.deepEqual(
+    assertPunchConfirmed({ action: 'open', after: { STATUS: 'OPENED', IN_PROGRESS: true } }),
+    { confirmed: true, pendingApproval: true },
+  );
+  assert.throws(
+    () => assertPunchConfirmed({ action: 'open', after: { STATUS: 'CLOSED' }, resultText: 'ditolak' }),
+    (err) => err.code === 'PUNCH_NOT_CONFIRMED' && /status masih CLOSED/.test(err.message),
+  );
+  assert.throws(
+    () => assertPunchConfirmed({ action: 'close', after: { STATUS: 'OPENED' } }),
+    (err) => err.code === 'PUNCH_NOT_CONFIRMED',
   );
 });

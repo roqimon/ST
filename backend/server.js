@@ -17,7 +17,7 @@ import { syncBitrixData, authenticateBPAccount, checkPengajuanStEligibility, fet
 import { fetchLemburFormWithPlaywright } from './bp-playwright.js';
 import { fetchAttendanceFast, fetchLemburHistoryFast } from './bp-fast-lembur.js';
 import { detectReceiptOrientation, ensureReceiptUpright } from './receipt-orientation.js';
-import { getMobileAttendance, punchMobileAttendanceWithOutsite, MOBILE_ABSEN_ACTIONS } from './bp-absen-mobile.js';
+import { getMobileAttendance, punchMobileAttendanceWithOutsite, assertPunchConfirmed, MOBILE_ABSEN_ACTIONS } from './bp-absen-mobile.js';
 import { parseLocationInput, extractPlusCode, decodePlusCode } from './location-parse.js';
 import { buildAbsenPlan } from './absen-plan.js';
 import { handleExportSummary, handleExportZip } from './st-export.js';
@@ -2857,6 +2857,11 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       lat: coords.lat,
       lon: coords.lon,
     });
+    const confirmation = assertPunchConfirmed({
+      action,
+      after,
+      resultText: punched.data?.result || '',
+    });
     const finalPosition = punched.outsiteUsed ? 'Out Site' : 'On Site';
 
     res.json({
@@ -2868,6 +2873,7 @@ app.post('/api/bp/absen/punch', async (req, res) => {
       lon: Number(coords.lon),
       position: finalPosition,
       jobsite: punched.outsiteUsed,
+      pending_approval: confirmation.pendingApproval,
       distance_m: plan.distance_m ?? null,
       report: punched.outsiteUsed ? (plan.report || '') : '',
       result: punched.data?.result || '',
