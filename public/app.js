@@ -15575,7 +15575,7 @@ async function openAbsenModal() {
   const sheet = document.getElementById('modal-absen-punch');
   if (!sheet) return;
   const session = await ensureAbsenSession();
-  if (!session?.absenDev) return; // fitur hanya untuk akun ber-hak (NRP 30114027)
+  if (!session?.absenDev) return; // fitur hanya untuk akun ber-hak (lihat ABSEN_ALLOWED_LOGINS di server)
   absenPunchState = { action: 'open', mode: 'office', busy: false, waiting: false };
   const saved = getAbsenCustomPoint();
   const pointInput = document.getElementById('absen-punch-point');

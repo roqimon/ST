@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v156-restore-page-1m';
+const CACHE_NAME = 'st-bp-v157-absen-wira';
 const APP_SHELL = [
   './',
   './index.html',

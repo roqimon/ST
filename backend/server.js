@@ -2522,7 +2522,7 @@ app.post('/api/bp/absen/sync', async (req, res) => {
 // ==================== ABSEN LANGSUNG DARI APLIKASI (CLOCK IN / OUT) ====================
 // Aplikasi BP NET menolak absen saat mock location aktif karena validasinya di sisi klien.
 // Endpoint ini menembak REST Bitrix (/rest/timeman.*) sehingga koordinat apa pun diterima server.
-// Sementara dibatasi ke akun developer (NRP 30114027) sampai alur lain ikut diuji.
+// Dibatasi ke akun tertentu: ABSEN_DEV_LOGIN (default 30114027) + ABSEN_ALLOWED_LOGINS (pisah koma).
 
 const ABSEN_DEV_LOGIN = String(process.env.ABSEN_DEV_LOGIN || '30114027').trim();
 
@@ -2535,14 +2535,21 @@ const ABSEN_JITTER_METER = Number(process.env.ABSEN_JITTER_METER || 0);
 // Keputusan diambil server (jarak titik klien ke titik kantor), bukan label mode klien.
 const ABSEN_SITE_RADIUS_M = Math.max(10, Number(process.env.ABSEN_SITE_RADIUS_M || 100));
 
+// Akun tambahan yang diizinkan memakai absen langsung, dipisah koma.
+const ABSEN_ALLOWED_LOGIN_SET = new Set(
+  [ABSEN_DEV_LOGIN, ...String(process.env.ABSEN_ALLOWED_LOGINS || '').split(',')]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean),
+);
+
 function userOwnsAbsenDev(bpLogin) {
-  return Boolean(bpLogin) && String(bpLogin).trim() === ABSEN_DEV_LOGIN;
+  return Boolean(bpLogin) && ABSEN_ALLOWED_LOGIN_SET.has(String(bpLogin).trim());
 }
 
 function assertAbsenDev(userId) {
   const row = db.prepare('SELECT bp_login FROM users WHERE id = ?').get(userId);
   if (!userOwnsAbsenDev(row?.bp_login)) {
-    const err = new Error(`Fitur absen langsung masih khusus akun developer (${ABSEN_DEV_LOGIN}).`);
+    const err = new Error('Fitur absen langsung belum aktif untuk akun ini.');
     err.statusCode = 403;
     throw err;
   }
