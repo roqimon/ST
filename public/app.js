@@ -1153,6 +1153,7 @@ async function refreshActiveViewAfterExpenseChange() {
     await checkUnassignedExpenses();
   } else {
     await checkUnassignedExpenses();
+    await window.refreshReviewListIfActive?.();
   }
   await renderOfflineSyncBanner();
 }
@@ -3011,6 +3012,9 @@ async function loadStDetail(stId) {
     // Audit read-only nota di luar periode (hasil import portal BP)
     void loadPeriodAudit(currentSt.id);
 
+    // Bila halaman Review sedang terbuka, daftar kelengkapannya ikut disegarkan
+    await window.refreshReviewListIfActive?.();
+
     // Sembunyikan tombol Deklarasikan ST jika ST sudah close atau ON_PROGRESS (belum di-unlock)
     const btnDeklarasi = document.getElementById('btn-deklarasi-action');
     if (btnDeklarasi) {
@@ -3118,6 +3122,7 @@ async function loadNonStDetail() {
     });
 
     renderNonStHierarchy(list);
+    await window.refreshReviewListIfActive?.();
   } catch (err) {
     console.error('Error load Non-ST detail:', err);
   }
@@ -9070,6 +9075,14 @@ function setupEventListeners() {
     updateReviewViewUI();
     updateReviewFilterUI();
     renderReviewModal();
+  };
+  // Daftar Review ikut segar tiap data pengeluaran berubah (dipanggil dari
+  // loadStDetail / loadNonStDetail) — tanpa ini item baru baru muncul setelah
+  // pindah halaman lalu kembali ke Review.
+  window.refreshReviewListIfActive = async () => {
+    const section = document.getElementById('review-inline-section');
+    if (!section || section.style.display === 'none') return;
+    await renderReviewModal();
   };
   if (navReviewBtn) navReviewBtn.onclick = () => {
     reviewTab = getDefaultReviewTab();
