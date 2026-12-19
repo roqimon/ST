@@ -4235,6 +4235,7 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
       '- wo_number: ekstrak nomor WO (7-12 digit, termasuk jika dibaca berspasi/tanda hubung) HANYA jika disebutkan di transkrip, jika tidak disebutkan isi "" (tidak wajib).',
       '- date: format YYYY-MM-DD. Tangani tanggal relatif ("kemarin"=-1 hari, "kemarin lusa"=-2 hari, "seminggu lalu"=-7 hari, "N hari lalu", "tadi pagi/siang/sore"=hari ini) atau tanggal+bulan Indonesia.',
       '- keterangan: ringkasan singkat & rapi dari transkrip TANPA mengulang nominal/harga/tanggal/no WO (misal "beli BBM pertamax 300k tanggal 10 nov" -> keterangan "BBM Pertamax", maks 100 karakter).',
+      '- Kata pendek yang ambigu atau tidak dikenal (mis. "ai", "ei", nama orang, kode) JANGAN ditebak atau diganti menjadi kata lain (jangan mengubah "ei" menjadi "e-toll"); pertahankan apa adanya di keterangan dengan huruf awal kapital.',
       '- note: catatan singkat hasil kroscek jika ada yang direvisi (maks 80 karakter), atau "".',
       `Transkrip suara utama: "${rawInput}"`,
       altHint,
@@ -4250,7 +4251,12 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
       body: JSON.stringify({
         model: DEEPSEEK_CHAT_MODEL,
         temperature: 0.1,
-        max_tokens: 400,
+        // Model reasoning (mis. glm-5.3-flash) bisa menghabiskan seluruh kuota
+        // token untuk reasoning_content lalu membalas content kosong
+        // (finish=length). Dengan 400 token tanpa reasoning_effort, kroscek
+        // suara SELALU gagal (422) dan klien diam-diam jatuh ke hasil lokal.
+        max_tokens: 800,
+        reasoning_effort: 'low',
         messages: [{ role: 'user', content: prompt }]
       }),
       signal: AbortSignal.timeout(15000),
@@ -4266,6 +4272,8 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
     const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     const jsonMatch = stripped.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
+      const finishReason = data?.choices?.[0]?.finish_reason || 'unknown';
+      console.warn(`[VoiceParse] Balasan tanpa JSON (finish=${finishReason}).`);
       return res.status(422).json({ error: 'Layanan tidak mengembalikan format yang valid.' });
     }
 
