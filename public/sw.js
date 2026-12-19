@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v161-model-pengaturan';
+const CACHE_NAME = 'st-bp-v162-rapi';
 const APP_SHELL = [
   './',
   './index.html',

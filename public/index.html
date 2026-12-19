@@ -796,7 +796,7 @@
 
     <!-- Section 2c: Kunci API Provider (khusus admin) -->
     <div id="settings-api-key" style="display:none;">
-      <details id="settings-api-details" class="settings-card" style="padding:0; overflow:hidden;">
+      <details id="settings-api-details" class="settings-card" open style="padding:0; overflow:hidden;">
         <summary style="list-style:none; cursor:pointer; padding:13px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
           <span style="font-size:11px; font-weight:800; letter-spacing:0.05em; text-transform:uppercase; color:#64748b;">Kunci API Provider</span>
           <span id="settings-api-summary" style="font-size:11px; font-weight:700; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:58%;">Fenrir</span>
@@ -806,8 +806,8 @@
           <label class="form-label" for="setting-api-provider" style="font-size:11px; font-weight:750; color:#475569; margin-bottom:5px; display:block;">Provider</label>
           <select id="setting-api-provider" class="form-control" style="height:40px; border-radius:12px; font-weight:750; font-size:12.5px; margin-bottom:10px;">
             <option value="fenrir" selected>Fenrir</option>
-            <option value="sumopod">Sumopod</option>
             <option value="appverse">Appverse</option>
+            <option value="sumopod">Sumopod</option>
             <option value="custom">Custom</option>
           </select>
 
@@ -831,7 +831,7 @@
         </div>
       </details>
 
-      <details id="settings-ai-model-details" class="settings-card" style="padding:0; overflow:hidden; margin-top:10px;">
+      <details id="settings-ai-model-details" class="settings-card" open style="padding:0; overflow:hidden; margin-top:10px;">
         <summary style="list-style:none; cursor:pointer; padding:13px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
           <span style="font-size:11px; font-weight:800; letter-spacing:0.05em; text-transform:uppercase; color:#64748b;">Model Aplikasi</span>
           <span id="settings-ai-model-summary" style="font-size:11px; font-weight:700; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:58%;">Fenrir</span>
@@ -2081,6 +2081,6 @@
 <script src="offline-expenses.js?v=20261214_reliable1"></script>
 <script src="voice-parser.js?v=20261210_voice57"></script>
 <script src="receipt-pdf-render.js?v=20261212_st19"></script>
-<script src="app.js?v=20261219_model1"></script>
+<script src="app.js?v=20261219_model2"></script>
 </body>
 </html>
