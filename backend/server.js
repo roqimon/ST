@@ -3753,15 +3753,20 @@ function receiptSanityIssues(scan) {
 // Oni (oni.lio.id, gateway OpenAI-compatible) setelah saldo DeepSeek resmi
 // habis (upstream 402 → semua scan gagal) dan Aethera hanya dipakai sebentar.
 // Bisa dikembalikan ke provider lain lewat env DEEPSEEK_BASE_URL + model + kunci.
-const AI_KEY_PATHS = [path.join(ROOT_DIR, '.ai-key'), path.join(ROOT_DIR, '.deepseek-key')];
+// Hanya kunci Sumopod ST (.ai-key); .deepseek-key resmi dinonaktifkan oleh aturan 19-12-2026.
+const AI_KEY_PATHS = [path.join(ROOT_DIR, '.ai-key')];
 const EXTERNAL_AI_ENABLED = process.env.ALLOW_EXTERNAL_AI === '1';
-const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || 'https://oni.lio.id/v1').replace(/\/+$/, '');
-const DEEPSEEK_VISION_MODEL = process.env.DEEPSEEK_VISION_MODEL || 'deepseek/deepseek-v4.1-flash';
-const DEEPSEEK_CHAT_MODEL = process.env.DEEPSEEK_CHAT_MODEL || 'deepseek/deepseek-v4.1-flash';
-// Model cadangan: dipanggil sekali bila hasil model utama tidak masuk akal
-// (nominal di luar batas wajar, tanggal kosong, atau tahun tanggal meleset).
-// Kosongkan env-nya untuk mematikan fallback.
-const RECEIPT_FALLBACK_MODEL = (process.env.DEEPSEEK_VISION_FALLBACK_MODEL ?? 'deepseek-v4-flash').trim();
+// Aturan user (19-12-2026): AI ST (baca nota & suara) HANYA glm-5.3-flash di Sumopod.
+// Dikunci di kode supaya env yang hilang/salah tidak pernah jatuh ke provider/model lain.
+// Pengecualian hanya NODE_ENV=test (mock fetch lokal di unit test, tidak pernah ke upstream).
+const AI_TEST_OVERRIDE = process.env.NODE_ENV === 'test';
+const AI_FIXED_BASE_URL = 'https://ai.sumopod.com/v1';
+const AI_FIXED_MODEL = 'glm-5.3-flash';
+const DEEPSEEK_BASE_URL = (AI_TEST_OVERRIDE && process.env.DEEPSEEK_BASE_URL ? process.env.DEEPSEEK_BASE_URL : AI_FIXED_BASE_URL).replace(/\/+$/, '');
+const DEEPSEEK_VISION_MODEL = AI_TEST_OVERRIDE && process.env.DEEPSEEK_VISION_MODEL ? process.env.DEEPSEEK_VISION_MODEL : AI_FIXED_MODEL;
+const DEEPSEEK_CHAT_MODEL = AI_TEST_OVERRIDE && process.env.DEEPSEEK_CHAT_MODEL ? process.env.DEEPSEEK_CHAT_MODEL : AI_FIXED_MODEL;
+// Fallback memakai model yang sama (satu model saja; tidak ada provider lain).
+const RECEIPT_FALLBACK_MODEL = AI_TEST_OVERRIDE ? (process.env.DEEPSEEK_VISION_FALLBACK_MODEL ?? AI_FIXED_MODEL).trim() : AI_FIXED_MODEL;
 const RECEIPT_PRIMARY_TIMEOUT_MS = Math.max(5000, Number(process.env.RECEIPT_PRIMARY_TIMEOUT_MS) || 12000);
 const RECEIPT_FALLBACK_TIMEOUT_MS = Math.max(8000, Number(process.env.RECEIPT_FALLBACK_TIMEOUT_MS) || 20000);
 const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
@@ -3776,7 +3781,8 @@ const RECEIPT_CATEGORY_RULES = [
 ];
 
 function resolveDeepseekApiKey() {
-  if (process.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_API_KEY.trim()) {
+  // Di produksi hanya .ai-key (Sumopod ST); env DEEPSEEK_API_KEY cuma untuk unit test.
+  if (AI_TEST_OVERRIDE && process.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_API_KEY.trim()) {
     return process.env.DEEPSEEK_API_KEY.trim();
   }
   for (const keyPath of AI_KEY_PATHS) {
@@ -4107,7 +4113,7 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
     // model cadangan; hanya hasil yang lebih masuk akal yang dipakai.
     // Fallback tidak dijalankan bila model utama gagal total (kosong/timeout):
     // penyedia & kuncinya sama, kegagalan seperti itu tidak akan berubah.
-    if (scan && reviewIssues.length && RECEIPT_FALLBACK_MODEL && RECEIPT_FALLBACK_MODEL !== DEEPSEEK_VISION_MODEL) {
+    if (scan && reviewIssues.length && RECEIPT_FALLBACK_MODEL) { // boleh retry model yang sama (hanya glm-5.3-flash)
       triedFallback = true;
       const fbOutcome = await callVision(RECEIPT_FALLBACK_MODEL, '', RECEIPT_FALLBACK_TIMEOUT_MS);
       if (fbOutcome.parsed) {
