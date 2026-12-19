@@ -1708,6 +1708,58 @@ function initUpdAdminHandlers() {
 // Section ini hanya tampil kalau server menyatakan akun ini admin (bp_login 30114027).
 // Ganti key dikerjakan server lewat systemd unit; di sini cuma form + status.
 let apiKeyStatus = null;
+let aiModelStatus = null;
+const AI_MODEL_LABELS = { fenrir: 'Fenrir', appverse: 'AppVerse', sumopod: 'Sumopod' };
+
+function renderAiModelStatus() {
+  const sel = document.getElementById('setting-ai-model');
+  const summary = document.getElementById('settings-ai-model-summary');
+  if (!sel || !aiModelStatus) return;
+  if (aiModelStatus.provider && [...sel.options].some((o) => o.value === aiModelStatus.provider)) sel.value = aiModelStatus.provider;
+  if (summary) {
+    const found = (aiModelStatus.options || []).find((o) => o.id === sel.value);
+    summary.textContent = found ? found.label : (AI_MODEL_LABELS[sel.value] || sel.value);
+  }
+}
+
+async function loadAiModelSetting() {
+  try {
+    const res = await fetch('/api/admin/ai-model');
+    if (!res.ok) return false;
+    aiModelStatus = await res.json();
+    renderAiModelStatus();
+    return true;
+  } catch { return false; }
+}
+
+function initAiModelHandlers() {
+  const sel = document.getElementById('setting-ai-model');
+  sel?.addEventListener('change', renderAiModelStatus);
+  document.getElementById('btn-save-ai-model')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-ai-model');
+    const fb = document.getElementById('settings-ai-model-feedback');
+    const provider = sel?.value || 'fenrir';
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch('/api/admin/ai-model', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan.');
+      aiModelStatus = { ...(aiModelStatus || {}), provider: data.provider || provider };
+      renderAiModelStatus();
+      if (fb) {
+        fb.style.display = '';
+        fb.style.color = '#15803d';
+        fb.textContent = `Model aktif: ${AI_MODEL_LABELS[provider] || provider} (berlaku untuk ST & ArusKas semua akun).`;
+      }
+    } catch (err) {
+      if (fb) { fb.style.display = ''; fb.style.color = '#b91c1c'; fb.textContent = err.message || 'Gagal menyimpan.'; }
+    } finally { if (btn) btn.disabled = false; }
+  });
+}
 
 function apiKeySelectedProvider() {
   return document.getElementById('setting-api-provider')?.value || 'fenrir';
@@ -1945,6 +1997,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   initUpdAdminHandlers();
   initApiKeyHandlers();
   void loadApiKeyStatus();
+  initAiModelHandlers();
+  void loadAiModelSetting();
   initRealtimeSse();
   triggerBackgroundAutoSync();
 });

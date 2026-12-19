@@ -1625,6 +1625,33 @@ app.get('/api/admin/api-key', async (req, res) => {
   res.json({ success: true, providers, active, health, last });
 });
 
+// ---- Model AI global (khusus akun Rohim; berlaku untuk ST & ArusKas semua akun) ----
+app.get('/api/admin/ai-model', async (req, res) => {
+  const user = apiKeyUser(req.authUserId);
+  if (!isApiKeyAdmin(user)) return res.status(403).json({ error: 'Menu pengaturan AI hanya untuk akun admin.' });
+  res.json({
+    success: true,
+    provider: readAiModelSetting(),
+    options: AI_PROVIDER_ORDER.map((id) => ({
+      id, label: AI_PROVIDER_DEFS[id].label, model: AI_PROVIDER_DEFS[id].model,
+    })),
+  });
+});
+
+app.post('/api/admin/ai-model', async (req, res) => {
+  const user = apiKeyUser(req.authUserId);
+  if (!isApiKeyAdmin(user)) return res.status(403).json({ error: 'Menu pengaturan AI hanya untuk akun admin.' });
+  const provider = String(req.body?.provider || '').trim().toLowerCase();
+  if (!AI_PROVIDER_ORDER.includes(provider)) return res.status(400).json({ error: 'Provider tidak dikenal.' });
+  try {
+    writeAiModelSetting(provider, `ST:${user.bp_login || user.username || user.id}`);
+  } catch (err) {
+    console.warn('[AI model] gagal menyimpan pengaturan:', err?.message || err);
+    return res.status(500).json({ error: 'Gagal menyimpan pengaturan model AI.' });
+  }
+  res.json({ success: true, provider });
+});
+
 // Deteksi model untuk provider custom: GET {base}/models pakai key yang diketik.
 // Tidak mengubah konfigurasi apa pun, jadi tidak perlu konfirmasi password.
 const apiKeyModelLookups = new Map();
@@ -3756,17 +3783,69 @@ function receiptSanityIssues(scan) {
 // Hanya kunci Sumopod ST (.ai-key); .deepseek-key resmi dinonaktifkan oleh aturan 19-12-2026.
 const AI_KEY_PATHS = [path.join(ROOT_DIR, '.ai-key')];
 const EXTERNAL_AI_ENABLED = process.env.ALLOW_EXTERNAL_AI === '1';
-// Aturan user (19-12-2026): AI ST (baca nota & suara) HANYA glm-5.3-flash di Sumopod.
-// Dikunci di kode supaya env yang hilang/salah tidak pernah jatuh ke provider/model lain.
-// Pengecualian hanya NODE_ENV=test (mock fetch lokal di unit test, tidak pernah ke upstream).
+// Aturan user (19-12-2026): AI aplikasi (baca nota & suara) memakai provider yang
+// dipilih akun Rohim dari menu ST/ArusKas. Urutan default: Fenrir -> AppVerse -> Sumopod.
+// Sumopod hanya boleh glm-5.3-flash. Pengecualian NODE_ENV=test hanya untuk mock fetch lokal.
 const AI_TEST_OVERRIDE = process.env.NODE_ENV === 'test';
 const AI_FIXED_BASE_URL = 'https://ai.sumopod.com/v1';
 const AI_FIXED_MODEL = 'glm-5.3-flash';
 const DEEPSEEK_BASE_URL = (AI_TEST_OVERRIDE && process.env.DEEPSEEK_BASE_URL ? process.env.DEEPSEEK_BASE_URL : AI_FIXED_BASE_URL).replace(/\/+$/, '');
 const DEEPSEEK_VISION_MODEL = AI_TEST_OVERRIDE && process.env.DEEPSEEK_VISION_MODEL ? process.env.DEEPSEEK_VISION_MODEL : AI_FIXED_MODEL;
 const DEEPSEEK_CHAT_MODEL = AI_TEST_OVERRIDE && process.env.DEEPSEEK_CHAT_MODEL ? process.env.DEEPSEEK_CHAT_MODEL : AI_FIXED_MODEL;
-// Fallback memakai model yang sama (satu model saja; tidak ada provider lain).
 const RECEIPT_FALLBACK_MODEL = AI_TEST_OVERRIDE ? (process.env.DEEPSEEK_VISION_FALLBACK_MODEL ?? AI_FIXED_MODEL).trim() : AI_FIXED_MODEL;
+
+// ---- Pengaturan model AI global (dipakai ST & ArusKas; hanya akun Rohim yang boleh ubah) ----
+const AI_SETTING_FILE = process.env.AI_SETTING_FILE || '/var/lib/ai-model/setting.json';
+const AI_PROVIDER_ORDER = ['fenrir', 'appverse', 'sumopod'];
+const AI_PROVIDER_DEFS = {
+  fenrir: { label: 'Fenrir (unlimited)', base: 'http://127.0.0.1:8788/v1', model: 'deepseek/deepseek-v4.1-flash', envKey: 'HERMES_CUSTOM_ONI_LIO_ID_2671C6A6_API_KEY' },
+  appverse: { label: 'AppVerse', base: 'https://ai.appverse.id/v1', model: 'tokenplan/deepseek-v4.1-flash-1214-censored', envKey: 'HERMES_PROVIDER_APPVERSE_API_KEY' },
+  sumopod: { label: 'Sumopod', base: 'https://ai.sumopod.com/v1', model: 'glm-5.3-flash' },
+};
+function readHermesEnvValue(name) {
+  try {
+    const text = fs.readFileSync(HERMES_ENV_FILE, 'utf8');
+    const line = text.split('\n').find((row) => row.startsWith(`${name}=`));
+    return line ? line.slice(name.length + 1).trim().replace(/^["']|["']$/g, '') : '';
+  } catch { return ''; }
+}
+function readAiModelSetting() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(AI_SETTING_FILE, 'utf8'));
+    const id = String(raw?.provider || '').toLowerCase();
+    if (AI_PROVIDER_ORDER.includes(id)) return id;
+  } catch {}
+  return 'fenrir';
+}
+function writeAiModelSetting(provider, updatedBy) {
+  fs.mkdirSync(path.dirname(AI_SETTING_FILE), { recursive: true });
+  fs.writeFileSync(AI_SETTING_FILE, JSON.stringify({ provider, updatedAt: new Date().toISOString(), updatedBy: updatedBy || '' }, null, 2));
+  try { fs.chmodSync(AI_SETTING_FILE, 0o666); } catch {}
+}
+function aiProviderKey(id, def) {
+  if (id === 'sumopod') return resolveDeepseekApiKey();
+  if (def.envKey) return readHermesEnvValue(def.envKey) || (id === 'fenrir' ? 'fenrir-local' : '');
+  return '';
+}
+function aiProviderChain(kind = 'vision') {
+  if (AI_TEST_OVERRIDE) {
+    const base = DEEPSEEK_BASE_URL;
+    const key = resolveDeepseekApiKey();
+    if (kind === 'chat') return [{ id: 'primary', base, key, model: DEEPSEEK_CHAT_MODEL }];
+    const list = [{ id: 'primary', base, key, model: DEEPSEEK_VISION_MODEL }];
+    if (RECEIPT_FALLBACK_MODEL) list.push({ id: 'fallback', base, key, model: RECEIPT_FALLBACK_MODEL });
+    return list;
+  }
+  const start = Math.max(0, AI_PROVIDER_ORDER.indexOf(readAiModelSetting()));
+  const chain = [];
+  for (const id of AI_PROVIDER_ORDER.slice(start)) {
+    const def = AI_PROVIDER_DEFS[id];
+    const key = aiProviderKey(id, def);
+    if (!key) continue;
+    chain.push({ id, label: def.label, base: def.base, key, model: def.model });
+  }
+  return chain;
+}
 const RECEIPT_PRIMARY_TIMEOUT_MS = Math.max(5000, Number(process.env.RECEIPT_PRIMARY_TIMEOUT_MS) || 12000);
 const RECEIPT_FALLBACK_TIMEOUT_MS = Math.max(8000, Number(process.env.RECEIPT_FALLBACK_TIMEOUT_MS) || 20000);
 const VALID_RECEIPT_CATEGORIES = ['Fuel', 'Hotel', 'Taxi', 'Ticket', 'Airport Tax', 'Upah Perjalanan Dinas'];
@@ -3967,9 +4046,9 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
   try {
     if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan otomatis dinonaktifkan.' });
     if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman nota ke layanan pemeriksaan diperlukan.' });
-    const apiKey = resolveDeepseekApiKey();
-    if (!apiKey) {
-      return res.status(503).json({ error: 'API key scan nota belum dikonfigurasi di server.' });
+    const providerChain = aiProviderChain('vision');
+    if (!providerChain.length) {
+      return res.status(503).json({ error: 'Penyedia AI belum dikonfigurasi di server.' });
     }
 
     const { imageBase64, mimeType, images } = req.body || {};
@@ -3995,14 +4074,15 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
 
     const prompt = buildReceiptScanPrompt({ categories: VALID_RECEIPT_CATEGORIES, today: getJakartaTodayIso() });
 
-    const callVision = async (model, suffix = '', timeoutMs = RECEIPT_PRIMARY_TIMEOUT_MS) => {
+    const callVision = async (provider, suffix = '', timeoutMs = RECEIPT_PRIMARY_TIMEOUT_MS) => {
+      const model = provider.model;
       let aiRes;
       try {
-        aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+        aiRes = await fetch(`${provider.base}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiKey}`,
+            'Authorization': `Bearer ${provider.key}`,
           },
           body: JSON.stringify({
             model,
@@ -4022,10 +4102,11 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
               }
             ]
           }),
-          signal: AbortSignal.timeout(timeoutMs),
+          // AppVerse bisa lambat (p90 ~27 dtk pada nota asli); beri waktu lebih.
+          signal: AbortSignal.timeout(provider.id === 'appverse' ? Math.max(timeoutMs, 40000) : timeoutMs),
         });
       } catch (err) {
-        console.warn(`[ReceiptScan] ${model} gagal dihubungi (${err?.name || err?.message || 'error'}).`);
+        console.warn(`[ReceiptScan] ${provider.id} gagal dihubungi (${err?.name || err?.message || 'error'}).`);
         return { httpError: true };
       }
 
@@ -4096,33 +4177,52 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       };
     };
 
-    let outcome = await callVision(DEEPSEEK_VISION_MODEL, '', RECEIPT_PRIMARY_TIMEOUT_MS);
+    const primary = providerChain[0];
+    let outcome = await callVision(primary, '', RECEIPT_PRIMARY_TIMEOUT_MS);
     // Satu percobaan ulang: balasan kosong hampir selalu soal kuota token,
     // bukan nota yang tak terbaca, jadi jangan langsung bilang gagal.
     if (outcome.empty) {
-      outcome = await callVision(DEEPSEEK_VISION_MODEL, '\nPENTING: balas hanya objek JSON di atas, satu baris, tanpa penjelasan.', RECEIPT_PRIMARY_TIMEOUT_MS);
+      outcome = await callVision(primary, '\nPENTING: balas hanya objek JSON di atas, satu baris, tanpa penjelasan.', RECEIPT_PRIMARY_TIMEOUT_MS);
     }
 
     let scan = outcome.parsed ? buildScan(outcome.parsed) : null;
     let reviewIssues = scan ? receiptSanityIssues(scan) : ['kosong'];
-    let usedModel = DEEPSEEK_VISION_MODEL;
+    let usedModel = primary.model;
+    let usedProvider = primary.id;
     let triedFallback = false;
+
+    // Provider utama gagal total (HTTP/timeout/kosong): coba provider berikutnya
+    // sesuai urutan Fenrir -> AppVerse -> Sumopod. Di mode test langkah ini mati
+    // supaya mock fetch unit test tetap deterministik.
+    if (!scan && !AI_TEST_OVERRIDE) {
+      for (const next of providerChain.slice(1)) {
+        triedFallback = true;
+        const alt = await callVision(next, '', RECEIPT_FALLBACK_TIMEOUT_MS);
+        if (alt.parsed) {
+          usedModel = next.model;
+          usedProvider = next.id;
+          scan = buildScan(alt.parsed);
+          reviewIssues = receiptSanityIssues(scan);
+          break;
+        }
+      }
+    }
 
     // Model utama kadang yakin tapi salah digit (tahun 2025 vs 2026, nominal
     // 40.000 vs 112.000). Daripada langsung memaksa isi manual, coba sekali
-    // model cadangan; hanya hasil yang lebih masuk akal yang dipakai.
-    // Fallback tidak dijalankan bila model utama gagal total (kosong/timeout):
-    // penyedia & kuncinya sama, kegagalan seperti itu tidak akan berubah.
-    if (scan && reviewIssues.length && RECEIPT_FALLBACK_MODEL) { // boleh retry model yang sama (hanya glm-5.3-flash)
+    // model/provider berikutnya; hanya hasil yang lebih masuk akal yang dipakai.
+    if (scan && reviewIssues.length) {
+      const fbProvider = providerChain[1] || primary;
       triedFallback = true;
-      const fbOutcome = await callVision(RECEIPT_FALLBACK_MODEL, '', RECEIPT_FALLBACK_TIMEOUT_MS);
+      const fbOutcome = await callVision(fbProvider, '', RECEIPT_FALLBACK_TIMEOUT_MS);
       if (fbOutcome.parsed) {
         const fbScan = buildScan(fbOutcome.parsed);
         const fbIssues = receiptSanityIssues(fbScan);
         if (!scan || fbIssues.length < reviewIssues.length) {
           scan = fbScan;
           reviewIssues = fbIssues;
-          usedModel = RECEIPT_FALLBACK_MODEL;
+          usedModel = fbProvider.model;
+          usedProvider = fbProvider.id;
         }
       }
     }
@@ -4145,6 +4245,7 @@ app.post('/api/receipts/scan', aiEndpointLimiter, async (req, res) => {
       // gambar (biayanya dobel dan detail gambar tidak bertambah).
       triedFallback,
       model: usedModel,
+      provider: usedProvider,
       // true = dua model sama-sama meragukan; UI minta pengguna mengecek
       // tanggal/nominal sebelum menyimpan.
       needsReview: reviewIssues.length > 0,
@@ -4161,8 +4262,8 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
   try {
     if (!EXTERNAL_AI_ENABLED) return res.status(503).json({ error: 'Pemrosesan otomatis dinonaktifkan.' });
     if (req.body?.consent !== true) return res.status(400).json({ error: 'Konfirmasi pengiriman transkrip ke layanan pemeriksaan diperlukan.' });
-    const apiKey = resolveDeepseekApiKey();
-    if (!apiKey) {
+    const chatChain = aiProviderChain('chat');
+    if (!chatChain.length) {
       return res.status(503).json({ error: 'Kunci layanan pemeriksaan belum dikonfigurasi di server.' });
     }
 
@@ -4193,32 +4294,42 @@ app.post('/api/voice/parse', aiEndpointLimiter, async (req, res) => {
       categories: VALID_RECEIPT_CATEGORIES,
     });
 
-    const aiRes = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: DEEPSEEK_CHAT_MODEL,
-        temperature: 0.1,
-        // Model reasoning (mis. glm-5.3-flash) bisa menghabiskan seluruh kuota
-        // token untuk reasoning_content lalu membalas content kosong
-        // (finish=length). Dengan 400 token tanpa reasoning_effort, kroscek
-        // suara SELALU gagal (422) dan klien diam-diam jatuh ke hasil lokal.
-        max_tokens: 800,
-        reasoning_effort: 'low',
-        messages: [{ role: 'user', content: prompt }]
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-
-    if (!aiRes.ok) {
-      console.warn(`[VoiceParse] Upstream HTTP ${aiRes.status}`);
+    // Coba provider sesuai urutan pengaturan (Fenrir -> AppVerse -> Sumopod).
+    let data = null;
+    for (const provider of chatChain) {
+      let aiRes;
+      try {
+        aiRes = await fetch(`${provider.base}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${provider.key}`,
+          },
+          body: JSON.stringify({
+            model: provider.model,
+            temperature: 0.1,
+            // Model reasoning bisa menghabiskan seluruh kuota token untuk
+            // reasoning_content lalu membalas content kosong (finish=length).
+            max_tokens: 800,
+            reasoning_effort: 'low',
+            messages: [{ role: 'user', content: prompt }]
+          }),
+          signal: AbortSignal.timeout(provider.id === 'appverse' ? 40000 : 15000),
+        });
+      } catch (err) {
+        console.warn(`[VoiceParse] ${provider.id} gagal dihubungi (${err?.name || err?.message || 'error'}).`);
+        continue;
+      }
+      if (!aiRes.ok) {
+        console.warn(`[VoiceParse] Upstream ${provider.id} HTTP ${aiRes.status}`);
+        continue;
+      }
+      data = await aiRes.json();
+      break;
+    }
+    if (!data) {
       return res.status(502).json({ error: 'Gagal memproses suara.' });
     }
-
-    const data = await aiRes.json();
     const rawText = data?.choices?.[0]?.message?.content || '';
     const stripped = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     const jsonMatch = stripped.match(/\{[\s\S]*\}/);
