@@ -110,6 +110,8 @@ test('voice/parse: reasoning_effort rendah + kuota cukup, JSON model dipakai', a
   assert.equal(aiRequestBody.reasoning_effort, 'low');
   assert.ok(aiRequestBody.max_tokens >= 800, 'kuota token harus cukup untuk reasoning + JSON');
   assert.match(aiRequestBody.messages[0].content, /JANGAN ditebak/i, 'prompt melindungi kata pendek ambigu (ai/ei)');
+  assert.match(aiRequestBody.messages[0].content, /TANPA nominal/i, 'UPD tanpa nominal memakai tarif harian/menginap');
+  assert.match(aiRequestBody.messages[0].content, /Angka 4-7 digit/i, 'angka ribuan tanpa kata ribu tetap nominal');
 
   // 2. Model yang membalas kosong (finish=length) tetap 422 — klien lalu
   // memakai hasil lokal, bukan menganggap data tersimpan.

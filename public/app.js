@@ -5042,6 +5042,7 @@ function renderFullWoPickerList(filterKeyword = '') {
       } else if (activeWoPickerTarget === 'edit-expense') {
         updateEditExpWoCard(wo.wo_number, true);
       } else if (activeWoPickerTarget === 'voice') {
+        voiceFieldDirty.wo = true;
         applySelectedWoToVoice(wo.wo_number, `${wo.wo_number} - ${jobText}${unitText ? ' - ' + unitText : ''}`);
       } else if (activeWoPickerTarget === 'split-all') {
         applySelectedWoToAllSplitDays(wo.wo_number);
@@ -5325,8 +5326,6 @@ function parseTextToExpense(text, options = {}) {
   return { category: options.fallbackCategory || 'Fuel', amount: 0, keterangan: String(text || '').trim(), isUpdShortcut: false, matchedCategory: false };
 }
 
-let parsedVoiceExpense = null;
-
 function isVoiceLocalParseClear(text, parsed) {
   const parser = window.STVoiceParser;
   if (parser && typeof parser.isVoiceLocalParseClear === 'function') {
@@ -5335,52 +5334,83 @@ function isVoiceLocalParseClear(text, parsed) {
   return Boolean(parsed && parsed.amount > 0 && parsed.matchedCategory);
 }
 
-function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '') {
-  parsedVoiceExpense = expense;
+let parsedVoiceExpense = null;
+// Kolom suara yang sudah diedit manual oleh pengguna. Hasil pemeriksaan
+// otomatis tidak boleh menimpa kolom ini: koreksi otomatis hanya mengisi
+// kolom yang belum disentuh pengguna.
+let voiceFieldDirty = { category: false, amount: false, notes: false, date: false, wo: false };
+let voiceAiSeq = 0;
+const VOICE_AUTO_AI_KEY = 'st_voice_auto_ai';
+
+function isVoiceAutoAiEnabled() {
+  try { return localStorage.getItem(VOICE_AUTO_AI_KEY) === '1'; } catch { return false; }
+}
+
+function setVoiceAutoAiEnabled(on) {
+  try {
+    if (on) localStorage.setItem(VOICE_AUTO_AI_KEY, '1');
+    else localStorage.removeItem(VOICE_AUTO_AI_KEY);
+  } catch { /* penyimpanan lokal tidak tersedia */ }
+}
+
+function resetVoiceFieldDirty() {
+  voiceFieldDirty = { category: false, amount: false, notes: false, date: false, wo: false };
+}
+
+function setVoiceSourceBadge(sourceMode) {
+  const badgeEl = document.getElementById('voice-source-badge');
+  if (!badgeEl) return;
+  badgeEl.style.display = 'inline-block';
+  badgeEl.classList.remove('is-ai', 'is-local');
+  if (sourceMode === 'ai') {
+    badgeEl.textContent = '✨ Dirapikan';
+    badgeEl.classList.add('is-ai');
+  } else if (sourceMode === 'ai-loading') {
+    badgeEl.textContent = '✨ Memeriksa...';
+    badgeEl.classList.add('is-ai');
+  } else {
+    badgeEl.textContent = '⚡ Lokal';
+    badgeEl.classList.add('is-local');
+  }
+}
+
+function setVoiceNote(text) {
+  const noteEl = document.getElementById('voice-ai-note');
+  if (!noteEl) return;
+  if (text) {
+    noteEl.textContent = text;
+    noteEl.style.display = 'block';
+  } else {
+    noteEl.style.display = 'none';
+  }
+}
+
+// expense: hasil parse; sourceMode 'local' | 'ai' | 'ai-loading';
+// opts.respectDirty = true -> kolom yang sudah diedit manual tidak ditimpa.
+function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '', opts = {}) {
+  parsedVoiceExpense = { ...(parsedVoiceExpense || {}), ...expense };
 
   const resBox = document.getElementById('voice-parse-result');
-  const badgeEl = document.getElementById('voice-source-badge');
   const titleEl = document.getElementById('voice-status-title');
-  const noteEl = document.getElementById('voice-ai-note');
   const confirmBtn = document.getElementById('btn-confirm-voice');
   const retryBtn = document.getElementById('btn-retry-voice');
 
   if (titleEl) titleEl.textContent = 'Konfirmasi Data Suara';
-  if (badgeEl) {
-    badgeEl.style.display = 'inline-block';
-    badgeEl.classList.remove('is-ai', 'is-local');
-    if (sourceMode === 'ai') {
-      badgeEl.textContent = '✨ Dirapikan';
-      badgeEl.classList.add('is-ai');
-    } else if (sourceMode === 'ai-loading') {
-      badgeEl.textContent = '✨ Memeriksa...';
-      badgeEl.classList.add('is-ai');
-    } else {
-      badgeEl.textContent = '⚡ Lokal';
-      badgeEl.classList.add('is-local');
-    }
-  }
+  setVoiceSourceBadge(sourceMode);
 
+  const respect = Boolean(opts.respectDirty);
   const catEl = document.getElementById('voice-edit-category');
   const amtEl = document.getElementById('voice-edit-amount');
   const dateEl = document.getElementById('voice-edit-date');
-  const woEl = document.getElementById('voice-edit-wo');
   const notesEl = document.getElementById('voice-edit-notes');
 
-  if (catEl) catEl.value = expense.category || 'Fuel';
-  if (amtEl) amtEl.value = expense.amount > 0 ? String(expense.amount) : '';
-  if (dateEl) dateEl.value = expense.date || getTodayDateStr();
-  applySelectedWoToVoice(expense.wo_number || '');
-  if (notesEl) notesEl.value = expense.keterangan || '';
+  if (catEl && !(respect && voiceFieldDirty.category)) catEl.value = expense.category || 'Fuel';
+  if (amtEl && !(respect && voiceFieldDirty.amount)) amtEl.value = expense.amount > 0 ? String(expense.amount) : '';
+  if (dateEl && !(respect && voiceFieldDirty.date)) dateEl.value = expense.date || getTodayDateStr();
+  if (!(respect && voiceFieldDirty.wo)) applySelectedWoToVoice(expense.wo_number || '');
+  if (notesEl && !(respect && voiceFieldDirty.notes)) notesEl.value = expense.keterangan || '';
 
-  if (noteEl) {
-    if (aiNote) {
-      noteEl.textContent = aiNote;
-      noteEl.style.display = 'block';
-    } else {
-      noteEl.style.display = 'none';
-    }
-  }
+  setVoiceNote(aiNote);
 
   if (resBox) resBox.style.display = 'block';
   if (confirmBtn) confirmBtn.style.display = 'inline-flex';
@@ -5388,6 +5418,7 @@ function renderVoiceParseResult(expense, sourceMode = 'local', aiNote = '') {
 }
 
 async function parseVoiceInput(text, alternatives = []) {
+  const seq = ++voiceAiSeq;
   const todayStr = getTodayDateStr();
   const parser = window.STVoiceParser;
   const picked = parser
@@ -5419,27 +5450,32 @@ async function parseVoiceInput(text, alternatives = []) {
     transcriptEl.innerHTML = `Terdengar: <strong>"${escapeHtml(picked.text)}"</strong>`;
   }
 
-  if (isVoiceLocalParseClear(picked.candidate.textForExpense || picked.text, parsed)) {
-    renderVoiceParseResult(localExpense, 'local');
-    return;
-  }
+  resetVoiceFieldDirty();
+  // Hasil lokal tampil seketika (bisa langsung dikoreksi manual); bila lolos
+  // pemeriksaan otomatis, kolom yang belum diedit akan diperbarui otomatis.
+  renderVoiceParseResult(localExpense, 'local');
 
-  const aiConsent = (!window.getStSession()?.aiEnabled || !navigator.onLine)
-    ? false
-    : await showAppConfirm({
-        title: 'Kirim untuk diperiksa?',
-        message: 'Transkrip suara akan dikirim ke layanan pemeriksaan yang dikonfigurasi perusahaan. Anda tetap dapat melanjutkan dengan hasil pembacaan lokal.',
-        tone: 'info',
-        confirmText: 'Kirim & Proses',
-        cancelText: 'Pakai Lokal'
-      });
-  if (!aiConsent) {
-    renderVoiceParseResult(localExpense, 'local');
-    return;
-  }
+  if (!window.getStSession()?.aiEnabled || !navigator.onLine) return;
 
-  // Kalimat kompleks / nominal atau kategori kurang jelas -> kroscek & revisi dengan AI
-  renderVoiceParseResult(localExpense, 'ai-loading', 'Sedang memeriksa kalimat...');
+  const localClear = isVoiceLocalParseClear(picked.candidate.textForExpense || picked.text, parsed);
+  let autoCheck = isVoiceAutoAiEnabled();
+  if (!autoCheck) {
+    const wantCheck = await showAppConfirm({
+      title: 'Periksa ulang transkrip?',
+      message: 'Transkrip suara dikirim ke layanan pemeriksaan perusahaan supaya salah dengar/typo dibetulkan otomatis. Pilihan ini diingat di perangkat ini; kolom yang Anda edit manual tidak akan ditimpa.',
+      tone: 'info',
+      confirmText: 'Periksa Otomatis',
+      cancelText: 'Pakai Lokal'
+    });
+    if (!wantCheck) return;
+    if (seq !== voiceAiSeq) return;
+    setVoiceAutoAiEnabled(true);
+    autoCheck = true;
+  }
+  if (!autoCheck) return;
+
+  setVoiceSourceBadge('ai-loading');
+  setVoiceNote('Sedang memeriksa kalimat...');
   try {
     const voiceFetch = window.stOffline
       ? (u, opts) => window.stOffline.fetchWithTimeout(u, opts, 8000)
@@ -5456,6 +5492,7 @@ async function parseVoiceInput(text, alternatives = []) {
     });
     if (!res.ok) throw new Error('Pemeriksaan suara HTTP ' + res.status);
     const aiData = await res.json();
+    if (seq !== voiceAiSeq) return;
     if (aiData && aiData.success) {
       const revisedExpense = {
         category: aiData.category || localExpense.category,
@@ -5464,14 +5501,18 @@ async function parseVoiceInput(text, alternatives = []) {
         wo_number: aiData.wo_number || localExpense.wo_number,
         date: aiData.date || localExpense.date
       };
-      renderVoiceParseResult(revisedExpense, 'ai', aiData.note || '');
+      const manuallyEdited = Object.values(voiceFieldDirty).some(Boolean);
+      const note = aiData.note || (manuallyEdited ? 'Kolom yang Anda edit manual dipertahankan.' : '');
+      renderVoiceParseResult(revisedExpense, 'ai', note, { respectDirty: manuallyEdited });
       return;
     }
   } catch (err) {
     console.warn('[VoiceParse] Fallback ke lokal:', err.message);
   }
 
-  renderVoiceParseResult(localExpense, 'local', 'Pemeriksaan otomatis tidak tersedia — silakan cek/lengkapi data sebelum simpan.');
+  if (seq !== voiceAiSeq) return;
+  setVoiceSourceBadge('local');
+  setVoiceNote('Pemeriksaan otomatis tidak tersedia — silakan cek/lengkapi data sebelum simpan.');
 }
 
 // ==================== EVENT LISTENERS ====================
@@ -5793,6 +5834,8 @@ function setupEventListeners() {
     voiceHasFinalResult = false;
     voiceStoppingIntentionally = false;
     parsedVoiceExpense = null;
+    voiceAiSeq++;
+    resetVoiceFieldDirty();
 
     openModal('modal-voice');
     document.getElementById('voice-parse-result').style.display = 'none';
@@ -6299,6 +6342,21 @@ function setupEventListeners() {
   // Voice Modal
   const btnInpVoice = document.getElementById('btn-input-voice');
   if (btnInpVoice) btnInpVoice.onclick = handleOpenVoice;
+
+  // Tandai kolom yang diedit manual supaya hasil pemeriksaan otomatis tidak
+  // menimpanya.
+  [
+    ['voice-edit-category', 'category'],
+    ['voice-edit-amount', 'amount'],
+    ['voice-edit-notes', 'notes'],
+    ['voice-edit-date', 'date'],
+  ].forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const mark = () => { voiceFieldDirty[key] = true; };
+    el.addEventListener('input', mark);
+    el.addEventListener('change', mark);
+  });
 
   document.getElementById('btn-confirm-voice').onclick = async () => {
     const confirmBtn = document.getElementById('btn-confirm-voice');

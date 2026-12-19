@@ -1,4 +1,4 @@
-const CACHE_NAME = 'st-bp-v158-review-realtime';
+const CACHE_NAME = 'st-bp-v160-voice-autofix';
 const APP_SHELL = [
   './',
   './index.html',
